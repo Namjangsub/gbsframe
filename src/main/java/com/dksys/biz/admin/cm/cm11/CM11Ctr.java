@@ -271,5 +271,19 @@ public class CM11Ctr {
     	model.addAttribute("chartData5", data);
     	return "jsonView";
     }
+
+    @PostMapping(value = "/selectDisabilityDetailList")
+    public String selectDisabilityDetailList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+    	List<Map<String, String>> resultList = cm11Svc.selectDisabilityDetailList(paramMap);
+    	model.addAttribute("resultList", resultList);
+    	return "jsonView";
+    }
+
+    @PostMapping(value = "/selectScheduleDelayDetailList")
+    public String selectScheduleDelayDetailList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+    	List<Map<String, String>> resultList = cm11Svc.selectScheduleDelayDetailList(paramMap);
+    	model.addAttribute("resultList", resultList);
+    	return "jsonView";
+    }
 	
 }

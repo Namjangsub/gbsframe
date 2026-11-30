@@ -38,6 +38,117 @@
     <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
 	<script src="/static/js/jquery.blockUI.js"></script>
 	<script src="/static/js/common/taskFlowWidget.js"></script>
+	<style>
+		/* 문제/지연 건수 뱃지 스타일 (WB2101M02 표준) */
+		[data-ax5grid="grid02"] .badge-issue,
+		[data-ax5grid="grid04"] .badge-issue {
+			display: inline-block;
+			padding: 1px 6px;
+			font-size: 10px;
+			font-weight: bold;
+			line-height: 1.3;
+			border-radius: 9px;
+			color: #fff;
+			vertical-align: middle;
+			cursor: pointer;
+		}
+		[data-ax5grid="grid02"] .badge-issue.badge-issue-has-unresolved,
+		[data-ax5grid="grid04"] .badge-issue.badge-issue-has-unresolved {
+			background-color: #d9534f; /* 미완료/지연 있음 (빨강) */
+		}
+		[data-ax5grid="grid02"] .badge-issue.badge-issue-all-resolved,
+		[data-ax5grid="grid04"] .badge-issue.badge-issue-all-resolved {
+			background-color: #2563eb; /* 완료/정상 (파랑) */
+		}
+
+		/* 마우스 호버 시 표시되는 문제 목록 팝오버 툴팁 (WB2101M02 표준) */
+		.wb-issue-popover {
+			position: fixed;
+			z-index: 999999;
+			display: none;
+			background: #ffffff;
+			border: 1px solid #3b62b1;
+			border-radius: 6px;
+			box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+			padding: 10px 12px;
+			font-size: 11px;
+			color: #222;
+			min-width: 320px;
+			max-width: 480px;
+			box-sizing: border-box;
+			pointer-events: auto;
+			line-height: 1.5;
+		}
+		.wb-issue-popover * {
+			box-sizing: border-box;
+		}
+		.wb-issue-popover > *:last-child {
+			margin-bottom: 0 !important;
+		}
+		.wb-issue-popover::before {
+			content: "";
+			position: absolute;
+			top: -10px;
+			bottom: -10px;
+			left: -15px;
+			right: -15px;
+			background: transparent;
+			pointer-events: auto;
+			z-index: -1;
+		}
+		.wb-issue-popover .popover-title {
+			font-weight: bold;
+			font-size: 12px;
+			margin-bottom: 6px;
+			padding-bottom: 4px;
+			border-bottom: 2px solid #2563eb;
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+		}
+		.wb-issue-popover .popover-badge {
+			display: inline-block;
+			padding: 1px 6px;
+			border-radius: 10px;
+			font-size: 10px;
+			color: #fff;
+			font-weight: bold;
+		}
+		.wb-issue-popover .popover-item {
+			margin: 2px 0;
+			color: #444;
+		}
+		.wb-issue-popover .popover-item b {
+			color: #111;
+		}
+		.wb-issue-popover .popover-box {
+			margin-top: 6px;
+			padding: 6px 8px;
+			background: #f8fafc;
+			border-left: 3px solid #2563eb;
+			border-radius: 3px;
+			font-size: 11px;
+		}
+		.wb-issue-popover .popover-issue-row {
+			margin-bottom: 5px;
+			padding-bottom: 4px;
+			border-bottom: 1px dashed #e2e8f0;
+		}
+		.wb-issue-popover .popover-issue-row.clickable {
+			cursor: pointer;
+			transition: background 0.15s;
+			padding: 3px 4px 5px 4px;
+			border-radius: 3px;
+		}
+		.wb-issue-popover .popover-issue-row.clickable:hover {
+			background: #eef2ff;
+		}
+		.wb-issue-popover .popover-issue-row:last-child {
+			margin-bottom: 0;
+			padding-bottom: 0;
+			border-bottom: none;
+		}
+	</style>
 </head>
 
 <body>
@@ -217,13 +328,21 @@
 				    	[
 				    		{label: "합계", align:"center"},
 				    		{},
-		                    {key: "cnt",  collector: "sum", formatter:"money", align: "right"},
+		                    {key: "cnt", collector: function() {
+		                    	var tot = 0;
+		                    	(this.list || []).forEach(function(n) {
+		                    		tot += parseInt(n.cnt, 10) || 0;
+		                    	});
+		                    	return formatCm11DelayBadge(tot, -1, true);
+		                    }, align: "center"},
 				    	]
 				    ],
 					columns: [
 			          	{key: "clntNm",      label: "고객사",   	align: "left",  width: "36%"},
 			          	{key: "ctrtNm",      label: "계약명",   	align: "left",  width: "50%"},
-			          	{key: "cnt",         label: "지연건수",   	align: "right",  width: "*", formatter:"money"},
+			          	{key: "cnt",         label: "지연건수",   	align: "center", width: "*", formatter: function() {
+			          		return this.item ? formatCm11DelayBadge(this.item.cnt, this.dindex, false) : '';
+			          	}},
 			        ]
 				});
 				return this;
@@ -332,6 +451,407 @@
 				});
 			}
 		}
+	function cm11EscapeHtml(str) {
+		if (str === null || str === undefined) return '';
+		return String(str)
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;')
+			.replace(/'/g, '&#39;');
+	}
+
+	function formatCm11DelayBadge(cntVal, dindex, isSum) {
+		var cnt = parseInt(cntVal, 10);
+		if (isNaN(cnt) || cnt <= 0) return '';
+		var dindexAttr = (typeof dindex === "number" && dindex >= 0) ? dindex : '';
+		return '<span class="badge-issue badge-issue-has-unresolved" data-badge-type="delay"'
+		     + ' data-dindex="' + dindexAttr + '"'
+		     + ' data-is-sum="' + (isSum ? 'Y' : 'N') + '"'
+		     + ' data-delay-cnt="' + cnt + '">'
+		     + cnt + '건'
+		     + '</span>';
+	}
+
+	function formatCm11IssueBadge(uncompCnt, totCnt, dindex, isSum) {
+		var tot = parseInt(totCnt, 10);
+		if (isNaN(tot) || tot <= 0) return '';
+		var uncomp = parseInt(uncompCnt, 10);
+		if (isNaN(uncomp)) uncomp = 0;
+		var cls = uncomp > 0 ? "badge-issue-has-unresolved" : "badge-issue-all-resolved";
+		var dindexAttr = (typeof dindex === "number" && dindex >= 0) ? dindex : '';
+		return '<span class="badge-issue ' + cls + '" data-badge-type="issue"'
+		     + ' data-dindex="' + dindexAttr + '"'
+		     + ' data-is-sum="' + (isSum ? 'Y' : 'N') + '"'
+		     + ' data-err-cnt="' + tot + '"'
+		     + ' data-err-comp-cnt="' + uncomp + '">'
+		     + uncomp + '/' + tot
+		     + '</span>';
+	}
+
+	var cm11IssueCache = {};
+	var cm11DelayCache = {};
+	var cm11CurrentPopoverKey = null;
+	var cm11IssuePopoverHideTimer = null;
+	var cm11IssueEventsBound = false;
+
+	function clearCm11IssuePopoverTimer() {
+		if (cm11IssuePopoverHideTimer) {
+			clearTimeout(cm11IssuePopoverHideTimer);
+			cm11IssuePopoverHideTimer = null;
+		}
+	}
+
+	function scheduleHideCm11IssuePopover(delayMs) {
+		clearCm11IssuePopoverTimer();
+		cm11IssuePopoverHideTimer = setTimeout(function() {
+			cm11IssuePopoverHideTimer = null;
+			hideCm11IssuePopover();
+		}, delayMs || 200);
+	}
+
+	function hideCm11IssuePopover() {
+		clearCm11IssuePopoverTimer();
+		cm11CurrentPopoverKey = null;
+		$("#cm11IssuePopover").hide();
+	}
+
+	function positionCm11IssuePopover($badge) {
+		var $pop = $("#cm11IssuePopover");
+		if ($pop.length === 0 || !$pop.is(":visible")) return;
+		if ($badge && $badge.length > 0 && $badge[0].getBoundingClientRect) {
+			var rect = $badge[0].getBoundingClientRect();
+			var popWidth = $pop.outerWidth() || 360;
+			var popHeight = $pop.outerHeight() || 200;
+			var winWidth = $(window).width();
+			var winHeight = $(window).height();
+
+			var left = rect.left + (rect.width / 2) - (popWidth / 2);
+			if (left + popWidth > winWidth - 10) left = winWidth - popWidth - 10;
+			if (left < 10) left = 10;
+
+			var top = rect.bottom + 8;
+			if (top + popHeight > winHeight - 10) {
+				top = rect.top - popHeight - 8;
+			}
+			if (top < 10) top = 10;
+			$pop.css({ left: Math.round(left) + "px", top: Math.round(top) + "px" });
+		}
+	}
+
+	function getCm11IssueTrafficLight(iss) {
+		if (iss.rsltYn === "Y") {
+			return { color: "#2563eb", bg: "#dbeafe", text: "#1e40af", label: "완료" };
+		}
+		var sts = String(iss.reqSt || '').trim();
+		if (sts === "REQST02") {
+			return { color: "#f59e0b", bg: "#fef3c7", text: "#92400e", label: "처리중" };
+		}
+		return { color: "#dc2626", bg: "#fee2e2", text: "#991b1b", label: "발생" };
+	}
+
+	function buildCm11IssuePopoverHtml(item, issues, isLoading) {
+		var totIss = issues ? issues.length : (parseInt(item.errCnt, 10) || 0);
+		var uncompIss = 0;
+		if (issues) {
+			uncompIss = issues.filter(function(x) {
+				return x.rsltYn !== 'Y';
+			}).length;
+		} else {
+			uncompIss = parseInt(item.errCompCnt, 10) || 0;
+		}
+		var hasUnresolved = uncompIss > 0;
+		var themeColor = hasUnresolved ? "#d9534f" : "#2563eb";
+		var badgeText = hasUnresolved ? ("미완료 " + uncompIss + "건") : "전체 완료";
+
+		var html = '';
+		html += '<div class="popover-title" style="border-bottom-color: ' + themeColor + '; color: ' + themeColor + ';">'
+		      + '  <span><i class="fas fa-exclamation-triangle" style="margin-right: 5px;"></i>문제발생 현황</span>'
+		      + '  <span class="popover-badge" style="background: ' + themeColor + ';">' + badgeText + '</span>'
+		      + '</div>';
+
+		if (item.clntNm) {
+			html += '<div class="popover-item"><b>고객사:</b> ' + cm11EscapeHtml(item.clntNm) + '</div>';
+		}
+		if (item.ctrtNm) {
+			html += '<div class="popover-item"><b>계약명:</b> ' + cm11EscapeHtml(item.ctrtNm) + '</div>';
+		}
+
+		if (isLoading) {
+			html += '<div class="popover-box" style="text-align: center; color: #666;">'
+			      + '  <i class="fa fa-spinner fa-spin" style="margin-right: 5px;"></i>문제 상세내역 조회 중...'
+			      + '</div>';
+		} else if (issues && issues.length > 0) {
+			html += '<div style="margin-top: 8px; font-weight: bold; font-size: 11.5px; color: #1e293b;">'
+			      + '  <i class="fas fa-list-alt" style="margin-right:4px; color:' + themeColor + ';"></i>등록된 문제 내역 (전체 ' + issues.length + '건)'
+			      + '</div>';
+			html += '<div class="popover-box" style="border-left-color: ' + themeColor + '; max-height: 220px; overflow-y: auto;">';
+
+			for (var i = 0; i < issues.length; i++) {
+				var iss = issues[i];
+				var traffic = getCm11IssueTrafficLight(iss);
+				var occDate = iss.reqDt || '-';
+				var actor = iss.ordrgNm || iss.regNm || '-';
+				var salesInfo = iss.salesCd ? ('[' + iss.salesCd + '] ') : '';
+				var subInfo = iss.subNm ? ('(' + iss.subNm + ') ') : '';
+				var title = iss.reqRmk || iss.eqpNm || iss.reqNo || '내용 없음';
+
+				html += '<div class="popover-issue-row clickable"'
+				      + ' data-file-trgt-key="' + cm11EscapeHtml(iss.fileTrgtKey || '') + '"'
+				      + ' data-req-no="' + cm11EscapeHtml(iss.reqNo || '') + '"'
+				      + ' data-rslt-no="' + cm11EscapeHtml(iss.rsltNo || '') + '"'
+				      + ' data-co-cd="' + cm11EscapeHtml(iss.coCd || '') + '"'
+				      + ' data-iss-no="' + cm11EscapeHtml(iss.issNo || '') + '">'
+				      + '  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">'
+				      + '    <span style="display:inline-block; padding:1px 5px; font-size:9.5px; font-weight:bold; border-radius:3px; background:' + traffic.bg + '; color:' + traffic.text + '; border:1px solid ' + traffic.color + '; flex-shrink:0;">' + traffic.label + '</span>'
+				      + '    <span style="font-size:10px; color:#888; text-align:right;">' + cm11EscapeHtml(occDate) + ' | ' + cm11EscapeHtml(actor) + '</span>'
+				      + '  </div>'
+				      + '  <div style="margin-top:3px; font-weight:600; color:#1e293b; word-break:break-all;">' + cm11EscapeHtml(salesInfo + subInfo + title) + '</div>'
+				      + (iss.rsltYn === 'Y' && iss.actCompDttm ? '<div style="font-size:10px; color:#2563eb; margin-top:1px;">완료일: ' + cm11EscapeHtml(iss.actCompDttm) + '</div>' : '')
+				      + '</div>';
+			}
+			html += '</div>';
+		} else {
+			html += '<div class="popover-box" style="text-align: center; color: #888;">등록된 문제가 없습니다.</div>';
+		}
+
+		return html;
+	}
+
+	function buildCm11DelayPopoverHtml(item, delays, isLoading) {
+		var totCnt = delays ? delays.length : (parseInt(item.cnt, 10) || 0);
+		var themeColor = "#d9534f";
+
+		var html = '';
+		html += '<div class="popover-title" style="border-bottom-color: ' + themeColor + '; color: ' + themeColor + ';">'
+		      + '  <span><i class="fas fa-clock" style="margin-right: 5px;"></i>일정지연 현황</span>'
+		      + '  <span class="popover-badge" style="background: ' + themeColor + ';">지연 ' + totCnt + '건</span>'
+		      + '</div>';
+
+		if (item.clntNm) {
+			html += '<div class="popover-item"><b>고객사:</b> ' + cm11EscapeHtml(item.clntNm) + '</div>';
+		}
+		if (item.ctrtNm) {
+			html += '<div class="popover-item"><b>계약명:</b> ' + cm11EscapeHtml(item.ctrtNm) + '</div>';
+		}
+
+		if (isLoading) {
+			html += '<div class="popover-box" style="text-align: center; color: #666;">'
+			      + '  <i class="fa fa-spinner fa-spin" style="margin-right: 5px;"></i>지연 상세내역 조회 중...'
+			      + '</div>';
+		} else if (delays && delays.length > 0) {
+			html += '<div style="margin-top: 8px; font-weight: bold; font-size: 11.5px; color: #1e293b;">'
+			      + '  <i class="fas fa-list-alt" style="margin-right:4px; color:' + themeColor + ';"></i>일정지연 내역 (전체 ' + delays.length + '건)'
+			      + '</div>';
+			html += '<div class="popover-box" style="border-left-color: ' + themeColor + '; max-height: 220px; overflow-y: auto;">';
+
+			for (var i = 0; i < delays.length; i++) {
+				var d = delays[i];
+				var diff = parseInt(d.varianceDt, 10);
+				var delayLabel = (!isNaN(diff) && diff < 0) ? ("D+" + Math.abs(diff) + "일") : "지연";
+				var planNm = d.wbsPlanNm ? ("[" + d.wbsPlanNm + "] ") : "";
+				var taskNm = d.wbsTaskNm || "세부 일정";
+				var salesCd = d.salesCd ? ("[" + d.salesCd + "] ") : "";
+				var rate = (d.wbsRate !== undefined && d.wbsRate !== null && d.wbsRate !== '') ? (d.wbsRate + "%") : "0%";
+				var endDt = d.wbsEndDt || "-";
+				var mngNm = d.wbsMngNm || "-";
+
+				html += '<div class="popover-issue-row">'
+				      + '  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">'
+				      + '    <span style="display:inline-block; padding:1px 5px; font-size:9.5px; font-weight:bold; border-radius:3px; background:#fee2e2; color:#991b1b; border:1px solid #dc2626; flex-shrink:0;">' + cm11EscapeHtml(delayLabel) + '</span>'
+				      + '    <span style="font-size:10px; color:#888; text-align:right;">종료예정 ' + cm11EscapeHtml(endDt) + ' | 진행 ' + cm11EscapeHtml(rate) + ' | ' + cm11EscapeHtml(mngNm) + '</span>'
+				      + '  </div>'
+				      + '  <div style="margin-top:3px; font-weight:600; color:#1e293b; word-break:break-all;">' + cm11EscapeHtml(salesCd + planNm + taskNm) + '</div>'
+				      + '</div>';
+			}
+			html += '</div>';
+		} else {
+			html += '<div class="popover-box" style="text-align: center; color: #888;">지연 내역이 없습니다.</div>';
+		}
+
+		return html;
+	}
+
+	function showCm11IssuePopover($badge) {
+		var badgeType = $badge.attr("data-badge-type") || "issue";
+		var isSum = $badge.attr("data-is-sum") === "Y";
+		var searchYm = $("#searchYear").val() + $("#searchMonth").val();
+		var coCd = (typeof jwt !== 'undefined' && jwt && jwt.coCd) ? jwt.coCd : 'GUN';
+		var item = null;
+
+		if (badgeType === "delay") {
+			if (isSum) {
+				item = {
+					coCd: coCd,
+					clntNm: "전체",
+					ctrtNm: "일정지연 합계",
+					cnt: $badge.attr("data-delay-cnt") || 0,
+					isSum: "Y"
+				};
+			} else {
+				var dIdx = parseInt($badge.attr("data-dindex"), 10);
+				var dList = (gridView2 && gridView2.target) ? gridView2.target.getList() : [];
+				var dRow = (!isNaN(dIdx) && dList[dIdx]) ? dList[dIdx] : null;
+				if (!dRow) return;
+				item = $.extend({}, dRow, { coCd: coCd, isSum: "N" });
+			}
+
+			var delayCacheKey = [coCd, item.isSum, item.clntNm || '', item.ctrtNm || ''].join("||");
+			cm11CurrentPopoverKey = "delay||" + delayCacheKey;
+
+			var $dPop = $("#cm11IssuePopover");
+			if ($dPop.length === 0) {
+				$dPop = $('<div id="cm11IssuePopover" class="wb-issue-popover"></div>');
+				$("body").append($dPop);
+			}
+
+			if (cm11DelayCache[delayCacheKey]) {
+				$dPop.html(buildCm11DelayPopoverHtml(item, cm11DelayCache[delayCacheKey], false)).show();
+				positionCm11IssuePopover($badge);
+				return;
+			}
+
+			$dPop.html(buildCm11DelayPopoverHtml(item, null, true)).show();
+			positionCm11IssuePopover($badge);
+
+			postAjax("/user/cm/cm11/selectScheduleDelayDetailList", {
+				coCd: item.coCd || coCd,
+				isSum: item.isSum,
+				clntNm: item.isSum === "Y" ? "" : (item.clntNm || ""),
+				ctrtNm: item.isSum === "Y" ? "" : (item.ctrtNm || "")
+			}, null, function(data) {
+				var resList = (data && data.resultList) ? data.resultList : [];
+				cm11DelayCache[delayCacheKey] = resList;
+				if ($dPop.is(":visible") && cm11CurrentPopoverKey === ("delay||" + delayCacheKey)) {
+					$dPop.html(buildCm11DelayPopoverHtml(item, resList, false));
+					positionCm11IssuePopover($badge);
+				}
+			}, false);
+			return;
+		}
+
+		if (isSum) {
+			item = {
+				coCd: coCd,
+				clntNm: "전체 (" + $("#searchYear").val() + "-" + $("#searchMonth").val() + ")",
+				ctrtNm: "월간 문제발생 합계",
+				errCnt: $badge.attr("data-err-cnt") || 0,
+				errCompCnt: $badge.attr("data-err-comp-cnt") || 0,
+				isSum: "Y"
+			};
+		} else {
+			var dindex = parseInt($badge.attr("data-dindex"), 10);
+			var list = (gridView4 && gridView4.target) ? gridView4.target.getList() : [];
+			var row = (!isNaN(dindex) && list[dindex]) ? list[dindex] : null;
+			if (!row) return;
+			item = $.extend({}, row, { isSum: "N" });
+		}
+
+		var cacheKey = [coCd, searchYm, item.isSum, item.clntNm || '', item.ctrtNm || ''].join("||");
+		cm11CurrentPopoverKey = cacheKey;
+
+		var $pop = $("#cm11IssuePopover");
+		if ($pop.length === 0) {
+			$pop = $('<div id="cm11IssuePopover" class="wb-issue-popover"></div>');
+			$("body").append($pop);
+		}
+
+		if (cm11IssueCache[cacheKey]) {
+			$pop.html(buildCm11IssuePopoverHtml(item, cm11IssueCache[cacheKey], false)).show();
+			positionCm11IssuePopover($badge);
+			return;
+		}
+
+		$pop.html(buildCm11IssuePopoverHtml(item, null, true)).show();
+		positionCm11IssuePopover($badge);
+
+		var fetchParam = {
+			coCd: item.coCd || coCd,
+			searchYm: searchYm,
+			isSum: item.isSum,
+			clntNm: item.isSum === "Y" ? "" : (item.clntNm || ""),
+			ctrtNm: item.isSum === "Y" ? "" : (item.ctrtNm || "")
+		};
+		postAjax("/user/cm/cm11/selectDisabilityDetailList", fetchParam, null, function(data) {
+			var resList = (data && data.resultList) ? data.resultList : [];
+			cm11IssueCache[cacheKey] = resList;
+			if ($pop.is(":visible") && cm11CurrentPopoverKey === cacheKey) {
+				$pop.html(buildCm11IssuePopoverHtml(item, resList, false));
+				positionCm11IssuePopover($badge);
+			}
+		}, false);
+	}
+
+	function openCm11QualityReqModal($rowEl) {
+		var fileTrgtKey = $rowEl.attr("data-file-trgt-key");
+		if (!fileTrgtKey) return;
+		var paramObj = {
+			"actionType": "U",
+			"fileTrgtKey": fileTrgtKey,
+			"reqNo": $rowEl.attr("data-req-no") || "",
+			"rsltNo": $rowEl.attr("data-rslt-no") || "",
+			"coCd": $rowEl.attr("data-co-cd") || jwt.coCd,
+			"userId": jwt.userId,
+			"deptId": jwt.deptId,
+			"issNo": $rowEl.attr("data-iss-no") || "",
+			"pgmId": "QM0101M01"
+		};
+		openModal("/static/html/user/qm/qm01/QM0101P01.html", 1600, $('body').height() - 40, "", paramObj, function() {
+			gridView4.setData();
+		});
+	}
+
+	function initCm11IssueBadgeEvents() {
+		if (cm11IssueEventsBound) return;
+		cm11IssueEventsBound = true;
+
+		var badgeSel = '[data-ax5grid="grid02"] .badge-issue, [data-ax5grid="grid04"] .badge-issue';
+
+		$(document).on("mouseenter.cm11Issue", badgeSel, function() {
+			clearCm11IssuePopoverTimer();
+			showCm11IssuePopover($(this));
+		});
+
+		$(document).on("mouseleave.cm11Issue", badgeSel, function() {
+			scheduleHideCm11IssuePopover(300);
+		});
+
+		$(document).on("mouseenter.cm11Issue", "#cm11IssuePopover", function() {
+			clearCm11IssuePopoverTimer();
+		});
+
+		$(document).on("mouseleave.cm11Issue", "#cm11IssuePopover", function() {
+			scheduleHideCm11IssuePopover(200);
+		});
+
+		$(document).on("mousedown.cm11Issue", function(e) {
+			if ($(e.target).closest('#cm11IssuePopover, ' + badgeSel).length === 0) {
+				hideCm11IssuePopover();
+			}
+		});
+
+		$(document).on("click.cm11Issue", "#cm11IssuePopover .popover-issue-row.clickable", function(e) {
+			e.stopPropagation();
+			var $rowEl = $(this);
+			hideCm11IssuePopover();
+			openCm11QualityReqModal($rowEl);
+		});
+
+		$(document).on("wheel.cm11Issue mousewheel.cm11Issue DOMMouseScroll.cm11Issue", function(e) {
+			var $pop = $("#cm11IssuePopover");
+			if ($pop.length === 0 || !$pop.is(":visible")) return;
+			if ($(e.target).closest("#cm11IssuePopover").length > 0) {
+				e.stopPropagation();
+				return;
+			}
+			hideCm11IssuePopover();
+		});
+
+		$(window).on("scroll.cm11Issue resize.cm11Issue", function() {
+			hideCm11IssuePopover();
+		});
+	}
+
 	var gridView4 = {
 			initView : function() {
 				this.target = new ax5.ui.grid();
@@ -356,20 +876,30 @@
 				    	[
 				    		{label: "합계", align:"center"},
 				    		{},
-		                    {key: "errCnt", collector: "sum", formatter:"money", align: "right"},
-		                    {key: "errCompCnt", collector: "sum", formatter:"money", align: "right"}
+		                    {key: "errCnt", collector: function() {
+		                    	var tot = 0, uncomp = 0;
+		                    	(this.list || []).forEach(function(n) {
+		                    		tot += parseInt(n.errCnt, 10) || 0;
+		                    		uncomp += parseInt(n.errCompCnt, 10) || 0;
+		                    	});
+		                    	return formatCm11IssueBadge(uncomp, tot, -1, true);
+		                    }, align: "center"}
 				    	]
 				    ],
 					columns: [
 			          	{key: "clntNm",     label: "고객사",   	align: "center",  width: "35%"},
-			          	{key: "ctrtNm",      label: "계약명",   	align: "left",  width: "40%"},
-			          	{key: "errCnt",     label: "문제건수",   	align: "right",  width: "13%", formatter:"money"},
-			          	{key: "errCompCnt", label: "미완료",   	align: "right",  width: "*", formatter:"money"}
+			          	{key: "ctrtNm",      label: "계약명",   	align: "left",  width: "43%"},
+			          	{key: "errCnt",     label: "미완료/전체", align: "center", width: "*", formatter: function() {
+			          		return this.item ? formatCm11IssueBadge(this.item.errCompCnt, this.item.errCnt, this.dindex, false) : '';
+			          	}}
 			        ]
 				});
 				return this;
 			},
 			setData : function() {
+				cm11IssueCache = {};
+				cm11DelayCache = {};
+				hideCm11IssuePopover();
 				var paramObj = {
 						option : $("[name=option]:checked").val(),
 						searchUnit : $("#searchUnit").val(),
@@ -545,6 +1075,7 @@
 		}, 600000);
 
 		authChk();
+		initCm11IssueBadgeEvents();
 		initTaskFlowNavigator();
 		adjustGridHeight();
 		$(window).off('resize.cm1101').on('resize.cm1101', adjustGridHeight);

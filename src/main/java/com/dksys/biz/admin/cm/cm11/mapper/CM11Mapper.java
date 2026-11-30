@@ -23,6 +23,10 @@ public interface CM11Mapper {
 	List<Map<String, String>> selectMonthlyStat(Map<String, String> paramMap);
 
 	List<Map<String, String>> selectScheduleDelayList(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectScheduleDelayDetailList(Map<String, String> paramMap);
 	
 	List<Map<String, String>> selectDisabilityList(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectDisabilityDetailList(Map<String, String> paramMap);
 }

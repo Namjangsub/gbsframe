@@ -52,9 +52,19 @@ public class CM11SvcImpl implements CM11Svc {
 	public List<Map<String, String>> selectScheduleDelayList(Map<String, String> paramMap) {
 		return cm11Mapper.selectScheduleDelayList(paramMap);
 	}
+
+	@Override
+	public List<Map<String, String>> selectScheduleDelayDetailList(Map<String, String> paramMap) {
+		return cm11Mapper.selectScheduleDelayDetailList(paramMap);
+	}
 	
 	@Override
 	public List<Map<String, String>> selectDisabilityList(Map<String, String> paramMap) {
 		return cm11Mapper.selectDisabilityList(paramMap);
+	}
+
+	@Override
+	public List<Map<String, String>> selectDisabilityDetailList(Map<String, String> paramMap) {
+		return cm11Mapper.selectDisabilityDetailList(paramMap);
 	}
 }

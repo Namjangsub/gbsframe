@@ -165,21 +165,23 @@
 			SELECT sum(T.PCHS_AMT+T.PCHS_VAT) AS PCHS_TOT,
 			       0 AS SALES_TOT,
 			       0 AS ORDRS_TOT,
-			       SUBSTRING(PCHS_DT, 0, 7)	AS TRST_DT       
+			       TO_CHAR(T.PCHS_DT, 'YYYY/MM') AS TRST_DT       
 			  FROM TB_SM12D01 T
 			 WHERE T.CO_CD  = 'TRN'
-			   AND T.PCHS_DT  BETWEEN SUBSTRING(#{searchYm}, 0, 4) || '0101' AND SUBSTRING(#{searchYm}, 0, 4)||'1231'  
-			 GROUP BY SUBSTRING(PCHS_DT, 0, 7)
+			   AND T.PCHS_DT  BETWEEN ADD_MONTHS(TO_DATE(SUBSTR(#{searchYm}, 1, 4) || '0101', 'YYYYMMDD'), -12)
+			                      AND TO_DATE(SUBSTR(#{searchYm}, 1, 4) || '1231235959', 'YYYYMMDDHH24MISS')
+			 GROUP BY TO_CHAR(T.PCHS_DT, 'YYYY/MM')
 		UNION ALL
 			--매출금액
 			SELECT 0 AS PCHS_TOT,
 			       sum(NVL(SELL_BILL_AMT,0) * NVL(EXRATE,1))  AS SALES_TOT,
 			       0 AS ORDRS_TOT,
-			       SUBSTRING(SELL_BILL_DT, 0, 7) AS TRST_DT
+			       TO_CHAR(SELL_BILL_DT, 'YYYY/MM') AS TRST_DT
 			  FROM TB_CR04M01
 			 WHERE CO_CD = #{coCd}
-			   AND SELL_BILL_DT  BETWEEN  SUBSTRING(#{searchYm}, 0, 4) || '0101' AND SUBSTRING(#{searchYm}, 0, 4)||'1231' 
-			 GROUP BY SUBSTRING(SELL_BILL_DT, 0, 7)
+			   AND SELL_BILL_DT  BETWEEN ADD_MONTHS(TO_DATE(SUBSTR(#{searchYm}, 1, 4) || '0101', 'YYYYMMDD'), -12)
+			                         AND TO_DATE(SUBSTR(#{searchYm}, 1, 4) || '1231235959', 'YYYYMMDDHH24MISS')
+			 GROUP BY TO_CHAR(SELL_BILL_DT, 'YYYY/MM')
 		UNION ALL
 			--수주금액
 			SELECT 0 AS PCHS_TOT,
@@ -190,44 +192,22 @@
 					       TO_CHAR(T.ORDRS_DT,'YYYY/MM') YYYYMM 
 					  FROM TB_CR02M01 T
 					 WHERE T.CO_CD = 'GUN'
-					   AND T.ORDRS_DT  BETWEEN   SUBSTRING('202402', 0, 4)||'0101' AND SUBSTRING('202402', 0, 4)||'1231'
+					   AND T.ORDRS_DT  BETWEEN ADD_MONTHS(TO_DATE(SUBSTR(#{searchYm}, 1, 4) || '0101', 'YYYYMMDD'), -12)
+					                       AND TO_DATE(SUBSTR(#{searchYm}, 1, 4) || '1231235959', 'YYYYMMDDHH24MISS')
 					   AND ORDRS_AMT != 0
 					   AND T.ORDRS_DIV NOT IN ('ORDRSDIV8', 'ORDRSDIV9') 
 				  )
 			 GROUP BY YYYYMM
 		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/01' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/02' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/03' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/04' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/05' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/06' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/07' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/08' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/09' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/10' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/11' FROM DUAL
-		UNION ALL
-		SELECT 0, 0, 0, SUBSTRING(#{searchYm}, 0, 4) || '/12' FROM DUAL)
+			SELECT 0, 0, 0,
+			       TO_CHAR(ADD_MONTHS(TO_DATE(SUBSTR(#{searchYm}, 1, 4) || '01', 'YYYYMM'), LEVEL - 13), 'YYYY/MM') AS TRST_DT
+			  FROM DUAL
+			CONNECT BY LEVEL <![CDATA[<=]]> 24)
 	GROUP BY TRST_DT
 	ORDER BY TRST_DT
 	</select>
 	
-	<select id="selectScheduleDelayList" resultType="CamelMap">
-			SELECT 
-			   		X.CLNT_NM||'('||X.CLNT_PJT_NM ||')' AS CLNT_NM 
-     	 		  , X.CTRT_NM                        	AS CTRT_NM
-                  , COUNT(X.CLNT_NM)   					AS CNT
+	<sql id="scheduleDelayBaseSql">
               FROM (
 	                    WITH SJD AS --수주상세 
 	                         ( 
@@ -309,7 +289,37 @@
                    ) AS X
              WHERE 1 = 1
      		   AND WBS_MNG_ID IS NOT NULL 
+	</sql>
+
+	<select id="selectScheduleDelayList" resultType="CamelMap">
+			SELECT 
+			   		X.CLNT_NM||'('||X.CLNT_PJT_NM ||')' AS CLNT_NM 
+     	 		  , X.CTRT_NM                        	AS CTRT_NM
+                  , COUNT(X.CLNT_NM)   					AS CNT
+              <include refid="scheduleDelayBaseSql"/>
     		GROUP BY X.CLNT_NM, X.CLNT_PJT_NM, X.CTRT_NM 
+	</select>
+
+	<select id="selectScheduleDelayDetailList" resultType="CamelMap">
+			SELECT
+					X.CO_CD
+				  , X.CLNT_NM || '(' || X.CLNT_PJT_NM || ')' AS CLNT_NM
+				  , X.CTRT_NM
+				  , X.SALES_CD
+				  , X.WBS_PLAN_NM
+				  , X.WBS_TASK_NM
+				  , X.WBS_STRT_DT
+				  , X.WBS_END_DT
+				  , X.WBS_RATE
+				  , X.WBS_MNG_NM
+				  , X.VARIANCE_DT
+				  , X.PLAN_VER_NO
+			  <include refid="scheduleDelayBaseSql"/>
+			<if test="isSum == null or !isSum.equals('Y'.toString())">
+			   AND X.CLNT_NM || '(' || X.CLNT_PJT_NM || ')' = #{clntNm, jdbcType=VARCHAR}
+			   AND NVL(X.CTRT_NM, '__NULL__') = NVL(#{ctrtNm, jdbcType=VARCHAR}, '__NULL__')
+			</if>
+			 ORDER BY X.VARIANCE_DT ASC, X.SALES_CD ASC, X.WBS_END_DT ASC
 	</select>
 	
 
@@ -329,5 +339,41 @@
 		   AND T.REQ_DT BETWEEN  TO_DATE(#{searchYm} || '01', 'YYYYMMDD') AND LAST_DAY(TO_DATE(#{searchYm} || '01', 'YYYYMMDD'))
 		 -- GROUP BY T.CO_CD, C.CLNT_NM, M.CLNT_PJT, T.SALES_CD, M.CTRT_NM
 		  GROUP BY T.CO_CD, C.CLNT_NM, M.CLNT_PJT, M.CTRT_NM
-	</select>	
+	</select>
+
+	<select id="selectDisabilityDetailList" resultType="CamelMap">
+		SELECT  T.FILE_TRGT_KEY,
+				T.CO_CD,
+				T.REQ_NO,
+				T.ISS_NO,
+				P.RSLT_NO,
+				T.SALES_CD,
+				X.EQP_NM,
+				C.CLNT_NM || '(' || (SELECT FN_CM05M01_CD_TO_NM(M.CLNT_PJT) FROM DUAL) || ')' AS CLNT_NM,
+				M.CTRT_NM,
+				TO_CHAR(T.REQ_DT, 'YYYY-MM-DD') AS REQ_DT,
+				T.REQ_ST,
+				FN_CM05M01_CD_TO_NM(T.REQ_ST) AS REQ_ST_NM,
+				NVL(T.RSLT_YN, 'N') AS RSLT_YN,
+				FN_CM05M01_CD_TO_NM(T.SUB_CD) AS SUB_NM,
+				T.REQ_RMK,
+				N1.NAME AS REG_NM,
+				N2.NAME AS ORDRG_NM,
+				TO_CHAR(T.ACT_COMP_DTTM, 'YYYY-MM-DD') AS ACT_COMP_DTTM
+		  FROM TB_QM01M01 T
+		  INNER JOIN TB_CR02D02 AS X ON X.CO_CD = T.CO_CD AND X.SALES_CD = T.SALES_CD
+		  INNER JOIN TB_CR02M01 AS M ON M.CO_CD = X.CO_CD AND M.ORDRS_NO = X.ORDRS_NO
+		  INNER JOIN TB_BM02M01 AS C ON M.ORDRS_CLNT_CD = C.CLNT_CD
+		  LEFT OUTER JOIN TB_QM01P01 AS P ON P.CO_CD = T.CO_CD AND P.REQ_NO = T.REQ_NO
+		  LEFT OUTER JOIN TB_CM06M01 AS N1 ON N1.ID = T.REG_ID
+		  LEFT OUTER JOIN TB_CM06M01 AS N2 ON N2.ID = T.ORDRG_ID
+		 WHERE T.PART_CD = 'COBTP03'
+		   AND T.CO_CD = #{coCd}
+		   AND T.REQ_DT BETWEEN TO_DATE(#{searchYm} || '01', 'YYYYMMDD') AND LAST_DAY(TO_DATE(#{searchYm} || '01', 'YYYYMMDD'))
+		<if test="isSum == null or !isSum.equals('Y'.toString())">
+		   AND C.CLNT_NM || '(' || (SELECT FN_CM05M01_CD_TO_NM(M.CLNT_PJT) FROM DUAL) || ')' = #{clntNm, jdbcType=VARCHAR}
+		   AND NVL(M.CTRT_NM, '__NULL__') = NVL(#{ctrtNm, jdbcType=VARCHAR}, '__NULL__')
+		</if>
+		 ORDER BY CASE WHEN NVL(T.RSLT_YN, 'N') = 'Y' THEN 1 ELSE 0 END, T.REQ_DT DESC, T.REQ_NO DESC
+	</select>
 </mapper>
