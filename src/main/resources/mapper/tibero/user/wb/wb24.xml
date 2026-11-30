@@ -597,6 +597,28 @@
 
 
 
+	<sql id="dashboardReqEffectiveSts">
+		CASE
+		    WHEN ISU.REQ_NO IS NULL THEN ISU.ISS_STS
+		    WHEN QM.REQ_ST = 'REQST03' THEN 'REQST03'
+		    WHEN ISU.ISS_STS = 'ISSSTS03' THEN 'ISSSTS03'
+		    WHEN QM.REQ_ST = 'REQST02'
+		      OR ISU.ISS_STS = 'ISSSTS02'
+		      OR QP.RSLT_NO IS NOT NULL
+		      OR EXISTS (
+		          SELECT 1
+		            FROM TB_WB20M03 W
+		           WHERE W.TODO_DIV1_CODE_ID = 'TODODIV20'
+		             AND NVL(TRIM(W.ETC_FIELD3), 'X') != 'DEL'
+		             AND (
+		                 W.TODO_NO = ISU.REQ_NO
+		                 OR (QP.RSLT_NO IS NOT NULL AND W.TODO_NO = QP.RSLT_NO)
+		             )
+		      ) THEN 'REQST02'
+		    ELSE NVL(QM.REQ_ST, ISU.ISS_STS)
+		END
+	</sql>
+
      <select id="selectWbsIssueListDashboard" parameterType="Map" resultType="camelMap">
 			WITH ISU AS --이슈정보
 			     (
@@ -615,8 +637,8 @@
 			                    , ISU.ISS_DIV                                 --이슈유형
 			                    , (SELECT FN_CM05M01_CD_TO_NM(ISU.ISS_DIV) FROM DUAL) AS ISS_DIV_NM
 			                    , ISU.ISS_CNTS                                --이슈내용
-			                    , decode(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST)      AS ISS_STS	--이슈상태
-			                    , (SELECT FN_CM05M01_CD_TO_NM( decode(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST)) FROM DUAL) AS ISS_STS_NM
+			                    , (<include refid="dashboardReqEffectiveSts"/>) AS ISS_STS	--이슈상태
+			                    , (SELECT FN_CM05M01_CD_TO_NM(<include refid="dashboardReqEffectiveSts"/>) FROM DUAL) AS ISS_STS_NM
 			                    , decode(ISU.REQ_NO, '', ISU.ACT_ID, QM.ORDRG_ID) AS ACT_ID --조치담당자
 			                    , TO_CHAR(ACT.ACTS_DT,'YYYY-MM-DD') AS ACTS_DT--조치 시작일
 			                    , TO_CHAR(ACT.ACTE_DT,'YYYY-MM-DD') AS ACTE_DT--조치 종료일
@@ -656,8 +678,8 @@
 			                    , ISU.ISS_DIV                                             --이슈유형
 			                    , (SELECT FN_CM05M01_CD_TO_NM(ISU.ISS_DIV) FROM DUAL) AS ISS_DIV_NM
 			                    , ISU.ISS_CNTS                                            --이슈내용
-			                    , decode(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST)      AS ISS_STS	--이슈상태
-			                    , (SELECT FN_CM05M01_CD_TO_NM( decode(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST)) FROM DUAL) AS ISS_STS_NM
+			                    , (<include refid="dashboardReqEffectiveSts"/>) AS ISS_STS	--이슈상태
+			                    , (SELECT FN_CM05M01_CD_TO_NM(<include refid="dashboardReqEffectiveSts"/>) FROM DUAL) AS ISS_STS_NM
 			                    , decode(ISU.REQ_NO, '', ISU.ACT_ID, QM.ORDRG_ID) AS ACT_ID --조치담당자
 			                    , TO_CHAR(ACT.ACTS_DT,'YYYY-MM-DD')  AS ACTS_DT           --조치 시작일
 			                    , TO_CHAR(ACT.ACTE_DT,'YYYY-MM-DD')  AS ACTE_DT           --조치 종료일

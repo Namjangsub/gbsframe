@@ -263,6 +263,9 @@ public class QM01SvcImpl implements QM01Svc {
             result += wb20Svc.insertTodoMaster(paramMap);
             fillAmApplicant(paramMap, "regId");
             erpAmSyncHelper.sync(qualityAmSyncAdapter, paramMap, "TODODIV2020");
+            if (hasBindingApprovalArr(paramMap.get("approvalArr"))) {
+                promoteReqStToInProgressIfOpen(paramMap);
+            }
         } else {
             erpAmSyncHelper.rerenderDocHtml(qualityAmSyncAdapter, paramMap, "TODODIV2020");
         }
@@ -524,6 +527,7 @@ public class QM01SvcImpl implements QM01Svc {
 		//공유-결재
 		Type stringList2 = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
 		List<Map<String, String>> sharngArr = gson.fromJson(paramMap.get("approvalArr"), stringList2);
+		boolean hasBindingApproval = false;
 		if (sharngArr != null && sharngArr.size() > 0 ) {
 			int iSharng = 1;
 			int iApproval = 1;
@@ -540,6 +544,7 @@ public class QM01SvcImpl implements QM01Svc {
                     QM01Mapper.insertWbsSharngList(sharngMap);
                     iSharng++;
 	        	} else {
+                    hasBindingApproval = true;
                     sharngMap.put("sanCtnSn", Integer.toString(iApproval));
                     sharngMap.put("pgParam", pgParam2);
                     QM01Mapper.insertWbsApprovalList(sharngMap);
@@ -624,6 +629,9 @@ public class QM01SvcImpl implements QM01Svc {
 		if (paramMap.containsKey("approvalArr")) {
 			fillAmApplicant(paramMap, "regId");
 			erpAmSyncHelper.sync(qualityAmSyncAdapter, paramMap, "TODODIV2020");
+			if (hasBindingApproval || hasBindingApprovalArr(paramMap.get("approvalArr"))) {
+				promoteReqStToInProgressIfOpen(paramMap);
+			}
 		}
 
 	    return rtnMap;
@@ -661,6 +669,7 @@ public class QM01SvcImpl implements QM01Svc {
 		paramMap.put("fdmtSolutCd", fdmtSolutCd);		// 선택된 근본대책 추가 (FDMTSOLUT=FDMTSOLUT01,FDMTSOLUT02,FDMTSOLUT03..)
 		int result = QM01Mapper.insertQualityResp(paramMap);		
 		int result2 = QM01Mapper.updateReqRsltChg(paramMap);// 실적등록 여부 갱신 
+		promoteReqStToInProgressIfOpen(paramMap);
 		//---------------------------------------------------------------  
 		//첨부 화일 처리 시작  (처음 등록시에는 화일 삭제할게 없음)
 		//---------------------------------------------------------------  
@@ -991,6 +1000,74 @@ public class QM01SvcImpl implements QM01Svc {
       Map<String, String> userInfo = cm06Mapper.selectUserInfo(userParam);
       paramMap.put("reqNm", userInfo != null && userInfo.get("name") != null ? userInfo.get("name") : applicantId);
     }
+  }
+
+  /**
+   * 결재선 JSON에 구속 결재(공유/TODODIV10 제외, gyrsult 제외) 행이 존재하는지 확인한다.
+   */
+  private boolean hasBindingApprovalArr(String approvalArrJson) {
+    if (approvalArrJson == null || approvalArrJson.trim().isEmpty()) {
+      return false;
+    }
+    try {
+      Gson gson = new Gson();
+      Type listType = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+      List<Map<String, String>> list = gson.fromJson(approvalArrJson, listType);
+      if (list == null || list.isEmpty()) {
+        return false;
+      }
+      for (Map<String, String> row : list) {
+        if (row == null) continue;
+        String gb = row.get("gb");
+        String div1 = row.get("todoDiv1CodeId");
+        if ("공유".equals(gb) || "TODODIV10".equals(div1)) {
+          continue;
+        }
+        String usr = row.get("usrNm") != null ? row.get("usrNm") : row.get("todoId");
+        if (usr != null && usr.contains("gyrsult")) {
+          continue;
+        }
+        return true;
+      }
+    } catch (Exception ignored) {
+      return false;
+    }
+    return false;
+  }
+
+  /**
+   * 발주요청서 결재 상신 또는 결과 등록 시 완료(REQST03)가 아닌 접수(REQST01) 상태면 진행(REQST02)으로 전이한다.
+   */
+  private void promoteReqStToInProgressIfOpen(Map<String, String> paramMap) {
+    if (paramMap == null) {
+      return;
+    }
+    String reqNo = paramMap.get("reqNo");
+    if ((reqNo == null || reqNo.trim().isEmpty()) && paramMap.get("rsltNo") != null) {
+      String rsltNo = paramMap.get("rsltNo").trim();
+      if (rsltNo.startsWith("RES") && rsltNo.length() >= 10) {
+        reqNo = "REQ" + rsltNo.substring(3, 10);
+      }
+    }
+    if (reqNo != null && reqNo.startsWith("RES") && reqNo.length() >= 10) {
+      reqNo = "REQ" + reqNo.substring(3, 10);
+    }
+    if (reqNo == null || reqNo.trim().isEmpty()) {
+      return;
+    }
+    Map<String, String> stParam = new HashMap<>();
+    stParam.put("reqNo", reqNo);
+    Map<String, String> currReqSt = QM01Mapper.selectReqStCurrentStatus(stParam);
+    if (currReqSt == null) {
+      return;
+    }
+    String reqSt = currReqSt.get("reqSt");
+    if ("REQST03".equals(reqSt) || "REQST02".equals(reqSt)) {
+      return;
+    }
+    stParam.put("userId", paramMap.get("userId") != null ? paramMap.get("userId") : "");
+    stParam.put("pgmId", paramMap.get("pgmId") != null && !paramMap.get("pgmId").trim().isEmpty() ? paramMap.get("pgmId") : "QM0101P01");
+    QM01Mapper.updateReqSt(stParam);
   }
 
 }

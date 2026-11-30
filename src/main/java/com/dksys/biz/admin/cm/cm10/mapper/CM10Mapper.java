@@ -48,4 +48,6 @@ public interface CM10Mapper {
 
 	List<Map<String, Object>> selectTaskFlowCustomerWbsIssueList(Map<String, String> paramMap);
 
+	Map<String, Object> selectOrdrgIssueProgressDetail(Map<String, String> paramMap);
+
 }

@@ -124,4 +124,9 @@ public class CM10SvcImpl implements CM10Svc {
 	public List<Map<String, Object>> selectTaskFlowCustomerWbsIssueList(Map<String, String> paramMap) {
 		return cm10Mapper.selectTaskFlowCustomerWbsIssueList(paramMap);
 	}
+
+	@Override
+	public Map<String, Object> selectOrdrgIssueProgressDetail(Map<String, String> paramMap) {
+		return cm10Mapper.selectOrdrgIssueProgressDetail(paramMap);
+	}
 }

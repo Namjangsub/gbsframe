@@ -44,6 +44,36 @@
 		});
 	}
 
+	function formatDateStr(val) {
+		if (val === null || val === undefined || val === "") return "";
+		var rawStr = String(val).trim();
+		if (typeof val === "number" || /^\d{12,13}$/.test(rawStr)) {
+			var ts = Number(val);
+			if (!isNaN(ts)) {
+				if (typeof window.moment === "function") {
+					return window.moment(ts).format("YYYY-MM-DD");
+				}
+				var d = new Date(ts);
+				if (!isNaN(d.getTime())) {
+					var m = d.getMonth() + 1;
+					var day = d.getDate();
+					return d.getFullYear() + "-" + (m < 10 ? "0" + m : m) + "-" + (day < 10 ? "0" + day : day);
+				}
+			}
+		}
+		if (/^\d{8}$/.test(rawStr)) {
+			return rawStr.slice(0, 4) + "-" + rawStr.slice(4, 6) + "-" + rawStr.slice(6, 8);
+		}
+		if (/^\d{4}-\d{2}-\d{2}/.test(rawStr)) {
+			return rawStr.slice(0, 10);
+		}
+		if (typeof window.moment === "function") {
+			var parsed = window.moment(rawStr);
+			if (parsed.isValid()) return parsed.format("YYYY-MM-DD");
+		}
+		return rawStr;
+	}
+
 	function formatSignStatus(label, status) {
 		if (!status) return null;
 		if (status === "Y") return label + ':<span style="color:#1a73e8;font-weight:600;">승인</span>';
@@ -51,19 +81,133 @@
 		return label + ':<span style="color:#888;">진행</span>';
 	}
 
-	function buildIssueRowPopoverHtml(item) {
+	function resolveStageBadgeStyle(kind) {
+		if (kind === "done") return { bg: "#dbeafe", color: "#1e40af", border: "#93c5fd" };
+		if (kind === "progress") return { bg: "#dcfce7", color: "#15803d", border: "#86efac" };
+		if (kind === "draft") return { bg: "#fef3c7", color: "#92400e", border: "#fcd34d" };
+		if (kind === "reject") return { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" };
+		return { bg: "#f1f5f9", color: "#64748b", border: "#cbd5e1" };
+	}
+
+	function evalApprStageState(apprSts, isDoneFlag, suffix) {
+		var sfx = suffix ? (" " + suffix) : "";
+		if (apprSts === "반려") return { kind: "reject", text: "반려" + sfx };
+		if (isDoneFlag || apprSts === "승인완료" || apprSts === "일괄승인") {
+			return { kind: "done", text: "완료" + sfx };
+		}
+		if (apprSts && apprSts.indexOf("진행") >= 0) {
+			return { kind: "progress", text: "진행중(" + apprSts.replace(" 진행", "") + ")" };
+		}
+		return { kind: "draft", text: "작성" + sfx };
+	}
+
+	function buildStagePipelineHtml(item, detail, isLoading) {
+		var isNonWbsEntry = (item.gubun === "일보" || item.gubun === "프로젝트");
+		if (isNonWbsEntry) return "";
+
+		if (isLoading && !detail) {
+			return '<div class="popover-stage-flow" style="justify-content:center; color:#64748b; font-size:10.5px;">'
+			     + '  <i class="fa fa-spinner fa-spin" style="margin-right:5px;"></i>단계별 진행상태 확인 중...'
+			     + '</div>';
+		}
+
+		var src = detail ? $.extend({}, item, detail) : item;
+		var hasReqNo = Boolean(src.reqNo && String(src.reqNo).trim());
+		var hasRsltNo = Boolean(src.rsltNo && String(src.rsltNo).trim());
+		var hasActDirect = Boolean(src.actIssNo || (src.actCnts && String(src.actCnts).trim()) || (src.actApprSts && src.actApprSts !== "미상신"));
+
+		// 1단계: 문제등록
+		var s1Done = Boolean(hasReqNo || src.issSts === "ISSSTS03" || src.issApprSts === "승인완료" || src.acteDt);
+		var s1;
+		if (src.issApprSts === "반려") {
+			s1 = { kind: "reject", text: "반려" };
+		} else if (s1Done) {
+			s1 = { kind: "done", text: "완료" };
+		} else if (src.issApprSts && src.issApprSts.indexOf("진행") >= 0) {
+			s1 = { kind: "progress", text: "진행중(" + src.issApprSts.replace(" 진행", "") + ")" };
+		} else if (src.issSts === "ISSSTS02") {
+			s1 = { kind: "progress", text: "진행중" };
+		} else {
+			s1 = { kind: "draft", text: "작성" };
+		}
+
+		// 2단계: 발주요청서 (발주 미발행 + 직접조치 등록 시 직접조치로 표시)
+		var s2Label = "2. 발주요청서";
+		var s2;
+		if (hasReqNo) {
+			var reqDone = (src.reqSt === "REQST02" || src.reqSt === "REQST03" || src.reqApprSts === "승인완료");
+			s2 = evalApprStageState(src.reqApprSts || "", reqDone, "");
+		} else if (hasActDirect) {
+			s2Label = "2. 직접조치";
+			var actDone = Boolean(src.issSts === "ISSSTS03" || src.acteDt || src.actApprSts === "승인완료");
+			s2 = evalApprStageState(src.actApprSts || "", actDone, "");
+		} else {
+			s2 = { kind: "none", text: "미작성" };
+		}
+
+		// 3단계: 발주요청서 결과
+		var s3Label = "3. 발주요청결과";
+		var s3;
+		if (!hasReqNo) {
+			s3 = { kind: "none", text: "미작성" };
+		} else if (!hasRsltNo) {
+			s3 = { kind: "none", text: "미작성" };
+		} else if (src.sameTimeResult === "Y") {
+			var sameDone = (src.reqSt === "REQST03" || src.reqApprSts === "승인완료");
+			s3 = evalApprStageState(src.reqApprSts || "", sameDone, "(일괄)");
+		} else {
+			var rsltDone = (src.reqSt === "REQST03" || src.rsltApprSts === "승인완료");
+			s3 = evalApprStageState(src.rsltApprSts || "", rsltDone, "");
+		}
+
+		var steps = [
+			{ label: "1. 문제등록", state: s1 },
+			{ label: s2Label, state: s2 },
+			{ label: s3Label, state: s3 }
+		];
+
+		var activeIdx = 0;
+		if (s3.kind !== "none") activeIdx = 2;
+		else if (s2.kind !== "none") activeIdx = 1;
+		else activeIdx = 0;
+
+		var out = '<div class="popover-stage-flow">';
+		for (var i = 0; i < steps.length; i++) {
+			var st = steps[i];
+			var sty = resolveStageBadgeStyle(st.state.kind);
+			var activeCls = (i === activeIdx) ? " is-active" : "";
+			var activeBorder = (i === activeIdx) ? ("border-color:" + sty.border + ";") : "";
+			out += '<div class="popover-stage-step' + activeCls + '" style="' + activeBorder + '">'
+			     + '  <div class="popover-stage-label">' + escapeHtml(st.label) + '</div>'
+			     + '  <span class="popover-stage-state" style="background:' + sty.bg + '; color:' + sty.color + '; border:1px solid ' + sty.border + ';">'
+			     +      escapeHtml(st.state.text)
+			     + '  </span>'
+			     + '</div>';
+			if (i < steps.length - 1) {
+				out += '<div class="popover-stage-arrow"><i class="fas fa-chevron-right"></i></div>';
+			}
+		}
+		out += '</div>';
+		return out;
+	}
+
+	function buildIssueRowPopoverHtml(rawItem, detail, isLoading) {
+		var item = detail ? $.extend({}, rawItem, detail) : rawItem;
 		var hasReqNo = Boolean(item.reqNo && String(item.reqNo).trim());
 		var isNonWbsEntry = (item.gubun === "일보" || item.gubun === "프로젝트");
 		var hasResult = Boolean(
 			item.issSts === "ISSSTS03" ||
 			item.issSts === "REQST03" ||
+			item.reqSt === "REQST03" ||
 			(item.actCnts && String(item.actCnts).trim()) ||
+			(item.rsltActCnts && String(item.rsltActCnts).trim()) ||
 			(!isNonWbsEntry && item.acteDt && String(item.acteDt).trim())
 		);
 
 		var titleText = item.issueTitle || item.issSj;
 		var issueNo = item.workRptNo || item.issNo;
-		var occurDt = item.workRptDt || (item.creatDttm ? String(item.creatDttm).slice(0, 10) : "") || item.actsDt || "-";
+		var occurDt = formatDateStr(item.workRptDt) || formatDateStr(item.creatDttm) || formatDateStr(item.actsDt) || "-";
+		var doneDt = formatDateStr(item.acteDt) || formatDateStr(item.reqDt) || "-";
 		var writerNm = item.workRptIdNm || item.creatIdNm;
 		var writerText = writerNm ? (writerNm + (item.workRptDeptNm ? " (" + item.workRptDeptNm + ")" : "")) : "";
 		var actorText = item.actIdNm ? (item.actIdNm + (item.actDeptNm ? " (" + item.actDeptNm + ")" : "")) : "";
@@ -73,6 +217,9 @@
 		if (item.codeIdNm) stageParts.push(item.codeIdNm);
 		var stageText = stageParts.join(" / ");
 		var contentText = item.workRptRmk || item.issCnts;
+		var stagePipelineHtml = buildStagePipelineHtml(item, detail, isLoading);
+		var actCause = item.measRst || item.rsltMeasRst;
+		var actResult = item.actCnts || item.rsltActCnts;
 
 		var html = "";
 
@@ -83,6 +230,7 @@
 				      +    escapeHtml(titleText || "발주요청 결과") + '</span>'
 				      + '  <span class="popover-badge" style="background: #1a73e8;">발주요청 완료</span>'
 				      + '</div>';
+				html += stagePipelineHtml;
 
 				if (item.salesCd) {
 					html += '<div class="popover-item"><b>Sales Code:</b> ' + escapeHtml(item.salesCd) + '</div>';
@@ -91,21 +239,21 @@
 					html += '<div class="popover-item"><b>구분/단계:</b> ' + escapeHtml(stageText) + '</div>';
 				}
 				html += '<div class="popover-item"><b>발주번호:</b> <span style="font-weight:600; color:#1a73e8;">' + escapeHtml(item.reqNo) + '</span></div>';
-				html += '<div class="popover-item"><b>완료일자:</b> ' + escapeHtml(item.acteDt || item.reqDt || "-") + '</div>';
+				html += '<div class="popover-item"><b>완료일자:</b> ' + escapeHtml(doneDt) + '</div>';
 				if (actorText) {
 					html += '<div class="popover-item"><b>조치담당자:</b> ' + escapeHtml(actorText) + '</div>';
 				}
 				if (item.vendCdNm) {
 					html += '<div class="popover-item"><b>외주업체:</b> ' + escapeHtml(item.vendCdNm) + '</div>';
 				}
-				if (item.measRst) {
+				if (actCause) {
 					html += '<div class="popover-divider"></div>';
 					html += '<div class="popover-item"><b>조치원인:</b></div>';
-					html += '<div class="popover-box" style="border-left-color: #6c757d;">' + escapeHtml(item.measRst) + '</div>';
+					html += '<div class="popover-box" style="border-left-color: #6c757d;">' + escapeHtml(actCause) + '</div>';
 				}
-				if (item.actCnts) {
+				if (actResult) {
 					html += '<div class="popover-item"><b>조치결과:</b></div>';
-					html += '<div class="popover-box" style="border-left-color: #1a73e8; color: #1a73e8; font-weight: 500;">' + escapeHtml(item.actCnts) + '</div>';
+					html += '<div class="popover-box" style="border-left-color: #1a73e8; color: #1a73e8; font-weight: 500;">' + escapeHtml(actResult) + '</div>';
 				}
 				if (item.actFdmtSolutNm || item.actFdmtSolutCnt) {
 					html += '<div class="popover-divider"></div>';
@@ -130,6 +278,7 @@
 				      +    escapeHtml(titleText || "문제 조치결과") + '</span>'
 				      + '  <span class="popover-badge" style="background: #1a73e8;">문제조치 완료</span>'
 				      + '</div>';
+				html += stagePipelineHtml;
 
 				if (item.salesCd) {
 					html += '<div class="popover-item"><b>Sales Code:</b> ' + escapeHtml(item.salesCd) + '</div>';
@@ -140,21 +289,21 @@
 				if (issueNo) {
 					html += '<div class="popover-item"><b>문제번호:</b> ' + escapeHtml(issueNo) + '</div>';
 				}
-				html += '<div class="popover-item"><b>완료일자:</b> ' + escapeHtml(item.acteDt || "-") + '</div>';
+				html += '<div class="popover-item"><b>완료일자:</b> ' + escapeHtml(formatDateStr(item.acteDt) || "-") + '</div>';
 				if (writerText) {
 					html += '<div class="popover-item"><b>작성자:</b> ' + escapeHtml(writerText) + '</div>';
 				}
 				if (actorText) {
 					html += '<div class="popover-item"><b>조치담당자:</b> ' + escapeHtml(actorText) + '</div>';
 				}
-				if (item.measRst) {
+				if (actCause) {
 					html += '<div class="popover-divider"></div>';
 					html += '<div class="popover-item"><b>조치원인:</b></div>';
-					html += '<div class="popover-box" style="border-left-color: #6c757d;">' + escapeHtml(item.measRst) + '</div>';
+					html += '<div class="popover-box" style="border-left-color: #6c757d;">' + escapeHtml(actCause) + '</div>';
 				}
-				if (item.actCnts) {
+				if (actResult) {
 					html += '<div class="popover-item"><b>조치결과:</b></div>';
-					html += '<div class="popover-box" style="border-left-color: #1a73e8; color: #1a73e8; font-weight: 500;">' + escapeHtml(item.actCnts) + '</div>';
+					html += '<div class="popover-box" style="border-left-color: #1a73e8; color: #1a73e8; font-weight: 500;">' + escapeHtml(actResult) + '</div>';
 				}
 				if (item.actFdmtSolutNm || item.actFdmtSolutCnt) {
 					html += '<div class="popover-divider"></div>';
@@ -178,6 +327,7 @@
 			      +    escapeHtml(titleText || "발주요청 진행중") + '</span>'
 			      + '  <span class="popover-badge" style="background: #28a745;">' + escapeHtml(reqBadgeText) + '</span>'
 			      + '</div>';
+			html += stagePipelineHtml;
 
 			if (item.salesCd) {
 				html += '<div class="popover-item"><b>Sales Code:</b> ' + escapeHtml(item.salesCd) + '</div>';
@@ -188,8 +338,9 @@
 			html += '<div class="popover-item"><b>발주번호:</b> <span style="font-weight:600; color:#28a745;">' + escapeHtml(item.reqNo) + '</span></div>';
 
 			if (item.reqDt || item.custReqDt) {
-				var reqDtStr = item.reqDt || "-";
-				if (item.custReqDt) reqDtStr += " (고객요구: " + item.custReqDt + ")";
+				var reqDtStr = formatDateStr(item.reqDt) || "-";
+				var custReqDtStr = formatDateStr(item.custReqDt);
+				if (custReqDtStr) reqDtStr += " (고객요구: " + custReqDtStr + ")";
 				html += '<div class="popover-item"><b>사내완료일:</b> ' + escapeHtml(reqDtStr) + '</div>';
 			} else {
 				html += '<div class="popover-item"><b>발생일자:</b> ' + escapeHtml(occurDt) + '</div>';
@@ -233,6 +384,7 @@
 			      +    escapeHtml(titleText || "문제등록") + '</span>'
 			      + '  <span class="popover-badge" style="background: ' + badgeBg + ';">' + escapeHtml(badgeText) + '</span>'
 			      + '</div>';
+			html += stagePipelineHtml;
 
 			if (item.salesCd) {
 				html += '<div class="popover-item"><b>Sales Code:</b> ' + escapeHtml(item.salesCd) + '</div>';
@@ -319,13 +471,13 @@
 			html += '<div class="popover-item"><b>요청자:</b> ' + escapeHtml(item.creatNm) + '</div>';
 		}
 		if (item.creatDttm) {
-			html += '<div class="popover-item"><b>요청일자:</b> ' + escapeHtml(item.creatDttm) + '</div>';
+			html += '<div class="popover-item"><b>요청일자:</b> ' + escapeHtml(formatDateStr(item.creatDttm)) + '</div>';
 		}
 		if (item.todoNm) {
 			html += '<div class="popover-item"><b>대상자:</b> ' + escapeHtml(item.todoNm) + '</div>';
 		}
 		if (item.dudtIntendDt) {
-			html += '<div class="popover-item"><b>납기예정일:</b> ' + escapeHtml(item.dudtIntendDt) + '</div>';
+			html += '<div class="popover-item"><b>납기예정일:</b> ' + escapeHtml(formatDateStr(item.dudtIntendDt)) + '</div>';
 		}
 		if (mainText) {
 			html += '<div class="popover-divider"></div>';
@@ -352,8 +504,12 @@
 		var mode = opts.mode || 'issue';
 		var ns = '.issueRowPopover_' + popoverId;
 		var rowSelector = gridSelector + " [data-ax5grid-panel*='body'] tr[data-ax5grid-tr-data-index]";
+		var progressCache = {};
+		var currentHoverKey = null;
+		var lastMouseEvent = null;
 
 		function hidePopover() {
+			currentHoverKey = null;
 			$("#" + popoverId).hide();
 		}
 
@@ -364,14 +520,54 @@
 			var item = gv.target.list[dindex];
 			if (!item) return;
 
+			lastMouseEvent = e;
 			var $pop = $("#" + popoverId);
 			if ($pop.length === 0) {
 				$pop = $('<div id="' + popoverId + '" class="issue-row-popover"></div>');
 				$("body").append($pop);
 			}
-			var html = (mode === 'todo') ? buildTodoRowPopoverHtml(item) : buildIssueRowPopoverHtml(item);
-			$pop.html(html).show();
+
+			if (mode === 'todo') {
+				$pop.html(buildTodoRowPopoverHtml(item)).show();
+				positionPopover(e, $pop);
+				return;
+			}
+
+			var isNonWbsEntry = (item.gubun === "일보" || item.gubun === "프로젝트");
+			var issNo = item.issNo || item.workRptNo;
+			var coCd = item.coCd || (typeof jwt !== "undefined" && jwt ? jwt.coCd : "") || "GUN";
+			if (isNonWbsEntry || !issNo || typeof postAjax !== "function") {
+				currentHoverKey = null;
+				$pop.html(buildIssueRowPopoverHtml(item, null, false)).show();
+				positionPopover(e, $pop);
+				return;
+			}
+
+			var cacheKey = coCd + "_" + issNo;
+			currentHoverKey = cacheKey;
+			var cached = progressCache[cacheKey];
+			if (cached && (Date.now() - cached.ts) < 30000) {
+				$pop.html(buildIssueRowPopoverHtml(item, cached.data, false)).show();
+				positionPopover(e, $pop);
+				return;
+			}
+
+			$pop.html(buildIssueRowPopoverHtml(item, null, true)).show();
 			positionPopover(e, $pop);
+
+			postAjax("/user/cm/cm10/selectOrdrgIssueProgressDetail", {
+				coCd: coCd,
+				issNo: issNo
+			}, null, function(data) {
+				var detail = (data && data.result) ? data.result : null;
+				if (detail) {
+					progressCache[cacheKey] = { ts: Date.now(), data: detail };
+				}
+				if ($pop.is(":visible") && currentHoverKey === cacheKey) {
+					$pop.html(buildIssueRowPopoverHtml(item, detail, false));
+					if (lastMouseEvent) positionPopover(lastMouseEvent, $pop);
+				}
+			}, false);
 		}
 
 		$(document).off(ns);
@@ -381,6 +577,7 @@
 			showPopover(e, $(this).attr("data-ax5grid-tr-data-index"));
 		});
 		$(document).on("mousemove" + ns, rowSelector, function(e) {
+			lastMouseEvent = e;
 			positionPopover(e, $("#" + popoverId));
 		});
 		$(document).on("mouseleave" + ns, rowSelector, hidePopover);

@@ -150,5 +150,12 @@ public class CM10Ctr {
     	model.addAttribute("resultList", resultList);
     	return "jsonView";
     }
+
+    @PostMapping(value = "/selectOrdrgIssueProgressDetail")
+    public String selectOrdrgIssueProgressDetail(@RequestBody Map<String, String> paramMap, ModelMap model) {
+    	Map<String, Object> result = cm10Svc.selectOrdrgIssueProgressDetail(paramMap);
+    	model.addAttribute("result", result);
+    	return "jsonView";
+    }
     
 }

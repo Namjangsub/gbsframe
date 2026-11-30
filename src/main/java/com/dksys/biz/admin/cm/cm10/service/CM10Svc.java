@@ -44,5 +44,7 @@ public interface CM10Svc {
 	public List<Map<String, Object>> selectTaskFlowCustomerWbsSchedule(Map<String, String> param);
 
 	public List<Map<String, Object>> selectTaskFlowCustomerWbsIssueList(Map<String, String> param);
+
+	public Map<String, Object> selectOrdrgIssueProgressDetail(Map<String, String> param);
 	
 }
