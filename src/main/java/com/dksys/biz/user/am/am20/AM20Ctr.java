@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.ModelMap;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -97,6 +99,23 @@ public class AM20Ctr {
         populatePagination(paramMap, totalCount, model);
         List<Map<String, Object>> resultList = am20Svc.selectTempList(paramMap);
         model.addAttribute("resultList", resultList);
+        return "jsonView";
+    }
+
+    // 8. 결재 진행상태 툴팁 전용 읽기전용 조회 (열람 이력/감사 로그 기록 없음)
+    @PostMapping(value = "/selectApprovalProgress")
+    public String selectApprovalProgress(@RequestBody Map<String, Object> paramMap, ModelMap model) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+            String loginUserId = auth.getName();
+            if (loginUserId != null && !loginUserId.trim().isEmpty()) {
+                paramMap.put("userId", loginUserId);
+            }
+        }
+        Map<String, Object> res = am20Svc.selectApprovalProgress(paramMap);
+        model.addAttribute("resultCode", res.get("resultCode"));
+        model.addAttribute("resultMessage", res.get("resultMessage"));
+        model.addAttribute("result", res.get("result"));
         return "jsonView";
     }
 }

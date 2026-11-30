@@ -25,4 +25,6 @@ public interface AM20Svc {
 
     int selectTempCount(Map<String, Object> paramMap);
     List<Map<String, Object>> selectTempList(Map<String, Object> paramMap);
+
+    Map<String, Object> selectApprovalProgress(Map<String, Object> paramMap);
 }
