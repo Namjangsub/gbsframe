@@ -21,6 +21,7 @@ import com.dksys.biz.user.qm.qm01.mapper.QM01Mapper;
 import com.dksys.biz.user.wb.wb20.service.WB20Svc;
 import com.dksys.biz.user.wb.wb24.mapper.WB24Mapper;
 import com.dksys.biz.user.wb.wb24.service.WB24Svc;
+import com.dksys.biz.util.ApprovalLineTypeGuard;
 import com.dksys.biz.util.ExceptionThrower;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -141,6 +142,8 @@ public class WB24SvcImpl implements WB24Svc {
 		//결재
 		Type stringList3 = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
 		List<Map<String, String>> approvalArr = gson.fromJson(paramMap.get("rowApprovalListArr"), stringList3);
+		approvalArr = ApprovalLineTypeGuard.normalizeTeamManagerApprovalLines(
+				approvalArr, paramMap.get("actId"), true, "WB24/" + paramMap.get("issNo") + "/2060");
 		if (approvalArr != null && approvalArr.size() > 0 ) {
 			int i = 0;
 	        for (Map<String, String> approvalMap : approvalArr) {
@@ -301,6 +304,8 @@ public class WB24SvcImpl implements WB24Svc {
 				Type stringList3 = new TypeToken<ArrayList<Map<String, String>>>() {
 				}.getType();
 				List<Map<String, String>> approvalArr = gson.fromJson(paramMap.get("rowApprovalListArr"), stringList3);
+				approvalArr = ApprovalLineTypeGuard.normalizeTeamManagerApprovalLines(
+						approvalArr, paramMap.get("actId"), true, "WB24/" + issNo + "/2060");
 
 				if (approvalArr != null && approvalArr.size() > 0) {
 					int i = 0;
@@ -403,6 +408,8 @@ public class WB24SvcImpl implements WB24Svc {
 				Type stringList5 = new TypeToken<ArrayList<Map<String, String>>>() {
 				}.getType();
 				List<Map<String, String>> approvalArr2 = gson.fromJson(paramMap.get("rowApprovalListArr2"), stringList5);
+				approvalArr2 = ApprovalLineTypeGuard.normalizeTeamManagerApprovalLines(
+						approvalArr2, paramMap.get("actId"), true, "WB24/" + issNo + "/2090");
 				if (approvalArr2 != null && approvalArr2.size() > 0) {
 					int i = 0;
 					for (Map<String, String> approvalMap2 : approvalArr2) {

@@ -2197,9 +2197,10 @@ var ModalApp = (function() {
 							approvalListObj["sanctnSn"] = 결재순번;
 							approvalListObj["todoDiv1CodeId"] = "TODODIV20";
 							approvalListObj["todoDiv2CodeId"] = "TODODIV2020";
-							var curLineType = elem.lineType || "APPR";
+							var curLineType = elem.lineType || "AGREE";
+							if (curLineType === "APPR" || curLineType === "APPROVAL") curLineType = "AGREE";
 							approvalListObj["lineType"] = curLineType;
-							approvalListObj["lineTypeNm"] = elem.lineTypeNm || (curLineType === "AGREE" ? "합의" : curLineType === "COOP" ? "협조" : curLineType === "POST" ? "후결" : "결재");
+							approvalListObj["lineTypeNm"] = (curLineType === "AGREE" ? "합의" : curLineType === "COOP" ? "협조" : curLineType === "POST" ? "후결" : "합의");
 					}
 					const mergedParam = {...addParam, ...approvalListObj}//속성합치기
 					approvalArr.push(mergedParam);
@@ -2717,6 +2718,9 @@ var ModalApp = (function() {
 							});
 				}
 
+				if (typeof normalizeTeamManagerApprovalLines === "function") {
+					normalizeTeamManagerApprovalLines(appArray, { convertApprToAgree: true });
+				}
 				renumberApprovalAndShare(appArray, shaArray);
 				gridViewPop.setData2(appArray.concat(shaArray));
 			}
@@ -2761,12 +2765,15 @@ var ModalApp = (function() {
 		//------------------------------------------------
 		//이슈등록, 조치결과 등록시 결재자 정보를 메모리에 가져오기	end
 		//------------------------------------------------
-		// 중요도가 최상(비용상, 빈도상)이면 사장님 결재라인에 자동 등록
-		if ($('#importantCdReq').val() == 'IMPORTCD01') {
-			appArray = approvalTeamManagerSpecialInfoData('ceo', appArray, shaArray);
+
+		//발행자의 팀장 및 실무 결재라인 추가 후 임원(EMJ8105/kimjhv -> ceo)은 항상 마지막 배치
+		appArray = approvalTeamManagerInfoData(tempActId, appArray, shaArray);
+		if (userDept == 'GUN40') {
+			appArray = approvalTeamManagerSpecialInfoData('shjung', appArray, shaArray);		//특정유저 추가하기(설계이면 정상훈차장 추가)
 		}
-		// 발주요청서 등록 시 영업 및 연구소가 등록 시 해당 특정 유저 결재권자 자동 추가
-		// if (jwt.deptId.slice(0, 5) == 'GUN30') {
+		appArray = approvalTeamManagerSpecialInfoData('h4ng10', appArray, shaArray);		//특정유저 추가하기(허상렬팀장 추가)
+
+		// 발주요청서 등록 시 영업/연구소 임원 결재권자 마지막 추가
 		if (userDept == 'GUN30' && ordrsDiv3Chk == false) {
 			appArray = approvalTeamManagerSpecialInfoData('EMJ8105', appArray, shaArray);		// 영업이 등록 시 김태호 부사장님 추가
 		} else if (userDept == 'GUN40') {
@@ -2778,21 +2785,18 @@ var ModalApp = (function() {
 			ordrsDiv3Chk = false;
 		}
 
-		//발행자의 팀장 정보 가져오기
-//		appArray = approvalUserInfoData(tempActId, appArray, shaArray);
-		appArray = approvalTeamManagerInfoData(tempActId, appArray, shaArray);
-		if (userDept == 'GUN40') {
-			appArray = approvalTeamManagerSpecialInfoData('shjung', appArray, shaArray);		//특정유저 추가하기(설계이면 정상훈차장 추가)
+		// 중요도가 최상(비용상, 빈도상)이면 사장님 결재라인 마지막 등록
+		if ($('#importantCdReq').val() == 'IMPORTCD01') {
+			appArray = approvalTeamManagerSpecialInfoData('ceo', appArray, shaArray);
 		}
-
-		
-		appArray = approvalTeamManagerSpecialInfoData('h4ng10', appArray, shaArray);		//특정유저 추가하기(허상렬팀장 추가)
-//		appArray = approvalTeamManagerInfoData(jwt.userId, appArray, shaArray);
 
 		// 공유자 중 결재자와 동일한 사람이 있으면 결재자만 남기고 공유에서 제외
 		var approvalIds = appArray.map(function(item) { return String(item.usrNm || item.todoId || '').trim().toLowerCase(); });
 		shaArray = shaArray.filter(function(item) { return !approvalIds.includes(String(item.usrNm || item.todoId || '').trim().toLowerCase()); });
 
+		if (typeof normalizeTeamManagerApprovalLines === "function") {
+			normalizeTeamManagerApprovalLines(appArray, { convertApprToAgree: true });
+		}
 		renumberApprovalAndShare(appArray, shaArray);
 		gridViewPop.setData2(appArray.concat(shaArray));
 	}

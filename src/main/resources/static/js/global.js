@@ -6145,3 +6145,60 @@ function openPhoneCallFromBtn(btn, evt) {
 		btn.getAttribute('data-user-nm') || ''
 	);
 }
+
+/**
+ * QM01 / WB24 자동 결재선 순서 및 병렬합의(AGREE) 정규화 공용 헬퍼
+ * - APPR/결재/미지정 결재선은 병렬 합의(AGREE)로 통일 (COOP/POST/REF는 보존)
+ * - opts.firstUserId(예: WB24 조치담당자)는 비임원인 경우 결재선 맨 앞으로 배치
+ * - EMJ8105·kimjhv → ceo는 기존 등록·팀장 중복 여부와 무관하게 결재선 맨 뒤로 배치
+ */
+function normalizeTeamManagerApprovalLines(appArray, opts) {
+	if (!$.isArray(appArray)) return [];
+	var options = opts || {};
+	var convertApprToAgree = (options.convertApprToAgree !== false);
+	var firstKey = options.firstUserId ? String(options.firstUserId).trim().toLowerCase() : "";
+	var execMidKeys = { "emj8105": true, "kimjhv": true };
+	var execTopKeys = { "ceo": true };
+
+	function getUserIdKey(item) {
+		return String((item && (item.usrNm || item.todoId || item.id)) || "").trim().toLowerCase();
+	}
+
+	var firstItems = [];
+	var normalItems = [];
+	var midExecItems = [];
+	var topExecItems = [];
+	var shareItems = [];
+
+	for (var i = 0; i < appArray.length; i++) {
+		var item = appArray[i];
+		if (!item) continue;
+		if (item.gb === "공유") {
+			shareItems.push(item);
+			continue;
+		}
+		if (convertApprToAgree) {
+			var curType = $.trim(item.lineType || "").toUpperCase();
+			if (!curType || curType === "APPR" || curType === "APPROVAL" || curType === "결재") {
+				item.lineType = "AGREE";
+				item.lineTypeNm = "합의";
+			} else if (!item.lineTypeNm) {
+				item.lineTypeNm = (curType === "AGREE" ? "합의" : curType === "COOP" ? "협조" : curType === "POST" ? "후결" : curType === "REF" ? "참조" : "합의");
+			}
+		}
+		var uid = getUserIdKey(item);
+		if (execTopKeys[uid]) {
+			topExecItems.push(item);
+		} else if (execMidKeys[uid]) {
+			midExecItems.push(item);
+		} else if (firstKey && uid === firstKey) {
+			firstItems.push(item);
+		} else {
+			normalItems.push(item);
+		}
+	}
+
+	var reordered = firstItems.concat(normalItems, midExecItems, topExecItems, shareItems);
+	Array.prototype.splice.apply(appArray, [0, appArray.length].concat(reordered));
+	return appArray;
+}

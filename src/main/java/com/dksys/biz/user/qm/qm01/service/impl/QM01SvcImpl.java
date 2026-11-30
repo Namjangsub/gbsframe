@@ -23,6 +23,7 @@ import com.dksys.biz.user.qm.qm01.mapper.QM01Mapper;
 import com.dksys.biz.user.qm.qm01.service.QM01Svc;
 import com.dksys.biz.user.wb.wb20.service.WB20Svc;
 import com.dksys.biz.user.wb.wb24.mapper.WB24Mapper;
+import com.dksys.biz.util.ApprovalLineTypeGuard;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
@@ -259,6 +260,7 @@ public class QM01SvcImpl implements QM01Svc {
         // 결재라인 처리 시작
         // ---------------------------------------------------------------
         if (paramMap.containsKey("approvalArr")) {
+            ApprovalLineTypeGuard.normalizeTeamManagerApprovalJson(paramMap, "approvalArr", null, true, "QM01/" + paramMap.get("reqNo"));
             // 결제라인 insert
             result += wb20Svc.insertTodoMaster(paramMap);
             fillAmApplicant(paramMap, "regId");
@@ -318,6 +320,7 @@ public class QM01SvcImpl implements QM01Svc {
 	// 결재라인 처리 시작 
 	//---------------------------------------------------------------	
 	if( paramMap.containsKey("approvalArr") ) {	
+        		ApprovalLineTypeGuard.normalizeTeamManagerApprovalJson(paramMap, "approvalArr", null, true, "QM01/" + paramMap.get("rsltNo"));
         		//결제라인 insert
         		result += wb20Svc.insertTodoMaster(paramMap);	
 			fillAmApplicant(paramMap, "resRegId");
@@ -527,6 +530,10 @@ public class QM01SvcImpl implements QM01Svc {
 		//공유-결재
 		Type stringList2 = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
 		List<Map<String, String>> sharngArr = gson.fromJson(paramMap.get("approvalArr"), stringList2);
+		sharngArr = ApprovalLineTypeGuard.normalizeTeamManagerApprovalLines(sharngArr, null, true, "QM01/" + paramMap.get("reqNo"));
+		if (sharngArr != null && !sharngArr.isEmpty()) {
+			paramMap.put("approvalArr", new GsonBuilder().disableHtmlEscaping().create().toJson(sharngArr));
+		}
 		boolean hasBindingApproval = false;
 		if (sharngArr != null && sharngArr.size() > 0 ) {
 			int iSharng = 1;
@@ -687,6 +694,7 @@ public class QM01SvcImpl implements QM01Svc {
 		// 결재라인 처리 시작 
 		//---------------------------------------------------------------	
 		if( paramMap.containsKey("approvalArr") ) {	
+	        		ApprovalLineTypeGuard.normalizeTeamManagerApprovalJson(paramMap, "approvalArr", null, true, "QM01/" + paramMap.get("rsltNo"));
 	        		//결제라인 insert
 	        		result += wb20Svc.insertTodoMaster(paramMap);	
 			fillAmApplicant(paramMap, "resRegId");
