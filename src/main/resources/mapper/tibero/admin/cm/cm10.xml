@@ -1273,6 +1273,28 @@
 		END
 	</sql>
 
+	<sql id="cm10ReqEffectiveStsExpr">
+		CASE
+		    WHEN I.REQ_NO IS NULL THEN NULL
+		    WHEN QM.REQ_ST = 'REQST01'
+		     AND (
+		         I.ISS_STS = 'ISSSTS02'
+		         OR QP.RSLT_NO IS NOT NULL
+		         OR EXISTS (
+		             SELECT 1
+		               FROM TB_WB20M03 W
+		              WHERE W.TODO_DIV1_CODE_ID = 'TODODIV20'
+		                AND NVL(TRIM(W.ETC_FIELD3), 'X') != 'DEL'
+		                AND (
+		                    W.TODO_NO = I.REQ_NO
+		                    OR (QP.RSLT_NO IS NOT NULL AND W.TODO_NO = QP.RSLT_NO)
+		                )
+		         )
+		     ) THEN 'REQST02'
+		    ELSE QM.REQ_ST
+		END
+	</sql>
+
 	<!-- [POC 1단계] 업무 플로우형 네비게이터: WBS 이슈(문제) 상세 목록 조회 (TB_WB24M02 직접 연동) -->
 	<select id="selectTaskFlowWbsIssueList" parameterType="Map" resultType="CamelMap">
 		SELECT I.CO_CD
@@ -1296,8 +1318,8 @@
 		     , DECODE(I.REQ_NO, NULL, I.ACT_ID, '', I.ACT_ID, QM.ORDRG_ID) AS ACT_ID
 		     , (SELECT NAME FROM TB_CM06M01 WHERE ID = DECODE(I.REQ_NO, NULL, I.ACT_ID, '', I.ACT_ID, QM.ORDRG_ID)) AS ACT_NM
 		     , I.REQ_NO
-		     , (<include refid="cm10IssueEffectiveStsExpr"/>) AS REQ_ST
-		     , (SELECT FN_CM05M01_CD_TO_NM(<include refid="cm10IssueEffectiveStsExpr"/>) FROM DUAL) AS REQ_ST_NM
+		     , (<include refid="cm10ReqEffectiveStsExpr"/>) AS REQ_ST
+		     , (SELECT FN_CM05M01_CD_TO_NM(<include refid="cm10ReqEffectiveStsExpr"/>) FROM DUAL) AS REQ_ST_NM
 		     , QP.RSLT_NO
 		     , TO_CHAR(I.CREAT_DTTM, 'YYYY-MM-DD') AS CREAT_DT
 		     , TO_CHAR(ACT.ACTE_DT, 'YYYY-MM-DD') AS ACTE_DT
@@ -2565,8 +2587,8 @@
 		     , DECODE(I.REQ_NO, NULL, I.ACT_ID, '', I.ACT_ID, QM.ORDRG_ID) AS ACT_ID
 		     , (SELECT NAME FROM TB_CM06M01 WHERE ID = DECODE(I.REQ_NO, NULL, I.ACT_ID, '', I.ACT_ID, QM.ORDRG_ID)) AS ACT_NM
 		     , I.REQ_NO
-		     , (<include refid="cm10IssueEffectiveStsExpr"/>) AS REQ_ST
-		     , (SELECT FN_CM05M01_CD_TO_NM(<include refid="cm10IssueEffectiveStsExpr"/>) FROM DUAL) AS REQ_ST_NM
+		     , (<include refid="cm10ReqEffectiveStsExpr"/>) AS REQ_ST
+		     , (SELECT FN_CM05M01_CD_TO_NM(<include refid="cm10ReqEffectiveStsExpr"/>) FROM DUAL) AS REQ_ST_NM
 		     , QP.RSLT_NO
 		     , TO_CHAR(I.CREAT_DTTM, 'YYYY-MM-DD') AS CREAT_DT
 		     , TO_CHAR(ACT.ACTE_DT, 'YYYY-MM-DD') AS ACTE_DT
