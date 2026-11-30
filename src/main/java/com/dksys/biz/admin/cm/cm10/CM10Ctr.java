@@ -157,5 +157,12 @@ public class CM10Ctr {
     	model.addAttribute("result", result);
     	return "jsonView";
     }
+
+    @PostMapping(value = "/selectTodoApprovalProgress")
+    public String selectTodoApprovalProgress(@RequestBody Map<String, String> paramMap, ModelMap model) {
+    	Map<String, Object> result = cm10Svc.selectTodoApprovalProgress(paramMap);
+    	model.addAttribute("result", result);
+    	return "jsonView";
+    }
     
 }

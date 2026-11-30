@@ -50,4 +50,6 @@ public interface CM10Mapper {
 
 	Map<String, Object> selectOrdrgIssueProgressDetail(Map<String, String> paramMap);
 
+	List<Map<String, Object>> selectLegacyTodoApprovalLines(Map<String, Object> paramMap);
+
 }

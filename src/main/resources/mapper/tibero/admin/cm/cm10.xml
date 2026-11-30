@@ -2695,4 +2695,85 @@
 		 WHERE I.CO_CD = #{coCd, jdbcType=VARCHAR}
 		   AND I.ISS_NO = #{issNo, jdbcType=VARCHAR}
 	</select>
+
+	<!-- [CM1001M01 / CM1002M01 To-Do 툴팁] AM 미적용(기존 WB20) 건의 결재/공유 전체 라인 조회 -->
+	<select id="selectLegacyTodoApprovalLines" parameterType="Map" resultType="CamelMap">
+		SELECT A.TODO_KEY
+		     , A.SANCTN_SN
+		     , A.CO_CD
+		     , A.TODO_DIV1_CODE_ID
+		     , NVL(FN_CM05M01_CD_TO_NM(A.TODO_DIV1_CODE_ID), DECODE(A.TODO_DIV1_CODE_ID, 'TODODIV10', '공유', '결재')) AS TODO_DIV1_CODE_NM
+		     , A.TODO_DIV2_CODE_ID
+		     , A.TODO_ID
+		     , NVL(B.NAME, A.TODO_ID) AS TODO_NM
+		     , E.DEPT_NM AS DT_NM
+		     , F.LEVEL_NM AS JIK
+		     , NVL(A.LINE_TYPE, 'APPR') AS LINE_TYPE
+		     , NVL(TO_CHAR(A.TODO_CF_DT, 'YYYY-MM-DD'), '') AS TODO_CF_DT
+		     , A.SANCTN_STTUS
+		     , NVL(A.APPR_REJECT_YN, 'N') AS APPR_REJECT_YN
+		     , CASE
+		         WHEN NVL(A.APPR_REJECT_YN, 'N') = 'Y' THEN '반려'
+		         WHEN A.TODO_DIV1_CODE_ID = 'TODODIV10' THEN DECODE(A.SANCTN_STTUS, 'Y', '확인', '미확인')
+		         ELSE DECODE(A.SANCTN_STTUS, 'Y', '승인', 'N', '미승인', ' ')
+		       END AS SANCTN_STTUS_NM
+		     , (
+		         SELECT CASE WHEN COUNT(*) = 0 THEN NULL ELSE MIN(NVL(P.SANCTN_STTUS, 'N')) END
+		           FROM TB_WB20M03 P
+		          WHERE P.SANCTN_SN &lt; A.SANCTN_SN
+		            AND P.CO_CD = A.CO_CD
+		            AND P.TODO_DIV1_CODE_ID = A.TODO_DIV1_CODE_ID
+		            AND P.TODO_DIV2_CODE_ID = A.TODO_DIV2_CODE_ID
+		            AND P.TODO_NO = A.TODO_NO
+		            AND P.CREAT_DTTM = A.CREAT_DTTM
+		            AND NVL(TRIM(P.ETC_FIELD3), 'X') != 'DEL'
+		            AND NVL(P.LINE_TYPE, 'APPR') NOT IN ('COOP', 'POST', 'REF', 'REFERENCE')
+		            AND NOT (
+		                NVL(A.LINE_TYPE, 'APPR') = 'AGREE'
+		                AND NOT EXISTS (
+		                    SELECT 1
+		                      FROM TB_WB20M03 X
+		                     WHERE X.CO_CD = A.CO_CD
+		                       AND X.TODO_DIV1_CODE_ID = A.TODO_DIV1_CODE_ID
+		                       AND X.TODO_DIV2_CODE_ID = A.TODO_DIV2_CODE_ID
+		                       AND X.TODO_NO = A.TODO_NO
+		                       AND X.CREAT_DTTM = A.CREAT_DTTM
+		                       AND X.SANCTN_SN &gt; P.SANCTN_SN
+		                       AND X.SANCTN_SN &lt;= A.SANCTN_SN
+		                       AND NVL(X.LINE_TYPE, 'APPR') NOT IN ('AGREE', 'COOP', 'REF', 'REFERENCE')
+		                )
+		            )
+		       ) AS PRE_STTUS
+		  FROM TB_WB20M03 A
+		  LEFT OUTER JOIN TB_CM06M01 B ON A.TODO_ID = B.ID
+		  LEFT OUTER JOIN TB_CM04M01 E ON B.DEPT_ID = E.DEPT_ID
+		  LEFT OUTER JOIN TB_CM07M01 F ON B.LEVEL_CD = F.LEVEL_CD
+		 WHERE A.TODO_NO = #{todoNo, jdbcType=VARCHAR}
+		   AND NVL(TRIM(A.ETC_FIELD3), 'X') != 'DEL'
+		   <if test="coCd != null and coCd != ''">
+		   AND A.CO_CD = #{coCd, jdbcType=VARCHAR}
+		   </if>
+		   <if test="div2List != null and div2List.size() &gt; 0">
+		   AND A.TODO_DIV2_CODE_ID IN
+		   <foreach collection="div2List" item="div2" open="(" separator="," close=")">
+		       #{div2, jdbcType=VARCHAR}
+		   </foreach>
+		   </if>
+		   <if test="histNo != null and histNo != ''">
+		   AND A.ETC_FIELD2 = #{histNo, jdbcType=VARCHAR}
+		   </if>
+		   AND A.CREAT_DTTM = (
+		       SELECT MAX(M.CREAT_DTTM)
+		         FROM TB_WB20M03 M
+		        WHERE M.TODO_NO = A.TODO_NO
+		          AND M.CO_CD = A.CO_CD
+		          AND M.TODO_DIV1_CODE_ID = A.TODO_DIV1_CODE_ID
+		          AND M.TODO_DIV2_CODE_ID = A.TODO_DIV2_CODE_ID
+		          AND NVL(TRIM(M.ETC_FIELD3), 'X') != 'DEL'
+		          <if test="histNo != null and histNo != ''">
+		          AND M.ETC_FIELD2 = #{histNo, jdbcType=VARCHAR}
+		          </if>
+		   )
+		 ORDER BY DECODE(A.TODO_DIV1_CODE_ID, 'TODODIV20', 1, 2), A.SANCTN_SN ASC, A.TODO_KEY ASC
+	</select>
 </mapper>

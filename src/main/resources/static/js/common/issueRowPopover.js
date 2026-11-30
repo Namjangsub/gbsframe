@@ -454,7 +454,251 @@
 		return html;
 	}
 
-	function buildTodoRowPopoverHtml(item) {
+	function resolveAmDocStatusText(docStatus, docStatusNm) {
+		var code = $.trim(docStatus || "").toUpperCase();
+		var map = {
+			"DRAFT": "임시저장",
+			"TEMP": "임시저장",
+			"REQUEST": "상신",
+			"PROGRESS": "진행중",
+			"POST_PROGRESS": "후결진행",
+			"COMPLETED": "최종완료",
+			"COMPLETE": "최종완료",
+			"REJECTED": "반려",
+			"REJECT": "반려",
+			"CANCEL": "취소",
+			"CANCELLED": "취소",
+			"CANCELED": "취소"
+		};
+		if (map[code]) return map[code];
+		if (docStatusNm && /[가-힣]/.test(docStatusNm)) return docStatusNm;
+		return docStatusNm || "";
+	}
+
+	function evalAmLineCardInfo(line, hasRejected) {
+		var lt = $.trim(line.lineType || "").toUpperCase() || "APPR";
+		if (lt === "REFERENCE") lt = "REF";
+		if (lt === "APPROVE") lt = "APPR";
+
+		var roleMap = {
+			"DRAFT": { text: "기안", cls: "is-role-ref", isSeq: true },
+			"APPR": { text: "결재", cls: "is-role-appr", isSeq: true },
+			"AGREE": { text: "합의", cls: "is-role-agree", isSeq: true },
+			"COOP": { text: "협조", cls: "is-role-coop", isSeq: true },
+			"POST": { text: "후결", cls: "is-role-post", isSeq: true },
+			"REF": { text: "참조", cls: "is-role-ref", isSeq: false },
+			"NOTIFY": { text: "통보", cls: "is-role-ref", isSeq: false }
+		};
+		var role = roleMap[lt] || { text: "결재", cls: "is-role-appr", isSeq: true };
+		var st = $.trim(line.lineStatus || "READY").toUpperCase();
+		var isRef = (lt === "REF" || lt === "NOTIFY");
+		var isCoop = (lt === "COOP");
+
+		var state;
+		var isActive = false;
+		var isFinished = false;
+		if (st === "REJECTED") {
+			state = { kind: "reject", text: "반려" };
+			isActive = true;
+			isFinished = true;
+		} else if (st === "APPROVED") {
+			state = { kind: "done", text: isRef ? "확인" : (isCoop ? "의견" : "승인") };
+			isFinished = true;
+		} else if (st === "ARBIT") {
+			state = { kind: "done", text: "전결" };
+			isFinished = true;
+		} else if (st === "PENDING") {
+			state = { kind: "progress", text: isRef ? "미확인" : (isCoop ? "협조중" : "진행중") };
+			isActive = !hasRejected;
+		} else if (st === "POST") {
+			state = { kind: "draft", text: "후결대기" };
+		} else if (st === "CANCELLED") {
+			state = { kind: "none", text: "취소" };
+		} else if (hasRejected) {
+			state = { kind: "none", text: "중단" };
+		} else if (isRef) {
+			state = { kind: "none", text: "미확인" };
+		} else if (isCoop) {
+			state = { kind: "draft", text: "협조대기" };
+		} else {
+			state = { kind: "draft", text: "대기" };
+		}
+
+		var subParts = [];
+		if (line.levelNm && String(line.levelNm).trim()) subParts.push(String(line.levelNm).trim());
+		if (line.delegateYn === "Y" && line.actualUserNm) subParts.push(String(line.actualUserNm).trim() + " 대결");
+
+		return {
+			userId: line.approverId || "",
+			userNm: line.approverNm || line.approverId || "-",
+			seqPrefix: (role.isSeq && line.lineSeq) ? (line.lineSeq + ". ") : "",
+			subText: subParts.join(" · "),
+			cfDtRaw: line.apprDt ? String(line.apprDt).trim() : "",
+			roleText: role.text,
+			roleCls: role.cls,
+			isSeq: role.isSeq,
+			state: state,
+			isActive: isActive,
+			isFinished: isFinished
+		};
+	}
+
+	function evalLegacyLineCardInfo(line, hasRejected) {
+		var isShare = (line.todoDiv1CodeId === "TODODIV10" || line.todoDiv1CodeNm === "공유");
+		var lt = $.trim(line.lineType || "").toUpperCase() || "APPR";
+		if (lt === "REFERENCE") lt = "REF";
+		var isRejectedLine = (line.apprRejectYn === "Y" || line.sanctnSttusNm === "반려");
+		var isApproved = (line.sanctnSttus === "Y" && !isRejectedLine);
+
+		var roleText = isShare ? "공유" : "결재";
+		var roleCls = isShare ? "is-role-share" : "is-role-appr";
+		if (!isShare && lt === "AGREE") roleText = "결재·합의";
+		else if (!isShare && lt === "COOP") roleText = "결재·협조";
+
+		var state;
+		var isActive = false;
+		if (isRejectedLine) {
+			state = { kind: "reject", text: "반려" };
+			isActive = true;
+		} else if (isApproved) {
+			state = { kind: "done", text: isShare ? "확인" : "승인" };
+		} else if (isShare) {
+			state = { kind: "draft", text: "미확인" };
+		} else if (hasRejected) {
+			state = { kind: "none", text: "중단" };
+		} else {
+			var pre = line.preSttus ? String(line.preSttus).trim() : "";
+			if (!pre || pre === "Y") {
+				state = { kind: "progress", text: "진행중" };
+				isActive = true;
+			} else {
+				state = { kind: "draft", text: "대기" };
+			}
+		}
+
+		var subText = (line.jik && String(line.jik).trim()) ? String(line.jik).trim() : "";
+
+		return {
+			userId: line.todoId || "",
+			userNm: line.todoNm || line.todoId || "-",
+			seqPrefix: (!isShare && line.sanctnSn) ? (line.sanctnSn + ". ") : "",
+			subText: subText,
+			cfDtRaw: line.todoCfDt ? String(line.todoCfDt).trim() : "",
+			roleText: roleText,
+			roleCls: roleCls,
+			isSeq: !isShare,
+			state: state,
+			isActive: isActive,
+			isFinished: (isApproved || isRejectedLine)
+		};
+	}
+
+	function buildTodoApprovalFlowHtml(item, progressData, isLoading) {
+		if (!item || item.todoDiv2CodeId === "TODODIV9999") return "";
+
+		if (isLoading && !progressData) {
+			return '<div class="popover-stage-flow" style="justify-content:center; color:#64748b; font-size:10.5px;">'
+			     + '  <i class="fa fa-spinner fa-spin" style="margin-right:5px;"></i>결재자 진행현황 확인 중...'
+			     + '</div>';
+		}
+
+		var lines = $.isArray(progressData) ? progressData : (progressData && $.isArray(progressData.lineList) ? progressData.lineList : []);
+		if (!lines || !lines.length) return "";
+
+		var isAm = Boolean(progressData && progressData.amAppliedYn === "Y");
+		var sorted = lines.map(function(row, idx) {
+			return { row: row, idx: idx };
+		}).sort(function(a, b) {
+			if (isAm) {
+				var seqDiff = (Number(a.row.lineSeq) || 0) - (Number(b.row.lineSeq) || 0);
+				return seqDiff !== 0 ? seqDiff : (a.idx - b.idx);
+			}
+			var divDiff = (a.row.todoDiv1CodeId === "TODODIV20" ? 0 : 1) - (b.row.todoDiv1CodeId === "TODODIV20" ? 0 : 1);
+			if (divDiff !== 0) return divDiff;
+			var snDiff = (Number(a.row.sanctnSn) || 0) - (Number(b.row.sanctnSn) || 0);
+			return snDiff !== 0 ? snDiff : (a.idx - b.idx);
+		});
+
+		var hasRejected = false;
+		for (var r = 0; r < sorted.length; r++) {
+			var rRow = sorted[r].row;
+			if (isAm) {
+				if ($.trim(rRow.lineStatus || "").toUpperCase() === "REJECTED") {
+					hasRejected = true;
+					break;
+				}
+			} else if (rRow.apprRejectYn === "Y" || rRow.sanctnSttusNm === "반려") {
+				hasRejected = true;
+				break;
+			}
+		}
+
+		var cardInfos = [];
+		for (var k = 0; k < sorted.length; k++) {
+			cardInfos.push(isAm
+				? evalAmLineCardInfo(sorted[k].row, hasRejected)
+				: evalLegacyLineCardInfo(sorted[k].row, hasRejected));
+		}
+
+		var myUserId = item.todoId || (typeof jwt !== "undefined" && jwt ? jwt.userId : "") || "";
+
+		var sysPillHtml = isAm
+			? '<span class="popover-sys-pill is-am">AM 전자결재</span>'
+			: '<span class="popover-sys-pill is-legacy">기존 결재 (AM 미적용)</span>';
+		var metaParts = [];
+		if (isAm) {
+			if (progressData.docNo) metaParts.push(progressData.docNo);
+			var docStText = resolveAmDocStatusText(progressData.docStatus, progressData.docStatusNm);
+			if (docStText) metaParts.push(docStText);
+		} else {
+			metaParts.push("결재 / 공유 구분");
+		}
+
+		var out = '<div class="popover-appr-wrap">'
+		        + '  <div class="popover-appr-meta">'
+		        +      sysPillHtml
+		        + '    <span class="popover-appr-docinfo">' + escapeHtml(metaParts.join(" · ")) + '</span>'
+		        + '  </div>'
+		        + '  <div class="popover-stage-flow popover-appr-flow">';
+
+		for (var i = 0; i < cardInfos.length; i++) {
+			var info = cardInfos[i];
+			var sty = resolveStageBadgeStyle(info.state.kind);
+			var isMe = Boolean(myUserId && info.userId && info.userId === myUserId);
+			var activeCls = (info.isActive ? " is-active" : "") + (isMe ? " is-me" : "");
+			var stepBorder = info.isActive ? ("border-color:" + sty.border + ";") : (isMe ? "border-color:#93c5fd;" : "");
+
+			var cfDtFormatted = (info.isFinished && info.cfDtRaw) ? formatDateStr(info.cfDtRaw) : "";
+			if (/^\d{4}-\d{2}-\d{2}$/.test(cfDtFormatted)) {
+				cfDtFormatted = cfDtFormatted.slice(5);
+			}
+
+			out += '<div class="popover-stage-step' + activeCls + '" style="' + stepBorder + '">'
+			     + '  <div><span class="popover-role-pill ' + info.roleCls + '">' + escapeHtml(info.roleText) + '</span></div>'
+			     + '  <div class="popover-stage-label">' + escapeHtml(info.seqPrefix + info.userNm) + (isMe ? '<span class="popover-appr-me">나</span>' : '') + '</div>'
+			     + (info.subText ? ('  <div class="popover-appr-sub">' + escapeHtml(info.subText) + '</div>') : '')
+			     + '  <span class="popover-stage-state" style="background:' + sty.bg + '; color:' + sty.color + '; border:1px solid ' + sty.border + ';">'
+			     +      escapeHtml(info.state.text)
+			     + '  </span>'
+			     + (cfDtFormatted ? ('  <div class="popover-appr-date">' + escapeHtml(cfDtFormatted) + '</div>') : '')
+			     + '</div>';
+
+			if (i < cardInfos.length - 1) {
+				var nextInfo = cardInfos[i + 1];
+				if (info.isSeq && nextInfo.isSeq) {
+					out += '<div class="popover-stage-arrow"><i class="fas fa-chevron-right"></i></div>';
+				} else if (info.isSeq && !nextInfo.isSeq) {
+					out += '<div class="popover-appr-sep"></div>';
+				}
+			}
+		}
+
+		out += '  </div>'
+		     + '</div>';
+		return out;
+	}
+
+	function buildTodoRowPopoverHtml(item, progressData, isLoading) {
 		var div1 = item.todoDiv1CodeNm || "";
 		var div2 = item.todoDiv2CodeNm || "";
 		var isPending = (typeof window.checkSequentialPending === "function") && window.checkSequentialPending(item);
@@ -481,6 +725,7 @@
 		var titleHead = (div1 ? ("[" + div1 + "] ") : "") + (div2 || "To-Do");
 		var docNo = item.shwTodoNo || item.todoNo;
 		var mainText = item.todoDisplayTitl || item.todoTitl;
+		var apprFlowHtml = buildTodoApprovalFlowHtml(item, progressData, isLoading);
 
 		var html = "";
 		html += '<div class="popover-title" style="color: ' + themeColor + '; border-bottom: 2px solid ' + themeColor + ';">'
@@ -488,6 +733,7 @@
 		      +    escapeHtml(titleHead) + '</span>'
 		      + '  <span class="popover-badge" style="background: ' + themeColor + ';">' + escapeHtml(badgeText) + '</span>'
 		      + '</div>';
+		html += apprFlowHtml;
 
 		if (item.salesCd) {
 			html += '<div class="popover-item"><b>Sales Code:</b> ' + escapeHtml(item.salesCd) + '</div>';
@@ -548,6 +794,30 @@
 			$("#" + popoverId).hide();
 		}
 
+		function loadCachedPopover(e, $pop, cacheKey, renderFn, url, param, extractFn) {
+			currentHoverKey = cacheKey;
+			var cached = progressCache[cacheKey];
+			if (cached && (Date.now() - cached.ts) < 30000) {
+				$pop.html(renderFn(cached.data, false)).show();
+				positionPopover(e, $pop);
+				return;
+			}
+
+			$pop.html(renderFn(null, true)).show();
+			positionPopover(e, $pop);
+
+			postAjax(url, param, null, function(data) {
+				var resolved = extractFn(data);
+				if (resolved !== undefined) {
+					progressCache[cacheKey] = { ts: Date.now(), data: resolved };
+				}
+				if ($pop.is(":visible") && currentHoverKey === cacheKey) {
+					$pop.html(renderFn(resolved !== undefined ? resolved : null, false));
+					if (lastMouseEvent) positionPopover(lastMouseEvent, $pop);
+				}
+			}, false);
+		}
+
 		function showPopover(e, dindex) {
 			if (dindex === undefined || dindex === null || dindex === "") return;
 			var gv = (typeof getGridView === "function") ? getGridView() : null;
@@ -563,8 +833,38 @@
 			}
 
 			if (mode === 'todo') {
-				$pop.html(buildTodoRowPopoverHtml(item)).show();
-				positionPopover(e, $pop);
+				var todoNo = item.todoNo ? String(item.todoNo).trim() : "";
+				var todoKey = item.todoKey ? String(item.todoKey).trim() : "";
+				var todoDiv2CodeId = item.todoDiv2CodeId ? String(item.todoDiv2CodeId).trim() : "";
+				var todoDiv1CodeId = item.todoDiv1CodeId ? String(item.todoDiv1CodeId).trim() : "";
+				var isIssueNoticeRow = (todoDiv2CodeId === "TODODIV9999");
+				if (isIssueNoticeRow || !todoNo || !todoDiv2CodeId || typeof postAjax !== "function") {
+					currentHoverKey = null;
+					$pop.removeClass("is-appr-wide").html(buildTodoRowPopoverHtml(item, null, false)).show();
+					positionPopover(e, $pop);
+					return;
+				}
+				var todoCoCd = item.coCd || (typeof jwt !== "undefined" && jwt ? jwt.coCd : "") || "GUN";
+				var isCr02Doc = (todoDiv2CodeId === "TODODIV2100" || todoDiv2CodeId === "TODODIV1100");
+				var histNo = (isCr02Doc && item.etcField2 !== undefined && item.etcField2 !== null && String(item.etcField2).trim() !== "")
+					? String(item.etcField2).trim() : "";
+				var todoCacheKey = [todoCoCd, todoDiv1CodeId, todoDiv2CodeId, todoNo, histNo].join("_");
+				var reqParam = {
+					coCd: todoCoCd,
+					todoKey: todoKey,
+					todoNo: todoNo,
+					todoDiv2CodeId: todoDiv2CodeId
+				};
+				if (todoDiv1CodeId) reqParam.todoDiv1CodeId = todoDiv1CodeId;
+				if (histNo) reqParam.histNo = histNo;
+
+				loadCachedPopover(e, $pop, todoCacheKey, function(progressData, loading) {
+					var lineCount = (progressData && $.isArray(progressData.lineList)) ? progressData.lineList.length : 0;
+					$pop.toggleClass("is-appr-wide", Boolean(!loading && lineCount >= 5));
+					return buildTodoRowPopoverHtml(item, progressData, loading);
+				}, "/user/cm/cm10/selectTodoApprovalProgress", reqParam, function(data) {
+					return (data && data.result) ? data.result : { amAppliedYn: "N", lineList: [] };
+				});
 				return;
 			}
 
@@ -579,30 +879,14 @@
 			}
 
 			var cacheKey = coCd + "_" + issNo;
-			currentHoverKey = cacheKey;
-			var cached = progressCache[cacheKey];
-			if (cached && (Date.now() - cached.ts) < 30000) {
-				$pop.html(buildIssueRowPopoverHtml(item, cached.data, false)).show();
-				positionPopover(e, $pop);
-				return;
-			}
-
-			$pop.html(buildIssueRowPopoverHtml(item, null, true)).show();
-			positionPopover(e, $pop);
-
-			postAjax("/user/cm/cm10/selectOrdrgIssueProgressDetail", {
+			loadCachedPopover(e, $pop, cacheKey, function(detail, loading) {
+				return buildIssueRowPopoverHtml(item, detail, loading);
+			}, "/user/cm/cm10/selectOrdrgIssueProgressDetail", {
 				coCd: coCd,
 				issNo: issNo
-			}, null, function(data) {
-				var detail = (data && data.result) ? data.result : null;
-				if (detail) {
-					progressCache[cacheKey] = { ts: Date.now(), data: detail };
-				}
-				if ($pop.is(":visible") && currentHoverKey === cacheKey) {
-					$pop.html(buildIssueRowPopoverHtml(item, detail, false));
-					if (lastMouseEvent) positionPopover(lastMouseEvent, $pop);
-				}
-			}, false);
+			}, function(data) {
+				return (data && data.result) ? data.result : undefined;
+			});
 		}
 
 		$(document).off(ns);

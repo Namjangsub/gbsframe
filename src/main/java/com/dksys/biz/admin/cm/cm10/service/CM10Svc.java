@@ -46,5 +46,7 @@ public interface CM10Svc {
 	public List<Map<String, Object>> selectTaskFlowCustomerWbsIssueList(Map<String, String> param);
 
 	public Map<String, Object> selectOrdrgIssueProgressDetail(Map<String, String> param);
+
+	public Map<String, Object> selectTodoApprovalProgress(Map<String, String> param);
 	
 }
