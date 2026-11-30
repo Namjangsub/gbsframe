@@ -52,6 +52,8 @@ public interface WB20Svc {
 
 	Map<String, String> selectTodoFinalYn(Map<String, String> paramMap);
 
+	int completeLinkedBizStatusOnFinalApproval(String todoDiv2CodeId, Map<String, String> paramMap);
+
 	int updateApprovalCancle(Map<String, String> paramMap);
 
 	int M08selectToDoCount(Map<String, String> paramMap);

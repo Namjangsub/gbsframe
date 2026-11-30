@@ -72,6 +72,8 @@ public interface WB24Mapper {
 
 	int updateWbsIssueStChk(Map<String, String> paramMap);
 
+	int updateWbsIssueStCompleted(Map<String, String> paramMap);
+
 	Map<String, String> select_wb2401p01_planInfo(Map<String, String> paramMap);
 
 	Map<String, String> select_wb2401p01_rsltInfo(Map<String, String> paramMap);

@@ -1856,6 +1856,16 @@ public class AM11SvcImpl implements AM11Svc {
                     wb20ArbitParam.put("excludePost", true);
                 }
                 am11Mapper.updateWb20RemainingLinesArbit(wb20ArbitParam);
+
+                if ("TODODIV2020".equals(currentDiv2CodeId)
+                        || "TODODIV2030".equals(currentDiv2CodeId)
+                        || "TODODIV2090".equals(currentDiv2CodeId)) {
+                    Map<String, String> completeParam = new HashMap<>();
+                    completeParam.put("todoNo", String.valueOf(linkedDocInfo.get("erpBizKey")));
+                    completeParam.put("userId", userId);
+                    completeParam.put("pgmId", "AM1201M01");
+                    wb20Svc.completeLinkedBizStatusOnFinalApproval(currentDiv2CodeId, completeParam);
+                }
             }
         }
 

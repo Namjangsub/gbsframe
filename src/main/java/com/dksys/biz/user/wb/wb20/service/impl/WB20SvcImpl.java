@@ -435,6 +435,9 @@ public class WB20SvcImpl implements WB20Svc {
 
 		// 최종결재 완료시 알림톡 발송 대상인지 확인
 		Map<String, String> resultMap = wb20Mapper.selectTodoFinalYn(paramMap);
+		if (resultMap != null && "Y".equals(resultMap.get("todoYn"))) {
+			result += completeLinkedBizStatusOnFinalApproval(todoDiv2CodeId, paramMap);
+		}
 		if ("TODODIV2202".equals(todoDiv2CodeId)) {
 			paramMap.put("expendNo", paramMap.get("todoNo"));
 			cm25Mapper.updateExpendSts(paramMap);
@@ -519,6 +522,65 @@ public class WB20SvcImpl implements WB20Svc {
 		}
 
 		return resultMap;
+	}
+
+	/**
+	 * 최종 결재 완료(todoYn = 'Y') 시 팀장 MNG_ID 불일치(대결·상위자·전결 등) 또는 조치결재(2090)로
+	 * 완료 상태코드가 미처 전환되지 않은 업무 마스터 상태를 최종 완료(REQST03 / ISSSTS03)로 보완한다.
+	 */
+	@Override
+	public int completeLinkedBizStatusOnFinalApproval(String todoDiv2CodeId, Map<String, String> paramMap) {
+		if (paramMap == null || !hasText(todoDiv2CodeId)) {
+			return 0;
+		}
+		String userId = hasText(paramMap.get("userId")) ? paramMap.get("userId") : "";
+		String pgmId = hasText(paramMap.get("pgmId")) ? paramMap.get("pgmId") : "WB2001M01";
+
+		if ("TODODIV2030".equals(todoDiv2CodeId) || "TODODIV2020".equals(todoDiv2CodeId)) {
+			String rawNo = hasText(paramMap.get("reqNo")) ? paramMap.get("reqNo") : paramMap.get("todoNo");
+			if (!hasText(rawNo)) {
+				return 0;
+			}
+			String reqNo = rawNo.trim();
+			if (reqNo.startsWith("RES") && reqNo.length() >= 4) {
+				reqNo = "REQ" + reqNo.substring(3);
+			}
+			Map<String, String> checkParam = new HashMap<>();
+			checkParam.put("reqNo", reqNo);
+			Map<String, String> currReqSt = qm01Mapper.selectReqStCurrentStatus(checkParam);
+			if (currReqSt == null || "REQST03".equals(currReqSt.get("reqSt"))) {
+				return 0;
+			}
+			// TODODIV2020(요청서 결재)은 결과동시(SAME_TIME_RESULT='Y') 건만 완료(REQST03)로 전환
+			if ("TODODIV2020".equals(todoDiv2CodeId) && !"Y".equals(currReqSt.get("sameTimeResult"))) {
+				return 0;
+			}
+			Map<String, String> updateParam = new HashMap<>();
+			updateParam.put("reqNo", reqNo);
+			updateParam.put("userId", userId);
+			updateParam.put("pgmId", pgmId);
+			return qm01Mapper.updateReqStCompletedOnFinalApproval(updateParam);
+		}
+
+		if ("TODODIV2090".equals(todoDiv2CodeId)) {
+			String issNo = hasText(paramMap.get("issNo")) ? paramMap.get("issNo") : paramMap.get("todoNo");
+			if (!hasText(issNo)) {
+				return 0;
+			}
+			Map<String, String> checkParam = new HashMap<>();
+			checkParam.put("issNo", issNo.trim());
+			Map<String, String> currentIssue = wb24Mapper.selectIssueStsActInfo(checkParam);
+			if (currentIssue == null || "ISSSTS03".equals(currentIssue.get("issSts"))) {
+				return 0;
+			}
+			Map<String, String> updateParam = new HashMap<>();
+			updateParam.put("issNo", issNo.trim());
+			updateParam.put("userId", userId);
+			updateParam.put("pgmId", pgmId);
+			return wb24Mapper.updateWbsIssueStCompleted(updateParam);
+		}
+
+		return 0;
 	}
 
 	private void enrichAmEngineParam(Map<String, Object> amParam, Map<String, String> paramMap) {
