@@ -709,7 +709,13 @@
 
 		if (div1 === "결재") {
 			iconClass = "fa-file-signature";
-			if (isPending) {
+			if (item.apprRejectYn === "Y") {
+				themeColor = "#c62828";
+				badgeText = "반려";
+			} else if (item.sanctnSttus === "Y") {
+				themeColor = "#1a73e8";
+				badgeText = "결재완료";
+			} else if (isPending) {
 				themeColor = "#d9534f";
 				badgeText = "이전결재 미결";
 			} else {
@@ -718,8 +724,13 @@
 			}
 		} else if (div1 === "공유") {
 			iconClass = "fa-share-alt";
-			themeColor = "#0275d8";
-			badgeText = "공유건";
+			if (item.sanctnSttus === "Y") {
+				themeColor = "#1a73e8";
+				badgeText = "공유확인";
+			} else {
+				themeColor = "#0275d8";
+				badgeText = "공유건";
+			}
 		}
 
 		var titleHead = (div1 ? ("[" + div1 + "] ") : "") + (div2 || "To-Do");
@@ -756,6 +767,9 @@
 		}
 		if (item.todoNm) {
 			html += '<div class="popover-item"><b>대상자:</b> ' + escapeHtml(item.todoNm) + '</div>';
+		}
+		if (item.todoCfDt && String(item.todoCfDt).trim()) {
+			html += '<div class="popover-item"><b>처리일자:</b> ' + escapeHtml(formatDateStr(item.todoCfDt)) + '</div>';
 		}
 		if (item.dudtIntendDt) {
 			html += '<div class="popover-item"><b>납기예정일:</b> ' + escapeHtml(formatDateStr(item.dudtIntendDt)) + '</div>';

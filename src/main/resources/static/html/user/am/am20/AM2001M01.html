@@ -24,6 +24,7 @@
 	<link rel="stylesheet" href="/static/css/main.css">
 	<link rel="stylesheet" href="/static/css/sub.css">
 	<link rel="stylesheet" href="/static/css/common.css">
+	<link rel="stylesheet" href="/static/css/issueRowPopover.css">
 
 	<script src="/static/js/jquery-latest.min.js"></script>
 	<script src="/static/js/jquery.serializeObject.js"></script>
@@ -176,7 +177,7 @@
 		<div class="contents">
 			<div class="contents_tit" style="margin-bottom: 6px;">
 				<span id="currentBoxTitle" style="font-weight:bold; font-size:14px; color:#337ab7;">결재 대기함</span>
-				<span style="font-size:12px; color:#777; margin-left:10px;">* 문서를 더블클릭하면 상세 결재 화면이 나타납니다.</span>
+				<span style="font-size:12px; color:#777; margin-left:10px;">* 문서를 더블클릭하면 상세 결재 화면이 나타납니다. (목록에 마우스를 올리면 결재 진행상태 툴팁이 표시됩니다.)</span>
 			</div>
 			<!-- AX5 Grid -->
 			<div data-ax5grid="approval-grid" data-ax5grid-config="{}" style="height: 480px;"></div>
@@ -252,13 +253,7 @@
 						{key: "docNo", label: "문서번호", align: "center", width: 140},
 						{key: "formNm", label: "양식명", align: "center", width: 130,
 							formatter: function() {
-								var val = this.value || "";
-								if (val === "CR0202") return "수주목표원가";
-								if (val === "PM0701") return "휴가신청서";
-								if (val === "PM5101") return "출장신청서";
-								if (val === "PM5102") return "출장복명서";
-								if (val === "PM0801") return "휴일대체근무신청서";
-								return val;
+								return resolveAm20FormNm(this.value);
 							}
 						},
 						{key: "docTitle", label: "문서제목", align: "left", width: 350, styleClass: "grid-cell-blue"},
@@ -274,6 +269,8 @@
 			},
 			setData: function(pageNo) {
 				var _this = this;
+				am20ProgressCache = {};
+				hideAm20Popover();
 				var param = {
 					pageNo: (pageNo || 0) + 1,
 					recordCnt: 20,
@@ -328,6 +325,7 @@
 			setCommonSelect($("#main_area select[data-kind]"));
 
 			gridView.initView();
+			bindAm20RowPopover();
 
 			// 브라우저 창 크기 변경 시 동적 높이 자동 재계산 (디바운스 100ms)
 			$(window).on('resize', function() {
@@ -397,6 +395,7 @@
 
 		// 기안문 작성 모달
 		function openDraftModal(docId, coCd) {
+			hideAm20Popover();
 			var paramObj = {
 				actionType: docId ? "U" : "C",
 				docId: docId || "",
@@ -406,6 +405,7 @@
 				deptId: jwt.deptId
 			};
 			openModal("/static/html/user/am/am11/AM1101P01.html", 950, 750, "기안문 작성", paramObj, function() {
+				am20ProgressCache = {};
 				gridView.setData(0);
 			});
 		}
@@ -413,6 +413,7 @@
 		// 결재 상세 모달
 		function openApprovalDetailModal(docId, coCd) {
 			if (!docId) return;
+			hideAm20Popover();
 			var paramObj = {
 				docId: docId,
 				userId: jwt.userId,
@@ -420,8 +421,342 @@
 				coCd: coCd || jwt.coCd
 			};
 			openModal("/static/html/user/am/am12/AM1201P01.html", 980, 840, "전자결재 문서 상세", paramObj, function() {
+				am20ProgressCache = {};
 				gridView.setData(0);
 			});
+		}
+
+		// =========================================================================
+		// 목록 마우스 호버 결재 진행상태 툴팁 (읽기 전용 조회)
+		// =========================================================================
+		var am20ProgressCache = {};
+		var am20HoverDocId = null;
+		var am20LastMouseEvent = null;
+
+		function resolveAm20FormNm(val) {
+			var map = {
+				"CR0202": "수주목표원가",
+				"PM0701": "휴가신청서",
+				"PM5101": "출장신청서",
+				"PM5102": "출장복명서",
+				"PM0801": "휴일대체근무신청서"
+			};
+			return map[val] || val || "";
+		}
+
+		function escapeAm20Html(text) {
+			if (text === null || text === undefined) return "";
+			return String(text)
+				.replace(/&/g, "&amp;")
+				.replace(/</g, "&lt;")
+				.replace(/>/g, "&gt;")
+				.replace(/"/g, "&quot;")
+				.replace(/'/g, "&#39;");
+		}
+
+		function formatAm20DateShort(val) {
+			if (!val) return "";
+			var s = String(val).trim();
+			if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(5, 10);
+			return s;
+		}
+
+		function resolveAm20DocStatusMeta(docStatus, docStatusNm) {
+			var code = $.trim(docStatus || "").toUpperCase();
+			var map = {
+				"DRAFT":         { text: "임시저장", color: "#64748b" },
+				"TEMP":          { text: "임시저장", color: "#64748b" },
+				"REQUEST":       { text: "상신",     color: "#0284c7" },
+				"PROGRESS":      { text: "진행중",   color: "#15803d" },
+				"POST_PROGRESS": { text: "후결진행", color: "#6d28d9" },
+				"COMPLETED":     { text: "최종완료", color: "#1a73e8" },
+				"COMPLETE":      { text: "최종완료", color: "#1a73e8" },
+				"REJECTED":      { text: "반려",     color: "#c62828" },
+				"REJECT":        { text: "반려",     color: "#c62828" },
+				"CANCEL":        { text: "취소",     color: "#6c757d" },
+				"CANCELLED":     { text: "취소",     color: "#6c757d" },
+				"CANCELED":      { text: "취소",     color: "#6c757d" }
+			};
+			if (map[code]) return map[code];
+			return { text: docStatusNm || code || "-", color: "#3b62b1" };
+		}
+
+		function resolveAm20BadgeStyle(kind) {
+			if (kind === "done")     return { bg: "#dbeafe", color: "#1e40af", border: "#93c5fd" };
+			if (kind === "progress") return { bg: "#dcfce7", color: "#15803d", border: "#86efac" };
+			if (kind === "draft")    return { bg: "#fef3c7", color: "#92400e", border: "#fcd34d" };
+			if (kind === "reject")   return { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" };
+			return { bg: "#f1f5f9", color: "#64748b", border: "#cbd5e1" };
+		}
+
+		function evalAm20LineCard(line, hasRejected) {
+			var lt = $.trim(line.lineType || "").toUpperCase() || "APPR";
+			if (lt === "REFERENCE") lt = "REF";
+			if (lt === "APPROVE") lt = "APPR";
+
+			var roleMap = {
+				"DRAFT":  { text: "기안", cls: "is-role-ref",   isSeq: true },
+				"APPR":   { text: "결재", cls: "is-role-appr",  isSeq: true },
+				"AGREE":  { text: "합의", cls: "is-role-agree", isSeq: true },
+				"COOP":   { text: "협조", cls: "is-role-coop",  isSeq: true },
+				"POST":   { text: "후결", cls: "is-role-post",  isSeq: true },
+				"REF":    { text: "참조", cls: "is-role-ref",   isSeq: false },
+				"NOTIFY": { text: "통보", cls: "is-role-ref",   isSeq: false }
+			};
+			var role = roleMap[lt] || { text: "결재", cls: "is-role-appr", isSeq: true };
+			var st = $.trim(line.lineStatus || "READY").toUpperCase();
+			var isRef = (lt === "REF" || lt === "NOTIFY");
+			var isCoop = (lt === "COOP");
+
+			var state;
+			var isActive = false;
+			var isFinished = false;
+			if (st === "REJECTED") {
+				state = { kind: "reject", text: "반려" };
+				isActive = true;
+				isFinished = true;
+			} else if (st === "APPROVED") {
+				state = { kind: "done", text: isRef ? "확인" : (isCoop ? "의견" : "승인") };
+				isFinished = true;
+			} else if (st === "ARBIT") {
+				state = { kind: "done", text: "전결" };
+				isFinished = true;
+			} else if (st === "PENDING") {
+				state = { kind: "progress", text: isRef ? "미확인" : (isCoop ? "협조중" : "진행중") };
+				isActive = !hasRejected;
+			} else if (st === "POST") {
+				state = { kind: "draft", text: "후결대기" };
+			} else if (st === "CANCELLED") {
+				state = { kind: "none", text: "취소" };
+			} else if (hasRejected) {
+				state = { kind: "none", text: "중단" };
+			} else if (isRef) {
+				state = { kind: "none", text: "미확인" };
+			} else if (isCoop) {
+				state = { kind: "draft", text: "협조대기" };
+			} else {
+				state = { kind: "draft", text: "대기" };
+			}
+
+			var subParts = [];
+			if (line.levelNm && String(line.levelNm).trim()) subParts.push(String(line.levelNm).trim());
+			if (line.delegateYn === "Y" && line.actualUserNm) subParts.push(String(line.actualUserNm).trim() + " 대결");
+
+			var cfDt = (isFinished && line.apprDt) ? formatAm20DateShort(line.apprDt) : "";
+			if (!cfDt && !isFinished && line.isRead === "Y") {
+				cfDt = "열람";
+			}
+
+			return {
+				userId: line.approverId || "",
+				userNm: line.approverNm || line.approverId || "-",
+				seqPrefix: (role.isSeq && line.lineSeq) ? (line.lineSeq + ". ") : "",
+				subText: subParts.join(" · "),
+				dateText: cfDt,
+				roleText: role.text,
+				roleCls: role.cls,
+				isSeq: role.isSeq,
+				state: state,
+				isActive: isActive
+			};
+		}
+
+		function buildAm20FlowHtml(progressData, isLoading) {
+			if (isLoading && !progressData) {
+				return '<div class="popover-stage-flow" style="justify-content:center; color:#64748b; font-size:10.5px;">'
+				     + '  <i class="fa fa-spinner fa-spin" style="margin-right:5px;"></i>결재 진행상태 확인 중...'
+				     + '</div>';
+			}
+
+			var lines = (progressData && $.isArray(progressData.lineList)) ? progressData.lineList : [];
+			if (!lines.length) {
+				return '<div class="popover-stage-flow" style="justify-content:center; color:#94a3b8; font-size:10.5px;">지정된 결재선이 없습니다.</div>';
+			}
+
+			var sorted = lines.slice().sort(function(a, b) {
+				return (Number(a.lineSeq) || 0) - (Number(b.lineSeq) || 0);
+			});
+
+			var hasRejected = sorted.some(function(l) {
+				return $.trim(l.lineStatus || "").toUpperCase() === "REJECTED";
+			});
+
+			var cardInfos = sorted.map(function(l) {
+				return evalAm20LineCard(l, hasRejected);
+			});
+
+			var myUserId = (typeof jwt !== "undefined" && jwt && jwt.userId) ? jwt.userId : "";
+			var metaParts = [];
+			if (progressData.docNo) metaParts.push(progressData.docNo);
+			var stMeta = resolveAm20DocStatusMeta(progressData.docStatus, progressData.docStatusNm);
+			if (stMeta.text && stMeta.text !== "-") metaParts.push(stMeta.text);
+
+			var out = '<div class="popover-appr-wrap">'
+			        + '  <div class="popover-appr-meta">'
+			        + '    <span class="popover-sys-pill is-am">AM 전자결재</span>'
+			        + '    <span class="popover-appr-docinfo">' + escapeAm20Html(metaParts.join(" · ")) + '</span>'
+			        + '  </div>'
+			        + '  <div class="popover-stage-flow popover-appr-flow">';
+
+			for (var i = 0; i < cardInfos.length; i++) {
+				var info = cardInfos[i];
+				var sty = resolveAm20BadgeStyle(info.state.kind);
+				var isMe = Boolean(myUserId && info.userId && info.userId === myUserId);
+				var activeCls = (info.isActive ? " is-active" : "") + (isMe ? " is-me" : "");
+				var stepBorder = info.isActive ? ("border-color:" + sty.border + ";") : (isMe ? "border-color:#93c5fd;" : "");
+
+				out += '<div class="popover-stage-step' + activeCls + '" style="' + stepBorder + '">'
+				     + '  <div><span class="popover-role-pill ' + info.roleCls + '">' + escapeAm20Html(info.roleText) + '</span></div>'
+				     + '  <div class="popover-stage-label">' + escapeAm20Html(info.seqPrefix + info.userNm) + (isMe ? '<span class="popover-appr-me">나</span>' : '') + '</div>'
+				     + (info.subText ? ('  <div class="popover-appr-sub">' + escapeAm20Html(info.subText) + '</div>') : '')
+				     + '  <span class="popover-stage-state" style="background:' + sty.bg + '; color:' + sty.color + '; border:1px solid ' + sty.border + ';">'
+				     +      escapeAm20Html(info.state.text)
+				     + '  </span>'
+				     + (info.dateText ? ('  <div class="popover-appr-date">' + escapeAm20Html(info.dateText) + '</div>') : '')
+				     + '</div>';
+
+				if (i < cardInfos.length - 1) {
+					var nextInfo = cardInfos[i + 1];
+					if (info.isSeq && nextInfo.isSeq) {
+						out += '<div class="popover-stage-arrow"><i class="fas fa-chevron-right"></i></div>';
+					} else if (info.isSeq && !nextInfo.isSeq) {
+						out += '<div class="popover-appr-sep"></div>';
+					}
+				}
+			}
+
+			out += '  </div>'
+			     + '</div>';
+			return out;
+		}
+
+		function buildAm20PopoverHtml(item, progressData, isLoading) {
+			var docStatus = (progressData && progressData.docStatus) || item.docStatus || "";
+			var docStatusNm = (progressData && progressData.docStatusNm) || item.docStatusNm || "";
+			var stMeta = resolveAm20DocStatusMeta(docStatus, docStatusNm);
+			var formNm = resolveAm20FormNm((progressData && progressData.formNm) || item.formNm || "");
+			var docNo = (progressData && progressData.docNo) || item.docNo || "";
+			var docTitle = (progressData && progressData.docTitle) || item.docTitle || "";
+			var draUserNm = (progressData && progressData.draUserNm) || item.draUserNm || "";
+			var draDeptNm = (progressData && progressData.draDeptNm) || item.draDeptNm || "";
+			var draftDt = (progressData && progressData.draftDt) || item.draftDt || item.creatDttm || "";
+			var completeDt = (progressData && progressData.completeDt) || item.completeDt || "";
+			var currApproverNm = (progressData && progressData.currApproverNm) || item.currApproverNm || "";
+
+			var html = '';
+			html += '<div class="popover-title" style="color:' + stMeta.color + '; border-bottom:2px solid ' + stMeta.color + ';">'
+			      + '  <span><i class="fas fa-file-signature" style="margin-right:5px;"></i>'
+			      +      escapeAm20Html(formNm ? (formNm + " 결재진행상태") : "결재 진행상태") + '</span>'
+			      + '  <span class="popover-badge" style="background:' + stMeta.color + ';">' + escapeAm20Html(stMeta.text) + '</span>'
+			      + '</div>';
+			html += buildAm20FlowHtml(progressData, isLoading);
+
+			if (docNo) {
+				html += '<div class="popover-item"><b>문서번호:</b> <span style="font-weight:600; color:' + stMeta.color + ';">' + escapeAm20Html(docNo) + '</span></div>';
+			}
+			if (draUserNm) {
+				html += '<div class="popover-item"><b>기안자:</b> ' + escapeAm20Html(draUserNm + (draDeptNm ? ' (' + draDeptNm + ')' : '')) + '</div>';
+			}
+			if (draftDt) {
+				html += '<div class="popover-item"><b>기안일시:</b> ' + escapeAm20Html(draftDt) + '</div>';
+			}
+			if (currApproverNm && docStatus !== "COMPLETED" && docStatus !== "REJECTED") {
+				html += '<div class="popover-item"><b>현재결재자:</b> ' + escapeAm20Html(currApproverNm) + '</div>';
+			}
+			if (completeDt) {
+				html += '<div class="popover-item"><b>완료일시:</b> ' + escapeAm20Html(completeDt) + '</div>';
+			}
+			if (docTitle) {
+				html += '<div class="popover-divider"></div>';
+				html += '<div class="popover-item"><b>문서제목:</b></div>';
+				html += '<div class="popover-box" style="border-left-color:' + stMeta.color + ';">' + escapeAm20Html(docTitle) + '</div>';
+			}
+
+			return html;
+		}
+
+		function positionAm20Popover(e, $pop) {
+			if (!$pop || !$pop.is(":visible")) return;
+			var mouseX = e.clientX || (e.originalEvent ? e.originalEvent.clientX : 0);
+			var mouseY = e.clientY || (e.originalEvent ? e.originalEvent.clientY : 0);
+
+			var popW = $pop.outerWidth() || 340;
+			var popH = $pop.outerHeight() || 220;
+			var winW = $(window).width();
+			var winH = $(window).height();
+
+			var posX = mouseX + 15;
+			var posY = mouseY + 15;
+			if (posX + popW > winW - 10) posX = mouseX - popW - 15;
+			if (posY + popH > winH - 10) posY = mouseY - popH - 15;
+			if (posX < 10) posX = 10;
+			if (posY < 10) posY = 10;
+
+			$pop.css({ top: posY + "px", left: posX + "px" });
+		}
+
+		function hideAm20Popover() {
+			am20HoverDocId = null;
+			$("#am20RowPopover").hide();
+		}
+
+		function showAm20Popover(e, dindex) {
+			if (dindex === undefined || dindex === null || dindex === "") return;
+			if (!gridView || !gridView.target || !gridView.target.list) return;
+			var item = gridView.target.list[dindex];
+			if (!item || !item.docId) return;
+
+			am20LastMouseEvent = e;
+			var docId = String(item.docId);
+			am20HoverDocId = docId;
+
+			var $pop = $("#am20RowPopover");
+			if ($pop.length === 0) {
+				$pop = $('<div id="am20RowPopover" class="issue-row-popover"></div>');
+				$("body").append($pop);
+			}
+
+			var cached = am20ProgressCache[docId];
+			if (cached && (Date.now() - cached.ts) < 30000) {
+				var cLen = (cached.data && $.isArray(cached.data.lineList)) ? cached.data.lineList.length : 0;
+				$pop.toggleClass("is-appr-wide", cLen >= 5).html(buildAm20PopoverHtml(item, cached.data, false)).show();
+				positionAm20Popover(e, $pop);
+				return;
+			}
+
+			$pop.removeClass("is-appr-wide").html(buildAm20PopoverHtml(item, null, true)).show();
+			positionAm20Popover(e, $pop);
+
+			postAjax("/user/am/am20/selectApprovalProgress", { docId: docId }, null, function(data) {
+				var resolved = (data && data.result) ? data.result : { lineList: [] };
+				am20ProgressCache[docId] = { ts: Date.now(), data: resolved };
+				if ($pop.is(":visible") && am20HoverDocId === docId) {
+					var lineCount = $.isArray(resolved.lineList) ? resolved.lineList.length : 0;
+					$pop.toggleClass("is-appr-wide", lineCount >= 5).html(buildAm20PopoverHtml(item, resolved, false));
+					if (am20LastMouseEvent) positionAm20Popover(am20LastMouseEvent, $pop);
+				}
+			}, false);
+		}
+
+		function bindAm20RowPopover() {
+			var gridSel = '[data-ax5grid="approval-grid"]';
+			var rowSel = gridSel + " [data-ax5grid-panel*='body'] tr[data-ax5grid-tr-data-index]";
+			var ns = ".am20RowPopover";
+
+			$(document).off(ns);
+			$(window).off(ns);
+
+			$(document).on("mouseenter" + ns, rowSel, function(e) {
+				showAm20Popover(e, $(this).attr("data-ax5grid-tr-data-index"));
+			});
+			$(document).on("mousemove" + ns, rowSel, function(e) {
+				am20LastMouseEvent = e;
+				positionAm20Popover(e, $("#am20RowPopover"));
+			});
+			$(document).on("mouseleave" + ns, rowSel, hideAm20Popover);
+			$(document).on("mouseleave" + ns, gridSel, hideAm20Popover);
+			$(document).on("wheel" + ns + " mousewheel" + ns, gridSel, hideAm20Popover);
+			$(window).on("scroll" + ns + " resize" + ns, hideAm20Popover);
 		}
 	</script>
 </body>
