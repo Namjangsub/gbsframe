@@ -26,17 +26,136 @@
 				AND M.PAY_DT IS NULL
 			</if>
 		</if>
+		<if test="airStsCd != null and airStsCd != ''">
+			<choose>
+				<when test="airStsCd == 'NONE'.toString()">
+					AND NOT EXISTS (SELECT 1 FROM TB_PM51A01 A WHERE A.TRIP_REQ_NO = M.TRIP_REQ_NO AND A.REQ_STS_CD != 'AIRSTS09')
+				</when>
+				<otherwise>
+					AND EXISTS (SELECT 1 FROM TB_PM51A01 A WHERE A.TRIP_REQ_NO = M.TRIP_REQ_NO AND A.REQ_STS_CD = #{airStsCd})
+				</otherwise>
+			</choose>
+		</if>
 	</select>
 
-	<!-- 출장신청서 목록 조회 -->
+	<!-- 출장신청서 목록 조회 (스칼라 서브쿼리·PL/SQL 함수 호출을 CTE/JOIN으로 통합 최적화) -->
 	<select id="selectTripReqList" parameterType="Map" resultType="CamelMap">
+		WITH BASE AS (
+			SELECT
+				M.CO_CD,
+				M.TRIP_REQ_NO,
+				M.TRIP_DIV,
+				M.TRIP_TYPE_CDS,
+				M.TRIP_PLACE,
+				M.EQUIP_NM,
+				M.TRIP_ST_DTM,
+				M.TRIP_ED_DTM,
+				M.NIGHT_CNT,
+				M.DAY_CNT,
+				M.SALES_CD,
+				M.CLNT_CD,
+				M.CLNT_PJT,
+				M.CURR_CD,
+				M.APRV_STS_CD,
+				M.PAY_DT,
+				M.PAY_ID,
+				M.USER_ID,
+				M.CREAT_ID,
+				M.CREAT_DTTM
+			  FROM TB_PM51M01 M
+			 WHERE 1 = 1
+			<if test="srchStDt != null and srchStDt != '' and srchEdDt != null and srchEdDt != ''">
+			   AND M.TRIP_ST_DTM &lt;= REPLACE(#{srchEdDt}, '-', '') || '235959'
+			   AND M.TRIP_ED_DTM &gt;= REPLACE(#{srchStDt}, '-', '') || '000000'
+			</if>
+			<if test="tripDiv != null and tripDiv != ''">
+			   AND M.TRIP_DIV = #{tripDiv}
+			</if>
+			<if test="travelerNm != null and travelerNm != ''">
+			   AND EXISTS (SELECT 1 FROM TB_PM51D01 D WHERE D.TRIP_REQ_NO = M.TRIP_REQ_NO AND D.USER_NM LIKE '%' || #{travelerNm} || '%')
+			</if>
+			<if test="payYn != null and payYn != ''">
+				<if test="payYn == 'Y'.toString()">
+			   AND M.PAY_DT IS NOT NULL
+				</if>
+				<if test="payYn == 'N'.toString()">
+			   AND M.PAY_DT IS NULL
+				</if>
+			</if>
+			<if test="salesCd != null and salesCd != ''">
+			   AND M.SALES_CD LIKE '%' || #{salesCd} || '%'
+			</if>
+		),
+		WB AS (
+			SELECT
+				W.TODO_NO AS TRIP_REQ_NO,
+				SUM(CASE WHEN W.TODO_DIV2_CODE_ID = 'TODODIV2190' THEN 1 ELSE 0 END) AS APP_TOT_CNT,
+				SUM(CASE WHEN W.TODO_DIV2_CODE_ID = 'TODODIV2190' AND W.SANCTN_STTUS = 'Y' THEN 1 ELSE 0 END) AS APP_DONE_CNT,
+				SUM(CASE WHEN W.TODO_DIV2_CODE_ID = 'TODODIV2190' AND NVL(W.APPR_REJECT_YN, 'N') = 'Y' THEN 1 ELSE 0 END) AS APP_REJECT_CNT,
+				SUM(CASE WHEN W.TODO_DIV2_CODE_ID = 'TODODIV2191' THEN 1 ELSE 0 END) AS PAY_APP_TOT_CNT,
+				SUM(CASE WHEN W.TODO_DIV2_CODE_ID = 'TODODIV2191' AND W.SANCTN_STTUS = 'Y' THEN 1 ELSE 0 END) AS PAY_APP_DONE_CNT,
+				SUM(CASE WHEN W.TODO_DIV2_CODE_ID = 'TODODIV2191' AND NVL(W.APPR_REJECT_YN, 'N') = 'Y' THEN 1 ELSE 0 END) AS PAY_APP_REJECT_CNT
+			  FROM TB_WB20M03 W
+			 WHERE W.TODO_NO IN (SELECT TRIP_REQ_NO FROM BASE)
+			   AND W.TODO_DIV2_CODE_ID IN ('TODODIV2190', 'TODODIV2191')
+			 GROUP BY W.TODO_NO
+		),
+		D01 AS (
+			SELECT
+				D.TRIP_REQ_NO,
+				LISTAGG(D.USER_NM, ', ') WITHIN GROUP (ORDER BY D.SEQ) AS TRAVELER_LIST,
+				SUBSTR(MIN(D.TRIP_ST_DTM), 1, 10) || '~' || SUBSTR(MAX(D.TRIP_ED_DTM), 1, 10) AS TRIP_PERIOD
+			  FROM TB_PM51D01 D
+			 WHERE D.TRIP_REQ_NO IN (SELECT TRIP_REQ_NO FROM BASE)
+			 GROUP BY D.TRIP_REQ_NO
+		),
+		HIST AS (
+			SELECT
+				TRIP_REQ_NO,
+				COUNT(*) AS CHG_CNT,
+				MAX(REV_NO) AS CUR_REV_NO,
+				MAX(CASE WHEN RN = 1 THEN CHG_REASON END) AS CHG_REASON
+			  FROM (
+				SELECT
+					H.TRIP_REQ_NO,
+					H.REV_NO,
+					H.CHG_REASON,
+					ROW_NUMBER() OVER (PARTITION BY H.TRIP_REQ_NO ORDER BY H.REV_NO DESC) AS RN
+				  FROM TB_PM51H01 H
+				 WHERE H.TRIP_REQ_NO IN (SELECT TRIP_REQ_NO FROM BASE)
+			  )
+			 GROUP BY TRIP_REQ_NO
+		),
+		AIR AS (
+			SELECT
+				TRIP_REQ_NO,
+				MAX(CASE WHEN RN = 1 THEN AIR_REQ_NO END) AS LATEST_AIR_REQ_NO,
+				MAX(CASE WHEN RN = 1 THEN REQ_STS_CD END) AS AIR_STS_CD,
+				SUM(CASE WHEN REQ_STS_CD != 'AIRSTS09' THEN 1 ELSE 0 END) AS AIR_REQ_CNT
+			  FROM (
+				SELECT
+					A.TRIP_REQ_NO,
+					A.AIR_REQ_NO,
+					A.REQ_STS_CD,
+					ROW_NUMBER() OVER (
+						PARTITION BY A.TRIP_REQ_NO
+						ORDER BY CASE WHEN A.REQ_STS_CD = 'AIRSTS09' THEN 1 ELSE 0 END ASC, A.CREAT_DTTM DESC, A.AIR_REQ_NO DESC
+					) AS RN
+				  FROM TB_PM51A01 A
+				 WHERE A.TRIP_REQ_NO IN (SELECT TRIP_REQ_NO FROM BASE)
+			  )
+			 GROUP BY TRIP_REQ_NO
+		)
 		SELECT
 			M.CO_CD,
 			M.TRIP_REQ_NO,
 			M.TRIP_DIV,
-			FN_CM05M01_CD_TO_NM(M.TRIP_DIV) AS TRIP_DIV_NM,
+			C_DIV.CODE_NM AS TRIP_DIV_NM,
 			M.TRIP_TYPE_CDS,
-			FN_CM05M01_CD_TO_NM(M.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
+			CASE
+				WHEN INSTR(M.TRIP_TYPE_CDS, ',') &gt; 0 THEN FN_CM05M01_CD_TO_NM(M.TRIP_TYPE_CDS)
+				ELSE C_TYPE.CODE_NM
+			END AS TRIP_TYPE_CDS_NM,
 			M.TRIP_PLACE,
 			M.EQUIP_NM,
 			SUBSTR(M.TRIP_ST_DTM, 1, 10) AS TRIP_ST_DTM,
@@ -45,25 +164,26 @@
 			M.DAY_CNT,
 			M.SALES_CD,
 			M.CLNT_CD,
-			(SELECT CLNT_NM FROM TB_BM02M01 WHERE CLNT_CD = M.CLNT_CD) AS CLNT_NM,
+			CLNT.CLNT_NM AS CLNT_NM,
 			M.CLNT_PJT,
-			FN_CM05M01_CD_TO_NM(M.CLNT_PJT) AS CLNT_PJT_NM,
+			C_PJT.CODE_NM AS CLNT_PJT_NM,
 			M.CURR_CD,
-			FN_CM05M01_CD_TO_NM(M.CURR_CD) AS CURR_CD_NM,
+			C_CURR.CODE_NM AS CURR_CD_NM,
 			CASE
-				WHEN EXISTS (SELECT 1 FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2190' AND NVL(APPR_REJECT_YN, 'N') = 'Y') THEN 'RTN'
+				WHEN NVL(WB.APP_REJECT_CNT, 0) &gt; 0 THEN 'RTN'
 				ELSE M.APRV_STS_CD
 			END AS APRV_STS_CD,
 			CASE
-				WHEN EXISTS (SELECT 1 FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2190' AND NVL(APPR_REJECT_YN, 'N') = 'Y') THEN '반려'
-				ELSE FN_CM05M01_CD_TO_NM(M.APRV_STS_CD)
+				WHEN M.APRV_STS_CD = 'APRVSTS00' THEN '임시저장'
+				WHEN NVL(WB.APP_REJECT_CNT, 0) &gt; 0 THEN '반려'
+				ELSE C_APRV.CODE_NM
 			END AS APRV_STS_NM,
 			CASE
-				WHEN LENGTH(M.PAY_DT) >= 8 THEN SUBSTR(M.PAY_DT, 1, 4) || '-' || SUBSTR(M.PAY_DT, 5, 2) || '-' || SUBSTR(M.PAY_DT, 7, 2)
+				WHEN LENGTH(M.PAY_DT) &gt;= 8 THEN SUBSTR(M.PAY_DT, 1, 4) || '-' || SUBSTR(M.PAY_DT, 5, 2) || '-' || SUBSTR(M.PAY_DT, 7, 2)
 				ELSE M.PAY_DT
 			END AS PAY_DT,
 			M.PAY_ID,
-			FN_CM06M01_ID_TO_NM(M.PAY_ID) AS PAY_NM,
+			U_PAY.NAME AS PAY_NM,
 			M.USER_ID,
 			M.USER_ID AS REQ_ID,
 			M.CREAT_ID,
@@ -71,43 +191,53 @@
 			RP.TRIP_RPT_NO AS TRIP_RPT_NO,
 			CASE WHEN RP.TRIP_RPT_NO IS NULL THEN 'N' ELSE 'Y' END AS TRIP_RPT_YN,
 			CASE WHEN RP.TRIP_RPT_NO IS NOT NULL AND TRIM(RP.PAY_DT) IS NOT NULL THEN 'Y' ELSE 'N' END AS TRIP_RPT_PAY_YN,
-			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2190') AS APP_TOT_CNT,
-			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2190' AND SANCTN_STTUS = 'Y') AS APP_DONE_CNT,
-			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2190' AND NVL(APPR_REJECT_YN, 'N') = 'Y') AS APP_REJECT_CNT,
-			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2191') AS PAY_APP_TOT_CNT,
-			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2191' AND SANCTN_STTUS = 'Y') AS PAY_APP_DONE_CNT,
-			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_REQ_NO AND TODO_DIV2_CODE_ID = 'TODODIV2191' AND NVL(APPR_REJECT_YN, 'N') = 'Y') AS PAY_APP_REJECT_CNT,
-			(SELECT LISTAGG(D.USER_NM, ', ') WITHIN GROUP (ORDER BY D.SEQ) FROM TB_PM51D01 D WHERE D.TRIP_REQ_NO = M.TRIP_REQ_NO) AS TRAVELER_LIST,
-			(SELECT SUBSTR(MIN(D.TRIP_ST_DTM), 1, 10) || '~' || SUBSTR(MAX(D.TRIP_ED_DTM), 1, 10) FROM TB_PM51D01 D WHERE D.TRIP_REQ_NO = M.TRIP_REQ_NO) AS TRIP_PERIOD,
-			(SELECT COUNT(*) FROM TB_PM51H01 WHERE TRIP_REQ_NO = M.TRIP_REQ_NO) AS CHG_CNT,
-			(SELECT MAX(REV_NO) FROM TB_PM51H01 WHERE TRIP_REQ_NO = M.TRIP_REQ_NO) AS CUR_REV_NO,
-			CASE WHEN EXISTS (SELECT 1 FROM TB_PM51H01 WHERE TRIP_REQ_NO = M.TRIP_REQ_NO) THEN 'CHGSTS03' ELSE NULL END AS CHG_STS_CD,
-			(SELECT H.CHG_REASON FROM TB_PM51H01 H WHERE H.TRIP_REQ_NO = M.TRIP_REQ_NO AND H.REV_NO = (SELECT MAX(REV_NO) FROM TB_PM51H01 WHERE TRIP_REQ_NO = M.TRIP_REQ_NO)) AS CHG_REASON
-		FROM TB_PM51M01 M
-		LEFT OUTER JOIN TB_PM52M01 RP ON M.TRIP_REQ_NO = RP.TRIP_REQ_NO
-		WHERE 1 = 1
-		<if test="srchStDt != null and srchStDt != '' and srchEdDt != null and srchEdDt != ''">
-			AND M.TRIP_ST_DTM &lt;= REPLACE(#{srchEdDt}, '-', '') || '235959'
-			AND M.TRIP_ED_DTM &gt;= REPLACE(#{srchStDt}, '-', '') || '000000'
+			AIR.LATEST_AIR_REQ_NO AS LATEST_AIR_REQ_NO,
+			AIR.AIR_STS_CD AS AIR_STS_CD,
+			CASE AIR.AIR_STS_CD
+				WHEN 'AIRSTS01' THEN '요청'
+				WHEN 'AIRSTS02' THEN '발권진행'
+				WHEN 'AIRSTS03' THEN '발권완료'
+				WHEN 'AIRSTS09' THEN '취소'
+				ELSE ''
+			END AS AIR_STS_NM,
+			NVL(AIR.AIR_REQ_CNT, 0) AS AIR_REQ_CNT,
+			NVL(WB.APP_TOT_CNT, 0) AS APP_TOT_CNT,
+			NVL(WB.APP_DONE_CNT, 0) AS APP_DONE_CNT,
+			NVL(WB.APP_REJECT_CNT, 0) AS APP_REJECT_CNT,
+			NVL(WB.PAY_APP_TOT_CNT, 0) AS PAY_APP_TOT_CNT,
+			NVL(WB.PAY_APP_DONE_CNT, 0) AS PAY_APP_DONE_CNT,
+			NVL(WB.PAY_APP_REJECT_CNT, 0) AS PAY_APP_REJECT_CNT,
+			D01.TRAVELER_LIST AS TRAVELER_LIST,
+			D01.TRIP_PERIOD AS TRIP_PERIOD,
+			NVL(HIST.CHG_CNT, 0) AS CHG_CNT,
+			HIST.CUR_REV_NO AS CUR_REV_NO,
+			CASE WHEN NVL(HIST.CHG_CNT, 0) &gt; 0 THEN 'CHGSTS03' ELSE NULL END AS CHG_STS_CD,
+			HIST.CHG_REASON AS CHG_REASON
+		  FROM BASE M
+		  LEFT OUTER JOIN TB_PM52M01 RP    ON M.TRIP_REQ_NO   = RP.TRIP_REQ_NO
+		  LEFT OUTER JOIN WB               ON M.TRIP_REQ_NO   = WB.TRIP_REQ_NO
+		  LEFT OUTER JOIN D01              ON M.TRIP_REQ_NO   = D01.TRIP_REQ_NO
+		  LEFT OUTER JOIN HIST             ON M.TRIP_REQ_NO   = HIST.TRIP_REQ_NO
+		  LEFT OUTER JOIN AIR              ON M.TRIP_REQ_NO   = AIR.TRIP_REQ_NO
+		  LEFT OUTER JOIN TB_BM02M01 CLNT  ON M.CLNT_CD       = CLNT.CLNT_CD
+		  LEFT OUTER JOIN TB_CM05M01 C_DIV ON M.TRIP_DIV      = C_DIV.CODE_ID
+		  LEFT OUTER JOIN TB_CM05M01 C_TYPE ON M.TRIP_TYPE_CDS = C_TYPE.CODE_ID
+		  LEFT OUTER JOIN TB_CM05M01 C_PJT ON M.CLNT_PJT      = C_PJT.CODE_ID
+		  LEFT OUTER JOIN TB_CM05M01 C_CURR ON M.CURR_CD      = C_CURR.CODE_ID
+		  LEFT OUTER JOIN TB_CM05M01 C_APRV ON M.APRV_STS_CD  = C_APRV.CODE_ID
+		  LEFT OUTER JOIN TB_CM06M01 U_PAY ON M.PAY_ID        = U_PAY.ID
+		 WHERE 1 = 1
+		<if test="airStsCd != null and airStsCd != ''">
+			<choose>
+				<when test="airStsCd == 'NONE'.toString()">
+		   AND NVL(AIR.AIR_REQ_CNT, 0) = 0
+				</when>
+				<otherwise>
+		   AND AIR.AIR_STS_CD = #{airStsCd}
+				</otherwise>
+			</choose>
 		</if>
-		<if test="tripDiv != null and tripDiv != ''">
-			AND M.TRIP_DIV = #{tripDiv}
-		</if>
-		<if test="travelerNm != null and travelerNm != ''">
-			AND EXISTS (SELECT 1 FROM TB_PM51D01 D WHERE D.TRIP_REQ_NO = M.TRIP_REQ_NO AND D.USER_NM LIKE '%' || #{travelerNm} || '%')
-		</if>
-		<if test="payYn != null and payYn != ''">
-			<if test="payYn == 'Y'.toString()">
-				AND M.PAY_DT IS NOT NULL
-			</if>
-			<if test="payYn == 'N'.toString()">
-				AND M.PAY_DT IS NULL
-			</if>
-		</if>
-		<if test="salesCd != null and salesCd != ''">
-			AND M.SALES_CD LIKE '%' || #{salesCd} || '%'
-		</if>
-		ORDER BY M.TRIP_ST_DTM DESC, M.TRIP_REQ_NO DESC
+		 ORDER BY M.TRIP_ST_DTM DESC, M.TRIP_REQ_NO DESC
 	</select>
 
 	<!-- 출장신청서 마스터 상세 -->
@@ -118,6 +248,7 @@
 			TRIP_DIV,
 			TRIP_AREA_DIV,
 			TRIP_TYPE_CDS,
+			FN_CM05M01_CD_TO_NM(TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
 			TRIP_PLACE,
 			TRIP_NATION_NM,
 			NVL(TB_PM51M01.EQUIP_NM, 
@@ -352,7 +483,7 @@
 			#{payAmtKrw, jdbcType=NUMERIC}, #{payAmtUsd, jdbcType=NUMERIC}, #{payAmtUsd2, jdbcType=NUMERIC}, #{salesCnfrmYn, jdbcType=VARCHAR}, #{reqId, jdbcType=VARCHAR}, #{salesCnfrmDt, jdbcType=VARCHAR}, #{tripCondCd, jdbcType=VARCHAR}, #{etc, jdbcType=VARCHAR},
 			#{sprtTrfcYn, jdbcType=VARCHAR}, #{sprtLdgYn, jdbcType=VARCHAR}, #{sprtMealYn, jdbcType=VARCHAR}, #{sprtEtcYn, jdbcType=VARCHAR}, #{sprtEtcTxt, jdbcType=VARCHAR}, #{sprtTrfcTxt, jdbcType=VARCHAR}, #{sprtMealTxt, jdbcType=VARCHAR}, #{custSprtTxt, jdbcType=VARCHAR},
 			#{salesCd, jdbcType=VARCHAR}, #{clntCd, jdbcType=VARCHAR}, #{clntPjt, jdbcType=VARCHAR}, #{pmId, jdbcType=VARCHAR}, #{currCd, jdbcType=VARCHAR}, #{exrate, jdbcType=NUMERIC}, #{currCd2, jdbcType=VARCHAR}, #{exrate2, jdbcType=NUMERIC}, #{ctrtApprovalNo, jdbcType=VARCHAR}, #{ctrtNo, jdbcType=VARCHAR}, #{payDt, jdbcType=VARCHAR}, #{payId, jdbcType=VARCHAR}, #{payRmk, jdbcType=VARCHAR},
-			'APRVSTS01', #{tripReqNo},
+			NVL(#{aprvStsCd, jdbcType=VARCHAR}, 'APRVSTS01'), #{tripReqNo},
 			#{userId}, #{pgmId}, SYSDATE
 		)
 	</insert>
@@ -431,6 +562,9 @@
 			PAY_DT = #{payDt, jdbcType=VARCHAR},
 			PAY_ID = #{payId, jdbcType=VARCHAR},
 			PAY_RMK = #{payRmk, jdbcType=VARCHAR},
+			<if test="aprvStsCd != null and aprvStsCd != ''">
+				APRV_STS_CD = #{aprvStsCd, jdbcType=VARCHAR},
+			</if>
 			UDT_ID = #{userId},
 			UDT_PGM = #{pgmId},
 			UDT_DTTM = SYSDATE
@@ -1680,5 +1814,572 @@
 		</if>
 		ORDER BY M.CTRT_NO DESC, M.CTRT_APPROVAL_NO DESC
 	</select>
+
+	<!-- ===================================================================== -->
+	<!-- 항공권 신청·발권 및 비용관리 (PM5104: TB_PM51A01 / A02 / A03)           -->
+	<!-- ===================================================================== -->
+
+	<!-- 항공권 관리대장 목록 건수 -->
+	<select id="selectAirTicketListCount" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		  FROM TB_PM51A01 A
+		  LEFT OUTER JOIN TB_PM51A02 P ON A.AIR_REQ_NO = P.AIR_REQ_NO
+		  LEFT OUTER JOIN TB_PM51A03 C ON P.AIR_REQ_NO = C.AIR_REQ_NO AND P.PAX_SEQ = C.PAX_SEQ
+		 WHERE 1 = 1
+		<if test="srchStDt != null and srchStDt != '' and srchEdDt != null and srchEdDt != ''">
+		   AND NVL(C.ISSUE_DT, A.REQ_DT) &gt;= REPLACE(#{srchStDt}, '-', '')
+		   AND NVL(C.ISSUE_DT, A.REQ_DT) &lt;= REPLACE(#{srchEdDt}, '-', '')
+		</if>
+		<if test="reqStsCd != null and reqStsCd != ''">
+		   AND INSTR(',' || #{reqStsCd} || ',', ',' || A.REQ_STS_CD || ',') &gt; 0
+		</if>
+		<if test="salesCd != null and salesCd != ''">
+		   AND (A.REP_SALES_CD LIKE '%' || #{salesCd} || '%' OR A.SALES_CDS LIKE '%' || #{salesCd} || '%')
+		</if>
+		<if test="userNm != null and userNm != ''">
+		   AND P.USER_NM LIKE '%' || #{userNm} || '%'
+		</if>
+		<if test="costDiv != null and costDiv != ''">
+		   AND INSTR(',' || #{costDiv} || ',', ',' || C.COST_DIV || ',') &gt; 0
+		</if>
+		<if test="partDiv != null and partDiv != ''">
+		   AND INSTR(',' || #{partDiv} || ',', ',' || P.PART_DIV || ',') &gt; 0
+		</if>
+		<if test="searchValue != null and searchValue != ''">
+		   AND (
+		       A.NATION_NM LIKE '%' || #{searchValue} || '%'
+		       OR A.CLNT_NM LIKE '%' || #{searchValue} || '%'
+		       OR A.TRIP_PURPOSE LIKE '%' || #{searchValue} || '%'
+		       OR A.REQ_TITLE LIKE '%' || #{searchValue} || '%'
+		       OR NVL(C.ISSUE_NO, A.ISSUE_NO) LIKE '%' || #{searchValue} || '%'
+		   )
+		</if>
+	</select>
+
+	<!-- 항공권 관리대장 목록 조회 (엑셀 관리대장 18개 컬럼 1:1 호환) -->
+	<select id="selectAirTicketList" parameterType="Map" resultType="CamelMap">
+		SELECT
+			A.AIR_REQ_NO,
+			A.TRIP_REQ_NO,
+			A.REQ_STS_CD,
+			NVL(FN_CM05M01_CD_TO_NM(A.REQ_STS_CD),
+				CASE A.REQ_STS_CD
+					WHEN 'AIRSTS01' THEN '요청'
+					WHEN 'AIRSTS02' THEN '발권진행'
+					WHEN 'AIRSTS03' THEN '발권완료'
+					WHEN 'AIRSTS09' THEN '취소'
+					ELSE A.REQ_STS_CD
+				END
+			) AS REQ_STS_NM,
+			NVL(C.ISSUE_NO, A.ISSUE_NO) AS ISSUE_NO,
+			CASE
+				WHEN LENGTH(NVL(C.ISSUE_DT, A.REQ_DT)) &gt;= 8
+				THEN SUBSTR(NVL(C.ISSUE_DT, A.REQ_DT), 1, 4) || '-' || SUBSTR(NVL(C.ISSUE_DT, A.REQ_DT), 5, 2) || '-' || SUBSTR(NVL(C.ISSUE_DT, A.REQ_DT), 7, 2)
+				ELSE NVL(C.ISSUE_DT, A.REQ_DT)
+			END AS ISSUE_DT,
+			P.PAX_SEQ,
+			P.USER_ID,
+			P.USER_NM,
+			P.POSITION_NM,
+			P.OUT_SRC_YN,
+			P.COMP_NM,
+			C.COST_SEQ,
+			NVL(C.TICKET_NO, P.TICKET_NO) AS TICKET_NO,
+			NVL(C.AMT, 0) AS AMT,
+			NVL(C.FEE_AMT, 0) AS FEE_AMT,
+			NVL(C.KTX_AMT, 0) AS KTX_AMT,
+			NVL(C.INS_AMT, 0) AS INS_AMT,
+			NVL(C.VISA_AMT, 0) AS VISA_AMT,
+			NVL(C.HOTEL_AMT, 0) AS HOTEL_AMT,
+			NVL(C.NOSHOW_FEE_AMT, 0) AS NOSHOW_FEE_AMT,
+			NVL(C.TICKET_AMT, 0) AS TICKET_AMT,
+			NVL(C.REFUND_FEE_AMT, 0) AS REFUND_FEE_AMT,
+			(NVL(C.AMT, 0) + NVL(C.FEE_AMT, 0) + NVL(C.KTX_AMT, 0) + NVL(C.INS_AMT, 0) + NVL(C.VISA_AMT, 0) + NVL(C.HOTEL_AMT, 0) + NVL(C.NOSHOW_FEE_AMT, 0) + NVL(C.TICKET_AMT, 0) + NVL(C.REFUND_FEE_AMT, 0)) AS TOT_AMT,
+			C.COST_DIV,
+			NVL(FN_CM05M01_CD_TO_NM(C.COST_DIV),
+				CASE C.COST_DIV
+					WHEN 'AIRCOST01' THEN '항공료'
+					WHEN 'AIRCOST02' THEN '수수료'
+					WHEN 'AIRCOST03' THEN '변경수수료'
+					WHEN 'AIRCOST04' THEN '취소수수료'
+					ELSE ''
+				END
+			) AS COST_DIV_NM,
+			C.PAY_METHOD,
+			NVL(FN_CM05M01_CD_TO_NM(C.PAY_METHOD),
+				CASE C.PAY_METHOD
+					WHEN 'AIRPAY01' THEN '카드'
+					WHEN 'AIRPAY02' THEN '계좌이체'
+					WHEN 'AIRPAY03' THEN '현금'
+					ELSE ''
+				END
+			) AS PAY_METHOD_NM,
+			A.REP_SALES_CD,
+			A.SALES_CDS,
+			NVL(A.TRIP_PURPOSE, A.REQ_TITLE) AS TRIP_PURPOSE,
+			C.TICKET_DIV,
+			CASE C.TICKET_DIV
+				WHEN 'CHANGE' THEN '변경'
+				WHEN 'CANCEL' THEN '취소'
+				WHEN 'NORMAL' THEN '정상'
+				ELSE ''
+			END AS TICKET_DIV_NM,
+			C.COST_TYPE,
+			CASE C.COST_TYPE
+				WHEN 'SGA' THEN '판관'
+				WHEN 'MFG' THEN '제조'
+				ELSE ''
+			END AS COST_TYPE_NM,
+			C.ACCT_SUBJ_CD,
+			NVL(FN_CM05M01_CD_TO_NM(C.ACCT_SUBJ_CD),
+				CASE C.ACCT_SUBJ_CD
+					WHEN 'AIRACCT01' THEN '항공료(설치)'
+					WHEN 'AIRACCT02' THEN '항공료(장애)'
+					WHEN 'AIRACCT03' THEN '국내항공료'
+					WHEN 'AIRACCT04' THEN '국내여비교통비'
+					WHEN 'AIRACCT05' THEN '해외여비교통비'
+					WHEN 'AIRACCT06' THEN '해외출장비(설치)'
+					WHEN 'AIRACCT07' THEN '해외여비(제)'
+					WHEN 'AIRACCT08' THEN '해외여비(판)'
+					WHEN 'AIRACCT09' THEN '접대비'
+					ELSE C.ACCT_SUBJ_CD
+				END
+			) AS ACCT_SUBJ_NM,
+			P.PART_DIV,
+			NVL(FN_CM05M01_CD_TO_NM(P.PART_DIV),
+				CASE P.PART_DIV
+					WHEN 'AIRPART01' THEN '기계'
+					WHEN 'AIRPART02' THEN '전기'
+					WHEN 'AIRPART03' THEN '기타'
+					ELSE P.PART_DIV
+				END
+			) AS PART_DIV_NM,
+			NVL(C.TRIP_DIR, 'OUT') AS TRIP_DIR,
+			CASE NVL(C.TRIP_DIR, 'OUT')
+				WHEN 'IN' THEN '복귀'
+				WHEN 'RT' THEN '왕복'
+				ELSE '출발'
+			END AS TRIP_DIR_NM,
+			NVL(C.AIRLINE_CD, CASE WHEN NVL(C.TRIP_DIR, 'OUT') = 'IN' THEN NVL(P.IN_AIRLINE_CD, P.OUT_AIRLINE_CD) ELSE P.OUT_AIRLINE_CD END) AS AIRLINE_CD,
+			CASE WHEN NVL(C.TRIP_DIR, 'OUT') = 'IN' THEN NVL(P.IN_ITINERARY_TXT, P.OUT_ITINERARY_TXT) ELSE P.OUT_ITINERARY_TXT END AS ITINERARY_TXT,
+			A.NATION_NM,
+			A.CLNT_NM,
+			NVL(FN_CM05M01_CD_TO_NM(A.TRIP_TYPE_CD), NVL(FN_CM05M01_CD_TO_NM(A.TRIP_TYPE_NM), A.TRIP_TYPE_NM)) AS TRIP_TYPE_NM,
+			A.REQ_USER_ID,
+			FN_CM06M01_ID_TO_NM(A.REQ_USER_ID) AS REQ_USER_NM,
+			A.HANDLER_ID,
+			FN_CM06M01_ID_TO_NM(A.HANDLER_ID) AS HANDLER_NM
+		  FROM TB_PM51A01 A
+		  LEFT OUTER JOIN TB_PM51A02 P ON A.AIR_REQ_NO = P.AIR_REQ_NO
+		  LEFT OUTER JOIN TB_PM51A03 C ON P.AIR_REQ_NO = C.AIR_REQ_NO AND P.PAX_SEQ = C.PAX_SEQ
+		 WHERE 1 = 1
+		<if test="srchStDt != null and srchStDt != '' and srchEdDt != null and srchEdDt != ''">
+		   AND NVL(C.ISSUE_DT, A.REQ_DT) &gt;= REPLACE(#{srchStDt}, '-', '')
+		   AND NVL(C.ISSUE_DT, A.REQ_DT) &lt;= REPLACE(#{srchEdDt}, '-', '')
+		</if>
+		<if test="reqStsCd != null and reqStsCd != ''">
+		   AND INSTR(',' || #{reqStsCd} || ',', ',' || A.REQ_STS_CD || ',') &gt; 0
+		</if>
+		<if test="salesCd != null and salesCd != ''">
+		   AND (A.REP_SALES_CD LIKE '%' || #{salesCd} || '%' OR A.SALES_CDS LIKE '%' || #{salesCd} || '%')
+		</if>
+		<if test="userNm != null and userNm != ''">
+		   AND P.USER_NM LIKE '%' || #{userNm} || '%'
+		</if>
+		<if test="costDiv != null and costDiv != ''">
+		   AND INSTR(',' || #{costDiv} || ',', ',' || C.COST_DIV || ',') &gt; 0
+		</if>
+		<if test="partDiv != null and partDiv != ''">
+		   AND INSTR(',' || #{partDiv} || ',', ',' || P.PART_DIV || ',') &gt; 0
+		</if>
+		<if test="searchValue != null and searchValue != ''">
+		   AND (
+		       A.NATION_NM LIKE '%' || #{searchValue} || '%'
+		       OR A.CLNT_NM LIKE '%' || #{searchValue} || '%'
+		       OR A.TRIP_PURPOSE LIKE '%' || #{searchValue} || '%'
+		       OR A.REQ_TITLE LIKE '%' || #{searchValue} || '%'
+		       OR NVL(C.ISSUE_NO, A.ISSUE_NO) LIKE '%' || #{searchValue} || '%'
+		   )
+		</if>
+		 ORDER BY A.AIR_REQ_NO DESC, P.PAX_SEQ ASC, C.COST_SEQ ASC
+	</select>
+
+	<!-- 특정 출장신청서 연계 항공권 신청 목록 -->
+	<select id="selectAirTicketListByTripReq" parameterType="Map" resultType="CamelMap">
+		SELECT
+			A.AIR_REQ_NO,
+			A.TRIP_REQ_NO,
+			A.ISSUE_NO,
+			A.REQ_STS_CD,
+			NVL(FN_CM05M01_CD_TO_NM(A.REQ_STS_CD),
+				CASE A.REQ_STS_CD
+					WHEN 'AIRSTS01' THEN '요청'
+					WHEN 'AIRSTS02' THEN '발권진행'
+					WHEN 'AIRSTS03' THEN '발권완료'
+					WHEN 'AIRSTS09' THEN '취소'
+					ELSE A.REQ_STS_CD
+				END
+			) AS REQ_STS_NM,
+			A.REQ_DT,
+			A.REQ_TITLE,
+			A.PREF_AIRLINE,
+			A.HANDLER_ID,
+			FN_CM06M01_ID_TO_NM(A.HANDLER_ID) AS HANDLER_NM,
+			(SELECT COUNT(*) FROM TB_PM51A02 P WHERE P.AIR_REQ_NO = A.AIR_REQ_NO) AS PAX_CNT,
+			(SELECT NVL(SUM(NVL(C.AMT, 0) + NVL(C.FEE_AMT, 0)), 0) FROM TB_PM51A03 C WHERE C.AIR_REQ_NO = A.AIR_REQ_NO) AS TOTAL_AMT
+		  FROM TB_PM51A01 A
+		 WHERE A.TRIP_REQ_NO = #{tripReqNo}
+		 ORDER BY A.CREAT_DTTM DESC, A.AIR_REQ_NO DESC
+	</select>
+
+	<!-- 항공권 신청 마스터 단건 조회 -->
+	<select id="selectAirTicketA01" parameterType="Map" resultType="CamelMap">
+		SELECT
+			A.AIR_REQ_NO,
+			A.CO_CD,
+			A.TRIP_REQ_NO,
+			A.ISSUE_NO,
+			A.REQ_STS_CD,
+			A.REQ_DT,
+			A.REQ_USER_ID,
+			FN_CM06M01_ID_TO_NM(A.REQ_USER_ID) AS REQ_USER_NM,
+			A.HANDLER_ID,
+			FN_CM06M01_ID_TO_NM(A.HANDLER_ID) AS HANDLER_NM,
+			A.REQ_TITLE,
+			A.TRIP_PURPOSE,
+			A.REP_SALES_CD,
+			A.SALES_CDS,
+			A.CLNT_CD,
+			A.CLNT_NM,
+			A.NATION_NM,
+			A.TRIP_TYPE_CD,
+			NVL(FN_CM05M01_CD_TO_NM(A.TRIP_TYPE_CD), NVL(FN_CM05M01_CD_TO_NM(A.TRIP_TYPE_NM), A.TRIP_TYPE_NM)) AS TRIP_TYPE_NM,
+			A.PREF_AIRLINE,
+			A.REQ_RMK,
+			A.ISSUE_DONE_DT,
+			A.FILE_TRGT_KEY,
+			A.CREAT_ID,
+			A.CREAT_DTTM
+		  FROM TB_PM51A01 A
+		 WHERE A.AIR_REQ_NO = #{airReqNo}
+	</select>
+
+	<!-- 항공권 탑승자 및 출발/복귀 일정 조회 -->
+	<select id="selectAirTicketA02" parameterType="Map" resultType="CamelMap">
+		SELECT
+			AIR_REQ_NO,
+			PAX_SEQ,
+			TRAVELER_SEQ,
+			USER_ID,
+			USER_NM,
+			ENG_NM,
+			POSITION_NM,
+			OUT_SRC_YN,
+			COMP_NM,
+			PART_DIV,
+			TICKET_NO,
+			OUT_AIRLINE_CD,
+			OUT_DEP_PORT,
+			OUT_VIA_PORT,
+			OUT_ARR_PORT,
+			OUT_DEP_DTM,
+			OUT_ARR_DTM,
+			OUT_ITINERARY_TXT,
+			IN_AIRLINE_CD,
+			IN_DEP_PORT,
+			IN_VIA_PORT,
+			IN_ARR_PORT,
+			IN_DEP_DTM,
+			IN_ARR_DTM,
+			IN_ITINERARY_TXT,
+			RMK
+		  FROM TB_PM51A02
+		 WHERE AIR_REQ_NO = #{airReqNo}
+		 ORDER BY PAX_SEQ ASC
+	</select>
+
+	<!-- 항공권 비용/정산 상세 조회 -->
+	<select id="selectAirTicketA03" parameterType="Map" resultType="CamelMap">
+		SELECT
+			C.AIR_REQ_NO,
+			C.COST_SEQ,
+			C.PAX_SEQ,
+			P.USER_NM,
+			P.PART_DIV,
+			C.ISSUE_NO,
+			C.ISSUE_DT,
+			NVL(C.TICKET_NO, P.TICKET_NO) AS TICKET_NO,
+			NVL(C.AIRLINE_CD, CASE WHEN NVL(C.TRIP_DIR, 'OUT') = 'IN' THEN NVL(P.IN_AIRLINE_CD, P.OUT_AIRLINE_CD) ELSE P.OUT_AIRLINE_CD END) AS AIRLINE_CD,
+			C.COST_DIV,
+			NVL(C.AMT, 0) AS AMT,
+			NVL(C.FEE_AMT, 0) AS FEE_AMT,
+			NVL(C.KTX_AMT, 0) AS KTX_AMT,
+			NVL(C.INS_AMT, 0) AS INS_AMT,
+			NVL(C.VISA_AMT, 0) AS VISA_AMT,
+			NVL(C.HOTEL_AMT, 0) AS HOTEL_AMT,
+			NVL(C.NOSHOW_FEE_AMT, 0) AS NOSHOW_FEE_AMT,
+			NVL(C.TICKET_AMT, 0) AS TICKET_AMT,
+			NVL(C.REFUND_FEE_AMT, 0) AS REFUND_FEE_AMT,
+			(NVL(C.AMT, 0) + NVL(C.FEE_AMT, 0) + NVL(C.KTX_AMT, 0) + NVL(C.INS_AMT, 0) + NVL(C.VISA_AMT, 0) + NVL(C.HOTEL_AMT, 0) + NVL(C.NOSHOW_FEE_AMT, 0) + NVL(C.TICKET_AMT, 0) + NVL(C.REFUND_FEE_AMT, 0)) AS TOT_AMT,
+			C.CURR_CD,
+			C.PAY_METHOD,
+			C.TICKET_DIV,
+			C.COST_TYPE,
+			C.ACCT_SUBJ_CD,
+			C.TRIP_DIR,
+			C.RMK
+		  FROM TB_PM51A03 C
+		  LEFT OUTER JOIN TB_PM51A02 P ON C.AIR_REQ_NO = P.AIR_REQ_NO AND C.PAX_SEQ = P.PAX_SEQ
+		 WHERE C.AIR_REQ_NO = #{airReqNo}
+		 ORDER BY C.COST_SEQ ASC
+	</select>
+
+	<!-- 항공권 관리번호 자동채번 (발행월 기준 YYYYMM-NN, 동일 발권 묶음 공유) -->
+	<select id="selectNextAirIssueNo" parameterType="Map" resultType="String">
+		SELECT #{issueYm} || '-' || LPAD(NVL(MAX(SEQ_NO), 0) + 1, 2, '0')
+		  FROM (
+			SELECT TO_NUMBER(SUBSTR(ISSUE_NO, 8)) AS SEQ_NO
+			  FROM TB_PM51A01
+			 WHERE ISSUE_NO LIKE #{issueYm} || '-%'
+			   AND REGEXP_LIKE(SUBSTR(ISSUE_NO, 8), '^[0-9]+$')
+			UNION ALL
+			SELECT TO_NUMBER(SUBSTR(ISSUE_NO, 8)) AS SEQ_NO
+			  FROM TB_PM51A03
+			 WHERE ISSUE_NO LIKE #{issueYm} || '-%'
+			   AND REGEXP_LIKE(SUBSTR(ISSUE_NO, 8), '^[0-9]+$')
+		  )
+	</select>
+
+	<!-- 항공권 신청 마스터 등록 -->
+	<insert id="insertAirTicketA01" parameterType="Map">
+		<selectKey keyProperty="airReqNo" resultType="String" order="BEFORE">
+			SELECT 'AIR' || TO_CHAR(SYSDATE, 'YYYYMMDD') || '-' || LPAD(MOD(TB_PM51A01_SQ01.NEXTVAL, 10000), 4, '0') FROM DUAL
+		</selectKey>
+		INSERT INTO TB_PM51A01 (
+			AIR_REQ_NO, CO_CD, TRIP_REQ_NO, ISSUE_NO, REQ_STS_CD, REQ_DT, REQ_USER_ID, HANDLER_ID,
+			REQ_TITLE, TRIP_PURPOSE, REP_SALES_CD, SALES_CDS, CLNT_CD, CLNT_NM, NATION_NM,
+			TRIP_TYPE_CD, TRIP_TYPE_NM, PREF_AIRLINE, REQ_RMK, FILE_TRGT_KEY,
+			CREAT_ID, CREAT_PGM, CREAT_DTTM
+		) VALUES (
+			#{airReqNo},
+			#{coCd, jdbcType=VARCHAR},
+			#{tripReqNo, jdbcType=VARCHAR},
+			#{issueNo, jdbcType=VARCHAR},
+			NVL(#{reqStsCd, jdbcType=VARCHAR}, 'AIRSTS01'),
+			NVL(REPLACE(#{reqDt, jdbcType=VARCHAR}, '-', ''), TO_CHAR(SYSDATE, 'YYYYMMDD')),
+			#{reqUserId, jdbcType=VARCHAR},
+			#{handlerId, jdbcType=VARCHAR},
+			#{reqTitle, jdbcType=VARCHAR},
+			#{tripPurpose, jdbcType=VARCHAR},
+			#{repSalesCd, jdbcType=VARCHAR},
+			#{salesCds, jdbcType=VARCHAR},
+			#{clntCd, jdbcType=VARCHAR},
+			#{clntNm, jdbcType=VARCHAR},
+			#{nationNm, jdbcType=VARCHAR},
+			#{tripTypeCd, jdbcType=VARCHAR},
+			#{tripTypeNm, jdbcType=VARCHAR},
+			#{prefAirline, jdbcType=VARCHAR},
+			#{reqRmk, jdbcType=VARCHAR},
+			NVL(#{fileTrgtKey, jdbcType=VARCHAR}, #{airReqNo}),
+			#{userId, jdbcType=VARCHAR},
+			#{pgmId, jdbcType=VARCHAR},
+			CURRENT_TIMESTAMP
+		)
+	</insert>
+
+	<!-- 항공권 신청 마스터 수정 (요청자 수정) -->
+	<update id="updateAirTicketA01" parameterType="Map">
+		UPDATE TB_PM51A01
+		   SET HANDLER_ID    = #{handlerId, jdbcType=VARCHAR},
+		       REQ_TITLE     = #{reqTitle, jdbcType=VARCHAR},
+		       TRIP_PURPOSE  = #{tripPurpose, jdbcType=VARCHAR},
+		       REP_SALES_CD  = #{repSalesCd, jdbcType=VARCHAR},
+		       SALES_CDS     = #{salesCds, jdbcType=VARCHAR},
+		       CLNT_CD       = #{clntCd, jdbcType=VARCHAR},
+		       CLNT_NM       = #{clntNm, jdbcType=VARCHAR},
+		       NATION_NM     = #{nationNm, jdbcType=VARCHAR},
+		       TRIP_TYPE_CD  = #{tripTypeCd, jdbcType=VARCHAR},
+		       TRIP_TYPE_NM  = #{tripTypeNm, jdbcType=VARCHAR},
+		       PREF_AIRLINE  = #{prefAirline, jdbcType=VARCHAR},
+		       REQ_RMK       = #{reqRmk, jdbcType=VARCHAR},
+		       UDT_ID        = #{userId, jdbcType=VARCHAR},
+		       UDT_PGM       = #{pgmId, jdbcType=VARCHAR},
+		       UDT_DTTM      = CURRENT_TIMESTAMP
+		 WHERE AIR_REQ_NO    = #{airReqNo}
+	</update>
+
+	<!-- 항공권 발권/비용 저장 시 마스터 상태 및 관리번호 업데이트 -->
+	<update id="updateAirTicketA01Issue" parameterType="Map">
+		UPDATE TB_PM51A01
+		   SET ISSUE_NO      = #{issueNo, jdbcType=VARCHAR},
+		       REQ_STS_CD    = #{reqStsCd, jdbcType=VARCHAR},
+		       HANDLER_ID    = NVL(#{handlerId, jdbcType=VARCHAR}, HANDLER_ID),
+		       TRIP_PURPOSE  = NVL(#{tripPurpose, jdbcType=VARCHAR}, TRIP_PURPOSE),
+		       REP_SALES_CD  = NVL(#{repSalesCd, jdbcType=VARCHAR}, REP_SALES_CD),
+		       NATION_NM     = NVL(#{nationNm, jdbcType=VARCHAR}, NATION_NM),
+		       CLNT_NM       = NVL(#{clntNm, jdbcType=VARCHAR}, CLNT_NM),
+		       TRIP_TYPE_NM  = NVL(#{tripTypeNm, jdbcType=VARCHAR}, TRIP_TYPE_NM),
+		       ISSUE_DONE_DT = CASE WHEN #{reqStsCd, jdbcType=VARCHAR} = 'AIRSTS03' THEN NVL(ISSUE_DONE_DT, TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')) ELSE ISSUE_DONE_DT END,
+		       UDT_ID        = #{userId, jdbcType=VARCHAR},
+		       UDT_PGM       = #{pgmId, jdbcType=VARCHAR},
+		       UDT_DTTM      = CURRENT_TIMESTAMP
+		 WHERE AIR_REQ_NO    = #{airReqNo}
+	</update>
+
+	<!-- 항공권 신청 취소 -->
+	<update id="updateAirTicketA01Cancel" parameterType="Map">
+		UPDATE TB_PM51A01
+		   SET REQ_STS_CD = 'AIRSTS09',
+		       UDT_ID     = #{userId, jdbcType=VARCHAR},
+		       UDT_PGM    = #{pgmId, jdbcType=VARCHAR},
+		       UDT_DTTM   = CURRENT_TIMESTAMP
+		 WHERE AIR_REQ_NO = #{airReqNo}
+	</update>
+
+	<!-- 항공권 탑승자 및 출발/복귀 일정 등록 -->
+	<insert id="insertAirTicketA02" parameterType="Map">
+		INSERT INTO TB_PM51A02 (
+			AIR_REQ_NO, PAX_SEQ, TRAVELER_SEQ, USER_ID, USER_NM, ENG_NM, POSITION_NM,
+			OUT_SRC_YN, COMP_NM, PART_DIV, TICKET_NO,
+			OUT_AIRLINE_CD, OUT_DEP_PORT, OUT_VIA_PORT, OUT_ARR_PORT, OUT_DEP_DTM, OUT_ARR_DTM, OUT_ITINERARY_TXT,
+			IN_AIRLINE_CD, IN_DEP_PORT, IN_VIA_PORT, IN_ARR_PORT, IN_DEP_DTM, IN_ARR_DTM, IN_ITINERARY_TXT,
+			RMK
+		) VALUES (
+			#{airReqNo},
+			#{paxSeq, jdbcType=NUMERIC},
+			#{travelerSeq, jdbcType=NUMERIC},
+			#{userId, jdbcType=VARCHAR},
+			#{userNm, jdbcType=VARCHAR},
+			#{engNm, jdbcType=VARCHAR},
+			#{positionNm, jdbcType=VARCHAR},
+			NVL(#{outSrcYn, jdbcType=VARCHAR}, 'N'),
+			#{compNm, jdbcType=VARCHAR},
+			#{partDiv, jdbcType=VARCHAR},
+			#{ticketNo, jdbcType=VARCHAR},
+			#{outAirlineCd, jdbcType=VARCHAR},
+			#{outDepPort, jdbcType=VARCHAR},
+			#{outViaPort, jdbcType=VARCHAR},
+			#{outArrPort, jdbcType=VARCHAR},
+			#{outDepDtm, jdbcType=VARCHAR},
+			#{outArrDtm, jdbcType=VARCHAR},
+			#{outItineraryTxt, jdbcType=VARCHAR},
+			#{inAirlineCd, jdbcType=VARCHAR},
+			#{inDepPort, jdbcType=VARCHAR},
+			#{inViaPort, jdbcType=VARCHAR},
+			#{inArrPort, jdbcType=VARCHAR},
+			#{inDepDtm, jdbcType=VARCHAR},
+			#{inArrDtm, jdbcType=VARCHAR},
+			#{inItineraryTxt, jdbcType=VARCHAR},
+			#{rmk, jdbcType=VARCHAR}
+		)
+	</insert>
+
+	<!-- 발권완료 이후 담당자 전용: 출발/복귀 구간만 갱신 (신청자 기본 탑승정보 불변) -->
+	<update id="updateAirTicketA02Itinerary" parameterType="Map">
+		UPDATE TB_PM51A02
+		   SET OUT_AIRLINE_CD    = #{outAirlineCd, jdbcType=VARCHAR},
+		       OUT_DEP_PORT      = #{outDepPort, jdbcType=VARCHAR},
+		       OUT_VIA_PORT      = #{outViaPort, jdbcType=VARCHAR},
+		       OUT_ARR_PORT      = #{outArrPort, jdbcType=VARCHAR},
+		       OUT_DEP_DTM       = #{outDepDtm, jdbcType=VARCHAR},
+		       OUT_ARR_DTM       = #{outArrDtm, jdbcType=VARCHAR},
+		       OUT_ITINERARY_TXT = #{outItineraryTxt, jdbcType=VARCHAR},
+		       IN_AIRLINE_CD     = #{inAirlineCd, jdbcType=VARCHAR},
+		       IN_DEP_PORT       = #{inDepPort, jdbcType=VARCHAR},
+		       IN_VIA_PORT       = #{inViaPort, jdbcType=VARCHAR},
+		       IN_ARR_PORT       = #{inArrPort, jdbcType=VARCHAR},
+		       IN_DEP_DTM        = #{inDepDtm, jdbcType=VARCHAR},
+		       IN_ARR_DTM        = #{inArrDtm, jdbcType=VARCHAR},
+		       IN_ITINERARY_TXT  = #{inItineraryTxt, jdbcType=VARCHAR}
+		 WHERE AIR_REQ_NO        = #{airReqNo}
+		   AND PAX_SEQ           = #{paxSeq, jdbcType=NUMERIC}
+	</update>
+
+	<delete id="deleteAirTicketA02" parameterType="Map">
+		DELETE FROM TB_PM51A02
+		 WHERE AIR_REQ_NO = #{airReqNo}
+	</delete>
+
+	<!-- 항공권 비용/정산 상세 등록 -->
+	<insert id="insertAirTicketA03" parameterType="Map">
+		INSERT INTO TB_PM51A03 (
+			AIR_REQ_NO, COST_SEQ, PAX_SEQ, ISSUE_NO, ISSUE_DT, TICKET_NO, AIRLINE_CD, COST_DIV,
+			AMT, FEE_AMT, KTX_AMT, INS_AMT, VISA_AMT, HOTEL_AMT, NOSHOW_FEE_AMT, TICKET_AMT, REFUND_FEE_AMT,
+			CURR_CD, PAY_METHOD, TICKET_DIV, COST_TYPE, ACCT_SUBJ_CD, TRIP_DIR, RMK,
+			CREAT_ID, CREAT_DTTM
+		) VALUES (
+			#{airReqNo},
+			#{costSeq, jdbcType=NUMERIC},
+			#{paxSeq, jdbcType=NUMERIC},
+			#{issueNo, jdbcType=VARCHAR},
+			REPLACE(#{issueDt, jdbcType=VARCHAR}, '-', ''),
+			#{ticketNo, jdbcType=VARCHAR},
+			#{airlineCd, jdbcType=VARCHAR},
+			NVL(#{costDiv, jdbcType=VARCHAR}, 'AIRCOST01'),
+			NVL(#{amt, jdbcType=NUMERIC}, 0),
+			NVL(#{feeAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{ktxAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{insAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{visaAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{hotelAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{noshowFeeAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{ticketAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{refundFeeAmt, jdbcType=NUMERIC}, 0),
+			NVL(#{currCd, jdbcType=VARCHAR}, 'CURR01'),
+			NVL(#{payMethod, jdbcType=VARCHAR}, 'AIRPAY01'),
+			NVL(#{ticketDiv, jdbcType=VARCHAR}, 'NORMAL'),
+			NVL(#{costType, jdbcType=VARCHAR}, 'MFG'),
+			#{acctSubjCd, jdbcType=VARCHAR},
+			NVL(#{tripDir, jdbcType=VARCHAR}, 'RT'),
+			#{rmk, jdbcType=VARCHAR},
+			#{userId, jdbcType=VARCHAR},
+			CURRENT_TIMESTAMP
+		)
+	</insert>
+
+	<delete id="deleteAirTicketA03" parameterType="Map">
+		DELETE FROM TB_PM51A03
+		 WHERE AIR_REQ_NO = #{airReqNo}
+	</delete>
+
+	<delete id="deleteAirTicketA01" parameterType="Map">
+		DELETE FROM TB_PM51A01
+		 WHERE AIR_REQ_NO = #{airReqNo}
+	</delete>
+
+	<!-- 항공권 발권 담당자 상시 참고 메모 조회 (CLOB -> String 매핑 필수) -->
+	<resultMap id="airTicketMemoMap" type="hashMap">
+		<result property="memoKey" column="MEMO_KEY"/>
+		<result property="memoCnts" column="MEMO_CNTS" jdbcType="CLOB" javaType="java.lang.String"/>
+		<result property="udtId" column="UDT_ID"/>
+		<result property="udtNm" column="UDT_NM"/>
+		<result property="udtDttm" column="UDT_DTTM"/>
+	</resultMap>
+
+	<select id="selectAirTicketMemo" parameterType="Map" resultMap="airTicketMemoMap">
+		SELECT
+			M.MEMO_KEY,
+			M.MEMO_CNTS,
+			M.UDT_ID,
+			FN_CM06M01_ID_TO_NM(M.UDT_ID) AS UDT_NM,
+			TO_CHAR(M.UDT_DTTM, 'YYYY-MM-DD HH24:MI:SS') AS UDT_DTTM
+		  FROM TB_PM51A09 M
+		 WHERE M.MEMO_KEY = #{memoKey}
+	</select>
+
+	<!-- 항공권 발권 담당자 상시 참고 메모 저장 (MERGE) -->
+	<insert id="mergeAirTicketMemo" parameterType="Map">
+		MERGE INTO TB_PM51A09 T
+		USING (SELECT #{memoKey, jdbcType=VARCHAR} AS MEMO_KEY FROM DUAL) S
+		   ON (T.MEMO_KEY = S.MEMO_KEY)
+		WHEN MATCHED THEN
+			UPDATE SET
+				T.MEMO_CNTS = #{memoCnts, jdbcType=CLOB},
+				T.UDT_ID    = #{userId, jdbcType=VARCHAR},
+				T.UDT_DTTM  = CURRENT_TIMESTAMP
+		WHEN NOT MATCHED THEN
+			INSERT (MEMO_KEY, MEMO_CNTS, CREAT_ID, CREAT_DTTM, UDT_ID, UDT_DTTM)
+			VALUES (#{memoKey, jdbcType=VARCHAR}, #{memoCnts, jdbcType=CLOB}, #{userId, jdbcType=VARCHAR}, CURRENT_TIMESTAMP, #{userId, jdbcType=VARCHAR}, CURRENT_TIMESTAMP)
+	</insert>
 
 </mapper>

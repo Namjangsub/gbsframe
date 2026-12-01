@@ -400,4 +400,165 @@ public class PM51Ctr {
 		return "jsonView";
 	}
 
+	// =========================================================================
+	// 항공권 신청·발권 및 비용관리 (PM5104)
+	// =========================================================================
+
+	@PostMapping("/selectAirTicketList")
+	public String selectAirTicketList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			int totalCnt = pm51Svc.selectAirTicketListCount(paramMap);
+			PaginationInfo paginationInfo = new PaginationInfo(paramMap, totalCnt);
+			model.addAttribute("paginationInfo", paginationInfo);
+			List<Map<String, String>> result = pm51Svc.selectAirTicketList(paramMap);
+			model.addAttribute("result", result);
+			model.addAttribute("resultCode", 200);
+		} catch (Exception e) {
+			logger.error("항공권 관리대장 조회 오류", e);
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : "조회 중 오류가 발생했습니다.");
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/selectAirTicketListByTripReq")
+	public String selectAirTicketListByTripReq(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			List<Map<String, String>> result = pm51Svc.selectAirTicketListByTripReq(paramMap);
+			model.addAttribute("result", result);
+			model.addAttribute("resultCode", 200);
+		} catch (Exception e) {
+			logger.warn("출장신청서 연계 항공권 조회 예외: {}", e.getMessage());
+			model.addAttribute("result", java.util.Collections.emptyList());
+			model.addAttribute("resultCode", 200);
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/selectAirTicketDtl")
+	public String selectAirTicketDtl(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			Map<String, Object> result = pm51Svc.selectAirTicketDtl(paramMap);
+			model.addAttribute("result", result);
+			model.addAttribute("resultCode", 200);
+		} catch (Exception e) {
+			logger.error("항공권 상세 조회 오류", e);
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : "상세 조회 중 오류가 발생했습니다.");
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/selectNextAirIssueNo")
+	public String selectNextAirIssueNo(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			String issueNo = pm51Svc.selectNextAirIssueNo(paramMap);
+			model.addAttribute("issueNo", issueNo);
+			model.addAttribute("resultCode", 200);
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/saveAirTicketReq")
+	public String saveAirTicketReq(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) {
+		try {
+			Map<String, Object> saved = pm51Svc.saveAirTicketReq(paramMap, mRequest);
+			// DB 트랜잭션 커밋 완료 후 알림톡 발송 (외부 발송 오류가 DB 저장을 롤백시키지 않도록 분리)
+			pm51Svc.sendAirTicketKakaoAlert(saved);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "항공권 발권 요청이 저장되었습니다.");
+			model.addAttribute("airReqNo", saved.get("airReqNo"));
+		} catch (Exception e) {
+			logger.error("항공권 발권 요청 저장 오류", e);
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/saveAirTicketIssue")
+	public String saveAirTicketIssue(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) {
+		try {
+			Map<String, Object> saved = pm51Svc.saveAirTicketIssue(paramMap, mRequest);
+			// 발권완료 시 요청자에게 알림톡 발송
+			pm51Svc.sendAirTicketKakaoAlert(saved);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "AIRSTS03".equals(saved.get("reqStsCd"))
+					? "항공권 발권완료 처리되었습니다." : "항공권 발권·비용 내역이 저장되었습니다.");
+			model.addAttribute("airReqNo", saved.get("airReqNo"));
+			model.addAttribute("issueNo", saved.get("issueNo"));
+		} catch (Exception e) {
+			logger.error("항공권 발권/비용 저장 오류", e);
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
+	@PutMapping("/cancelAirTicketReq")
+	public String cancelAirTicketReq(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			int updated = pm51Svc.cancelAirTicketReq(paramMap);
+			if (updated > 0) {
+				model.addAttribute("resultCode", 200);
+				model.addAttribute("resultMessage", "항공권 신청이 취소되었습니다.");
+			} else {
+				model.addAttribute("resultCode", 500);
+				model.addAttribute("resultMessage", "취소 대상 항공권 신청을 찾을 수 없습니다.");
+			}
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
+	@PutMapping("/deleteAirTicketReq")
+	public String deleteAirTicketReq(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			int deleted = pm51Svc.deleteAirTicketReq(paramMap);
+			if (deleted > 0) {
+				model.addAttribute("resultCode", 200);
+				model.addAttribute("resultMessage", "항공권 발권요청서가 삭제되었습니다.");
+			} else {
+				model.addAttribute("resultCode", 500);
+				model.addAttribute("resultMessage", "삭제 대상 항공권 발권요청서를 찾을 수 없습니다.");
+			}
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/selectAirTicketMemo")
+	public String selectAirTicketMemo(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			Map<String, String> result = pm51Svc.selectAirTicketMemo(paramMap);
+			model.addAttribute("result", result);
+			model.addAttribute("resultCode", 200);
+		} catch (Exception e) {
+			logger.warn("항공권 참고 메모 조회 예외: {}", e.getMessage());
+			model.addAttribute("result", null);
+			model.addAttribute("resultCode", 200);
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/saveAirTicketMemo")
+	public String saveAirTicketMemo(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			pm51Svc.saveAirTicketMemo(paramMap);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "항공권 참고 메모가 저장되었습니다.");
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
 }

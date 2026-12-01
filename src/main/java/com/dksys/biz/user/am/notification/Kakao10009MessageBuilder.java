@@ -169,6 +169,10 @@ public class Kakao10009MessageBuilder {
         if (go != null && todoNo != null && NO_PATTERN.matcher(todoNo).matches()) {
             webUrl = host + "/static/mobile/index.html?go=" + go + "&reqNo=" + todoNo;
             appGo = go + "&reqNo=" + todoNo;
+        } else if ("PM5104".equals(todoDiv2CodeId)) {
+            // 항공권 관리대장은 모바일 화면이 없으므로 모바일/PC 모두 웹 화면으로 연결
+            webUrl = host + "/static/html/user/pm/pm51/PM5104M01.html";
+            appGo = "HOME";
         } else {
             webUrl = host + "/static/mobile/index.html";
             appGo = "HOME";

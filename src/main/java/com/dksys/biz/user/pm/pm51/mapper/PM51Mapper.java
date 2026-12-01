@@ -189,4 +189,43 @@ public interface PM51Mapper {
 	int deleteAmApprovalDocByBizKey(Map<String, String> paramMap);
 
 	List<Map<String, String>> selectTrnContractList(Map<String, String> paramMap);
+
+	// 항공권 신청·발권 및 비용관리 (PM5104)
+	int selectAirTicketListCount(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectAirTicketList(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectAirTicketListByTripReq(Map<String, String> paramMap);
+
+	Map<String, String> selectAirTicketA01(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectAirTicketA02(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectAirTicketA03(Map<String, String> paramMap);
+
+	String selectNextAirIssueNo(Map<String, String> paramMap);
+
+	int insertAirTicketA01(Map<String, String> paramMap);
+
+	int updateAirTicketA01(Map<String, String> paramMap);
+
+	int updateAirTicketA01Issue(Map<String, String> paramMap);
+
+	int updateAirTicketA01Cancel(Map<String, String> paramMap);
+
+	int deleteAirTicketA01(Map<String, String> paramMap);
+
+	int insertAirTicketA02(Map<String, String> paramMap);
+
+	int updateAirTicketA02Itinerary(Map<String, String> paramMap);
+
+	int deleteAirTicketA02(Map<String, String> paramMap);
+
+	int insertAirTicketA03(Map<String, String> paramMap);
+
+	int deleteAirTicketA03(Map<String, String> paramMap);
+
+	Map<String, String> selectAirTicketMemo(Map<String, String> paramMap);
+
+	int mergeAirTicketMemo(Map<String, String> paramMap);
 }

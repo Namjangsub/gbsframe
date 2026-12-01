@@ -13,6 +13,7 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
@@ -21,6 +22,9 @@ import com.dksys.biz.admin.cm.cm05.service.CM05Svc;
 import com.dksys.biz.admin.cm.cm06.mapper.CM06Mapper;
 import com.dksys.biz.admin.cm.cm08.service.CM08Svc;
 import com.dksys.biz.user.am.am11.service.AM11Svc;
+import com.dksys.biz.user.am.notification.ApprovalNotificationHistorySvc;
+import com.dksys.biz.user.am.notification.Kakao10009MessageBuilder;
+import com.dksys.biz.user.am.notification.Kakao10009Sender;
 import com.dksys.biz.user.pm.pm30.service.PM30Svc;
 import com.dksys.biz.user.pm.pm51.mapper.PM51Mapper;
 import com.dksys.biz.user.pm.pm51.service.PM51Svc;
@@ -64,6 +68,18 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Autowired
 	PM30Svc pm30Svc;
+
+	@Autowired(required = false)
+	Kakao10009Sender kakao10009Sender;
+
+	@Autowired(required = false)
+	Kakao10009MessageBuilder kakao10009MessageBuilder;
+
+	@Autowired(required = false)
+	ApprovalNotificationHistorySvc notificationHistory;
+
+	@Value("${am.notification.kakao.send:true}")
+	private boolean kakaoSend;
 
 	@Override
 	public int selectTripReqListCount(Map<String, String> paramMap) {
@@ -309,6 +325,9 @@ public class PM51SvcImpl implements PM51Svc {
 			pm30Svc.assertNotClosed(tripStDtm, tripEdDtm);
 		}
 
+		boolean isDraft = "Y".equals(paramMap.get("draftYn"));
+		paramMap.put("aprvStsCd", isDraft ? "APRVSTS00" : "APRVSTS01");
+
 		int result = pm51Mapper.insertTripReqM01(paramMap);
 
 		List<Map<String, String>> travelerArr = gsonDtl.fromJson(paramMap.get("travelerArr"), dtlMap);
@@ -341,6 +360,11 @@ public class PM51SvcImpl implements PM51Svc {
 		}
 
 		uploadTripFiles(paramMap, mRequest, paramMap.get("tripReqNo"), "PM5101P01");
+
+		// 임시저장(draftYn=Y): 결재선 생성 및 AM 전자결재 동기화를 생략한다.
+		if (isDraft) {
+			return result;
+		}
 
 		if (paramMap.containsKey("approvalArr")) {
 			List<Map<String, String>> approvalArr = gsonDtl.fromJson(paramMap.get("approvalArr"), dtlMap);
@@ -442,6 +466,17 @@ public class PM51SvcImpl implements PM51Svc {
 		}
 
 		String aprvStsCd = orgMap.get("aprvStsCd");
+		boolean isDraft = "Y".equals(paramMap.get("draftYn"));
+		if (isDraft && !"APRVSTS00".equals(aprvStsCd)) {
+			throw new RuntimeException("이미 결재가 상신된 출장신청서는 임시저장할 수 없습니다.");
+		}
+		if (isDraft) {
+			paramMap.put("aprvStsCd", "APRVSTS00");
+		} else if ("APRVSTS00".equals(aprvStsCd)) {
+			paramMap.put("aprvStsCd", "APRVSTS01");
+		} else {
+			paramMap.remove("aprvStsCd");
+		}
 		boolean salesDept = isSalesDept(paramMap.get("deptId"));
 		boolean accountingDept = isAccountingDept(paramMap.get("deptId"));
 		boolean currentMngApprover = isCurrentManagementApproverPending(paramMap);
@@ -493,7 +528,7 @@ public class PM51SvcImpl implements PM51Svc {
 		int result = payMode ? pm51Mapper.updateTripReqPayAmounts(paramMap) : pm51Mapper.updateTripReqM01(paramMap);
 
 		// 반려된 출장신청서 내용 수정 저장 시 결재선 초기화 및 반려 Flag clear (처음부터 재상신 가능하도록)
-		if (!payMode) {
+		if (!payMode && !isDraft) {
 			Map<String, String> resetParam = new HashMap<>();
 			resetParam.put("coCd", paramMap.get("coCd"));
 			resetParam.put("todoNo", paramMap.get("tripReqNo"));
@@ -551,6 +586,11 @@ public class PM51SvcImpl implements PM51Svc {
 		}
 
 		uploadTripFiles(paramMap, mRequest, paramMap.get("tripReqNo"), "PM5101P01");
+
+		// 임시저장(draftYn=Y): 결재선 생성 및 AM 전자결재 동기화를 생략한다.
+		if (isDraft) {
+			return result;
+		}
 
 		if (!hasCompletedApproval && !payMode && paramMap.containsKey("approvalArr")) {
 			List<Map<String, String>> approvalArr = gsonDtl.fromJson(paramMap.get("approvalArr"), dtlMap);
@@ -1140,6 +1180,9 @@ public class PM51SvcImpl implements PM51Svc {
 		if (orgMap == null) {
 			throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
 		}
+		if ("APRVSTS00".equals(orgMap.get("aprvStsCd"))) {
+			throw new RuntimeException("임시저장 상태의 출장신청서는 지급완료 처리할 수 없습니다.");
+		}
 		if (hasText(orgMap.get("payDt"))) {
 			throw new RuntimeException("이미 지급완료 처리된 출장신청서입니다.");
 		}
@@ -1262,6 +1305,9 @@ public class PM51SvcImpl implements PM51Svc {
 		if (orgMap == null) {
 			throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
 		}
+		if ("APRVSTS00".equals(orgMap.get("aprvStsCd"))) {
+			throw new RuntimeException("임시저장 상태의 출장신청서는 지급완료 취소할 수 없습니다.");
+		}
 		if (!hasText(orgMap.get("payDt"))) {
 			throw new RuntimeException("지급완료 처리된 출장신청서가 아닙니다.");
 		}
@@ -1361,6 +1407,13 @@ public class PM51SvcImpl implements PM51Svc {
 		Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
 		Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>() {
 		}.getType();
+
+		if (hasText(paramMap.get("tripReqNo"))) {
+			Map<String, String> reqMap = pm51Mapper.selectTripReqM01(paramMap);
+			if (reqMap != null && "APRVSTS00".equals(reqMap.get("aprvStsCd"))) {
+				throw new RuntimeException("임시저장 상태의 출장신청서는 출장복명서를 작성할 수 없습니다. 먼저 출장신청서를 확정(저장+결재요청)해 주세요.");
+			}
+		}
 
 		int existCnt = pm51Mapper.selectTripRptExists(paramMap);
 		if (existCnt > 0) {
@@ -1804,6 +1857,9 @@ public class PM51SvcImpl implements PM51Svc {
 		Map<String, String> orgMap = pm51Mapper.selectTripReqM01(paramMap);
 		if (orgMap == null) {
 			throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
+		}
+		if ("APRVSTS00".equals(orgMap.get("aprvStsCd"))) {
+			throw new RuntimeException("임시저장 상태의 출장신청서는 영업확인 결재할 수 없습니다.");
 		}
 		if (hasText(orgMap.get("payDt"))) {
 			throw new RuntimeException("지급완료된 출장신청서는 수정할 수 없습니다.");
@@ -3357,6 +3413,655 @@ public class PM51SvcImpl implements PM51Svc {
 	@Override
 	public List<Map<String, String>> selectTrnContractList(Map<String, String> paramMap) {
 		return pm51Mapper.selectTrnContractList(paramMap);
+	}
+
+	// =========================================================================
+	// 항공권 신청·발권 및 비용관리 (PM5104: TB_PM51A01 / A02 / A03)
+	// =========================================================================
+
+	// 항공권 발권 담당자 고정 ID 목록 (공통코드 CODE_ID='SPECRTS21'의 CODE_ETC, 콤마 구분)
+	private String[] selectAirTicketHandlerIds() {
+		Map<String, String> codeMap = new HashMap<>();
+		codeMap.put("codeId", "SPECRTS21");
+		Map<String, String> codeDetail = cm05Svc.selectCodeInfo(codeMap);
+		if (codeDetail == null) {
+			return new String[0];
+		}
+		String codeEtc = codeDetail.get("codeEtc");
+		if (!hasText(codeEtc) || "null".equalsIgnoreCase(codeEtc.trim())) {
+			return new String[0];
+		}
+		return codeEtc.split(",");
+	}
+
+	private boolean isAirTicketHandler(String loginUserId) {
+		if (!hasText(loginUserId)) return false;
+		for (String handlerId : selectAirTicketHandlerIds()) {
+			if (handlerId != null && loginUserId.trim().equalsIgnoreCase(handlerId.trim())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// 항공권 발권/비용 관리 권한: SPECRTS21(항공권 담당자) 또는 SPECRTS15(회계 자금담당자)
+	private boolean canManageAirTicketIssue(String loginUserId) {
+		return isAirTicketHandler(loginUserId) || isAcctMngApprover(loginUserId);
+	}
+
+	private String normalizeDigits(String val, int maxLen) {
+		if (!hasText(val)) return "";
+		String digits = val.replaceAll("[^0-9]", "");
+		return digits.length() > maxLen ? digits.substring(0, maxLen) : digits;
+	}
+
+	@Override
+	public int selectAirTicketListCount(Map<String, String> paramMap) {
+		return pm51Mapper.selectAirTicketListCount(paramMap);
+	}
+
+	@Override
+	public List<Map<String, String>> selectAirTicketList(Map<String, String> paramMap) {
+		return pm51Mapper.selectAirTicketList(paramMap);
+	}
+
+	@Override
+	public List<Map<String, String>> selectAirTicketListByTripReq(Map<String, String> paramMap) {
+		if (!hasText(paramMap.get("tripReqNo"))) {
+			return Collections.emptyList();
+		}
+		return pm51Mapper.selectAirTicketListByTripReq(paramMap);
+	}
+
+	@Override
+	public Map<String, Object> selectAirTicketDtl(Map<String, String> paramMap) {
+		Map<String, Object> result = new HashMap<>();
+		String airReqNo = paramMap.get("airReqNo");
+		String tripReqNo = paramMap.get("tripReqNo");
+
+		if (hasText(airReqNo)) {
+			Map<String, String> a01 = pm51Mapper.selectAirTicketA01(paramMap);
+			if (a01 == null) {
+				throw new RuntimeException("항공권 신청 정보를 찾을 수 없습니다.");
+			}
+			result.put("a01", a01);
+			result.put("a02", pm51Mapper.selectAirTicketA02(paramMap));
+			result.put("a03", pm51Mapper.selectAirTicketA03(paramMap));
+			if (!hasText(tripReqNo)) {
+				tripReqNo = a01.get("tripReqNo");
+			}
+		}
+
+		if (hasText(tripReqNo)) {
+			Map<String, String> reqParam = new HashMap<>();
+			reqParam.put("tripReqNo", tripReqNo);
+			result.put("tripM01", pm51Mapper.selectTripReqM01(reqParam));
+			result.put("tripD01", pm51Mapper.selectTripReqD01(reqParam));
+			result.put("tripD03", pm51Mapper.selectTripReqD03(reqParam));
+		}
+
+		String loginUserId = paramMap.get("userId");
+		result.put("isAirHandler", isAirTicketHandler(loginUserId));
+		result.put("isAcctUser", isAcctMngApprover(loginUserId));
+		result.put("canManageIssue", canManageAirTicketIssue(loginUserId));
+		result.put("defaultHandlerIds", selectAirTicketHandlerIds());
+		return result;
+	}
+
+	@Override
+	public String selectNextAirIssueNo(Map<String, String> paramMap) {
+		String issueYm = normalizeDigits(paramMap.get("issueYm"), 6);
+		if (issueYm.length() < 6) {
+			String issueDt = normalizeDigits(paramMap.get("issueDt"), 8);
+			if (issueDt.length() >= 6) {
+				issueYm = issueDt.substring(0, 6);
+			} else {
+				issueYm = new java.text.SimpleDateFormat("yyyyMM").format(new java.util.Date());
+			}
+		}
+		Map<String, String> qParam = new HashMap<>();
+		qParam.put("issueYm", issueYm);
+		return pm51Mapper.selectNextAirIssueNo(qParam);
+	}
+
+	@Override
+	public Map<String, Object> saveAirTicketReq(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
+		String tripReqNo = paramMap.get("tripReqNo");
+		if (!hasText(tripReqNo)) {
+			throw new RuntimeException("연계할 출장신청서 번호가 없습니다.");
+		}
+		// Final Pre-Check: 원천 출장신청서 존재 확인 (결재 진행 전/중/후 모두 항공권 신청 허용)
+		Map<String, String> reqCheckParam = new HashMap<>();
+		reqCheckParam.put("tripReqNo", tripReqNo);
+		Map<String, String> tripM01 = pm51Mapper.selectTripReqM01(reqCheckParam);
+		if (tripM01 == null) {
+			throw new RuntimeException("원천 출장신청서 정보를 찾을 수 없습니다.");
+		}
+
+		String airReqNo = paramMap.get("airReqNo");
+		String loginUserId = hasText(paramMap.get("userId")) ? paramMap.get("userId").trim() : "";
+		if (!hasText(loginUserId)) {
+			throw new RuntimeException("사용자 정보가 없습니다.");
+		}
+		String pgmId = hasText(paramMap.get("pgmId")) ? paramMap.get("pgmId").trim() : "PM5104P01";
+		paramMap.put("pgmId", pgmId);
+		if (!hasText(paramMap.get("coCd"))) {
+			paramMap.put("coCd", hasText(tripM01.get("coCd")) ? tripM01.get("coCd") : "GUN");
+		}
+		if (!hasText(paramMap.get("reqUserId"))) {
+			paramMap.put("reqUserId", loginUserId);
+		}
+		if (!hasText(paramMap.get("handlerId"))) {
+			String[] handlers = selectAirTicketHandlerIds();
+			if (handlers.length > 0 && hasText(handlers[0])) {
+				paramMap.put("handlerId", handlers[0].trim());
+			}
+		}
+
+		boolean isNew = !hasText(airReqNo);
+		if (!isNew) {
+			// Final Pre-Check: 실시간 DB 상태 재조회
+			Map<String, String> existing = pm51Mapper.selectAirTicketA01(paramMap);
+			if (existing == null) {
+				throw new RuntimeException("수정 대상 항공권 신청 정보를 찾을 수 없습니다.");
+			}
+			String curSts = existing.get("reqStsCd");
+			if ("AIRSTS03".equals(curSts)) {
+				throw new RuntimeException("이미 발권완료된 항공권 신청정보는 수정할 수 없습니다. 변경이 필요하면 신규 추가요청해 주세요.");
+			}
+			if ("AIRSTS09".equals(curSts)) {
+				throw new RuntimeException("취소된 항공권 신청정보는 수정할 수 없습니다.");
+			}
+			List<Map<String, String>> existingCosts = pm51Mapper.selectAirTicketA03(paramMap);
+			boolean hasIssueInfo = "AIRSTS02".equals(curSts)
+					|| hasText(existing.get("issueNo"))
+					|| (existingCosts != null && !existingCosts.isEmpty());
+			if (hasIssueInfo && !canManageAirTicketIssue(loginUserId)) {
+				throw new RuntimeException("발권 정보가 입력된 이후에는 항공권 담당자만 처리할 수 있습니다.");
+			}
+			pm51Mapper.updateAirTicketA01(paramMap);
+		} else {
+			paramMap.put("reqStsCd", "AIRSTS01");
+			pm51Mapper.insertAirTicketA01(paramMap);
+			airReqNo = paramMap.get("airReqNo");
+		}
+
+		// 탑승자 및 출발/복귀 구간 저장 (TB_PM51A02)
+		Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+		Type mapListType = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+		List<Map<String, String>> paxList = hasText(paramMap.get("paxArr"))
+				? gson.fromJson(paramMap.get("paxArr"), mapListType)
+				: Collections.emptyList();
+		if (paxList == null || paxList.isEmpty()) {
+			throw new RuntimeException("항공권 탑승자를 1명 이상 선택해 주세요.");
+		}
+
+		Map<String, String> delParam = new HashMap<>();
+		delParam.put("airReqNo", airReqNo);
+		pm51Mapper.deleteAirTicketA02(delParam);
+
+		int seq = 1;
+		for (Map<String, String> pax : paxList) {
+			if (pax == null || !hasText(pax.get("userNm"))) continue;
+			Map<String, String> row = new HashMap<>(pax);
+			row.put("airReqNo", airReqNo);
+			row.put("paxSeq", String.valueOf(seq++));
+			row.put("outDepDtm", normalizeDigits(row.get("outDepDtm"), 12));
+			row.put("outArrDtm", normalizeDigits(row.get("outArrDtm"), 12));
+			row.put("inDepDtm", normalizeDigits(row.get("inDepDtm"), 12));
+			row.put("inArrDtm", normalizeDigits(row.get("inArrDtm"), 12));
+			pm51Mapper.insertAirTicketA02(row);
+		}
+		if (seq == 1) {
+			throw new RuntimeException("유효한 탑승자 정보가 없습니다.");
+		}
+
+		String fileTrgtKey = hasText(paramMap.get("fileTrgtKey")) ? paramMap.get("fileTrgtKey") : airReqNo;
+		uploadTripFiles(paramMap, mRequest, fileTrgtKey, pgmId);
+
+		Map<String, Object> result = new HashMap<>();
+		result.put("coCd", hasText(paramMap.get("coCd")) ? paramMap.get("coCd") : "GUN");
+		result.put("airReqNo", airReqNo);
+		result.put("tripReqNo", tripReqNo);
+		result.put("reqStsCd", "AIRSTS01");
+		result.put("notifyType", isNew || "Y".equals(paramMap.get("sendAlertYn")) ? "REQ" : "NONE");
+		result.put("handlerId", paramMap.get("handlerId"));
+		result.put("reqUserId", paramMap.get("reqUserId"));
+		result.put("reqTitle", hasText(paramMap.get("tripPurpose")) ? paramMap.get("tripPurpose") : paramMap.get("reqTitle"));
+		result.put("salesCds", hasText(paramMap.get("salesCds")) ? paramMap.get("salesCds") : paramMap.get("repSalesCd"));
+		result.put("paxCount", seq - 1);
+		return result;
+	}
+
+	@Override
+	public Map<String, Object> saveAirTicketIssue(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
+		String airReqNo = paramMap.get("airReqNo");
+		if (!hasText(airReqNo)) {
+			throw new RuntimeException("항공권 신청번호가 없습니다.");
+		}
+		String loginUserId = hasText(paramMap.get("userId")) ? paramMap.get("userId").trim() : "";
+		if (!canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("항공권 발권·비용 관리는 지정 담당자(SPECRTS21) 또는 회계 자금담당자(SPECRTS15)만 처리할 수 있습니다.");
+		}
+
+		// Final Pre-Check: 실시간 DB 상태 재조회
+		Map<String, String> existing = pm51Mapper.selectAirTicketA01(paramMap);
+		if (existing == null) {
+			throw new RuntimeException("항공권 신청 정보를 찾을 수 없습니다.");
+		}
+		String prevSts = existing.get("reqStsCd");
+		String targetSts = hasText(paramMap.get("reqStsCd")) ? paramMap.get("reqStsCd").trim() : "AIRSTS02";
+		if ("AIRSTS09".equals(prevSts)) {
+			if ("AIRSTS03".equals(targetSts)) {
+				throw new RuntimeException("취소된 항공권 신청은 발권완료 처리할 수 없습니다.");
+			}
+			// 취소 상태에서도 취소수수료/환불 비용 등록은 허용하되 상태는 AIRSTS09(취소)로 유지한다.
+			targetSts = "AIRSTS09";
+		}
+		String pgmId = hasText(paramMap.get("pgmId")) ? paramMap.get("pgmId").trim() : "PM5104P01";
+		paramMap.put("pgmId", pgmId);
+
+		Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+		Type mapListType = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+		List<Map<String, String>> paxList = hasText(paramMap.get("paxArr"))
+				? gson.fromJson(paramMap.get("paxArr"), mapListType)
+				: Collections.emptyList();
+		List<Map<String, String>> costList = hasText(paramMap.get("costArr"))
+				? gson.fromJson(paramMap.get("costArr"), mapListType)
+				: Collections.emptyList();
+
+		if (paxList == null || paxList.isEmpty()) {
+			throw new RuntimeException("탑승자 일정 정보가 없습니다.");
+		}
+
+		// 발권완료(AIRSTS03) 시 출발/도착 일정 및 발권 행 항공권번호 필수 검증
+		if ("AIRSTS03".equals(targetSts)) {
+			for (Map<String, String> pax : paxList) {
+				if (pax == null || !hasText(pax.get("userNm"))) continue;
+				if (!hasText(pax.get("outItineraryTxt")) && !hasText(pax.get("outDepDtm"))) {
+					throw new RuntimeException("[" + pax.get("userNm") + "] 출발 일정(출발일자/시간, 도착일자/시간)을 반드시 기록해 주세요.");
+				}
+			}
+			if (costList == null || costList.isEmpty()) {
+				throw new RuntimeException("발권완료 처리 시 발권/항공료 내역을 1건 이상 입력해 주세요.");
+			}
+			if (!"AIRSTS03".equals(prevSts)) {
+				int rowNo = 1;
+				for (Map<String, String> cost : costList) {
+					if (cost == null) { rowNo++; continue; }
+					if (!hasText(cost.get("ticketNo"))) {
+						String label = hasText(cost.get("userNm")) ? cost.get("userNm") : (rowNo + "번 행");
+						throw new RuntimeException("[" + label + "] 항공권번호를 반드시 입력해 주세요.");
+					}
+					rowNo++;
+				}
+			}
+		}
+
+		// 관리번호(YYYYMM-NN) 자동채번 (미입력 시 발행일 기준 자동생성, 동일 발권 묶음 공유)
+		String issueNo = hasText(paramMap.get("issueNo")) ? paramMap.get("issueNo").trim() : existing.get("issueNo");
+		if (!hasText(issueNo)) {
+			String firstIssueDt = "";
+			if (costList != null && !costList.isEmpty() && costList.get(0) != null) {
+				firstIssueDt = costList.get(0).get("issueDt");
+			}
+			Map<String, String> seqParam = new HashMap<>();
+			seqParam.put("issueDt", firstIssueDt);
+			issueNo = selectNextAirIssueNo(seqParam);
+		}
+		paramMap.put("issueNo", issueNo);
+		paramMap.put("reqStsCd", targetSts);
+
+		pm51Mapper.updateAirTicketA01Issue(paramMap);
+
+		// 탑승자 일정 갱신 (TB_PM51A02)
+		// - 발권완료(AIRSTS03)·취소(AIRSTS09) 이전: 전체 탑승자/일정 갱신
+		// - 발권완료(AIRSTS03) 이후: 담당자에 한해 최종 출발/복귀 구간(OUT_*, IN_*)만 갱신 (탑승자 신청정보 불변)
+		// - 취소(AIRSTS09) 상태: 취소비용만 갱신하고 TB_PM51A02 신청/일정 정보는 보존
+		Map<String, String> delParam = new HashMap<>();
+		delParam.put("airReqNo", airReqNo);
+		if (!"AIRSTS03".equals(prevSts) && !"AIRSTS09".equals(prevSts)) {
+			pm51Mapper.deleteAirTicketA02(delParam);
+
+			int pSeq = 1;
+			for (Map<String, String> pax : paxList) {
+				if (pax == null || !hasText(pax.get("userNm"))) continue;
+				Map<String, String> row = new HashMap<>(pax);
+				row.put("airReqNo", airReqNo);
+				if (!hasText(row.get("paxSeq"))) {
+					row.put("paxSeq", String.valueOf(pSeq));
+				}
+				pSeq++;
+				row.put("outDepDtm", normalizeDigits(row.get("outDepDtm"), 12));
+				row.put("outArrDtm", normalizeDigits(row.get("outArrDtm"), 12));
+				row.put("inDepDtm", normalizeDigits(row.get("inDepDtm"), 12));
+				row.put("inArrDtm", normalizeDigits(row.get("inArrDtm"), 12));
+				pm51Mapper.insertAirTicketA02(row);
+			}
+		} else if ("AIRSTS03".equals(prevSts)) {
+			int pSeq = 1;
+			for (Map<String, String> pax : paxList) {
+				if (pax == null) continue;
+				Map<String, String> row = new HashMap<>(pax);
+				row.put("airReqNo", airReqNo);
+				if (!hasText(row.get("paxSeq"))) {
+					row.put("paxSeq", String.valueOf(pSeq));
+				}
+				pSeq++;
+				row.put("outDepDtm", normalizeDigits(row.get("outDepDtm"), 12));
+				row.put("outArrDtm", normalizeDigits(row.get("outArrDtm"), 12));
+				row.put("inDepDtm", normalizeDigits(row.get("inDepDtm"), 12));
+				row.put("inArrDtm", normalizeDigits(row.get("inArrDtm"), 12));
+				pm51Mapper.updateAirTicketA02Itinerary(row);
+			}
+		}
+
+		// 비용/정산 상세 갱신 (TB_PM51A03)
+		pm51Mapper.deleteAirTicketA03(delParam);
+		int cSeq = 1;
+		String todayYmd = new java.text.SimpleDateFormat("yyyyMMdd").format(new java.util.Date());
+		if (costList != null) {
+			for (Map<String, String> cost : costList) {
+				if (cost == null) continue;
+				Map<String, String> cRow = new HashMap<>(cost);
+				cRow.put("airReqNo", airReqNo);
+				cRow.put("costSeq", String.valueOf(cSeq++));
+				if (!hasText(cRow.get("paxSeq"))) cRow.put("paxSeq", "1");
+				if (!hasText(cRow.get("issueNo"))) cRow.put("issueNo", issueNo);
+				String iDt = normalizeDigits(cRow.get("issueDt"), 8);
+				cRow.put("issueDt", hasText(iDt) ? iDt : todayYmd);
+				cRow.put("ticketNo", hasText(cRow.get("ticketNo")) ? cRow.get("ticketNo").trim() : "");
+				cRow.put("airlineCd", hasText(cRow.get("airlineCd")) ? cRow.get("airlineCd").trim() : "");
+				if (!hasText(cRow.get("costDiv"))) cRow.put("costDiv", "AIRCOST01");
+				cRow.put("amt", String.valueOf(parseDoubleSafe(cRow.get("amt"))));
+				cRow.put("feeAmt", String.valueOf(parseDoubleSafe(cRow.get("feeAmt"))));
+				cRow.put("ktxAmt", String.valueOf(parseDoubleSafe(cRow.get("ktxAmt"))));
+				cRow.put("insAmt", String.valueOf(parseDoubleSafe(cRow.get("insAmt"))));
+				cRow.put("visaAmt", String.valueOf(parseDoubleSafe(cRow.get("visaAmt"))));
+				cRow.put("hotelAmt", String.valueOf(parseDoubleSafe(cRow.get("hotelAmt"))));
+				cRow.put("noshowFeeAmt", String.valueOf(parseDoubleSafe(cRow.get("noshowFeeAmt"))));
+				cRow.put("ticketAmt", String.valueOf(parseDoubleSafe(cRow.get("ticketAmt"))));
+				cRow.put("refundFeeAmt", String.valueOf(parseDoubleSafe(cRow.get("refundFeeAmt"))));
+				cRow.put("userId", loginUserId);
+				pm51Mapper.insertAirTicketA03(cRow);
+			}
+		}
+
+		String fileTrgtKey = hasText(existing.get("fileTrgtKey")) ? existing.get("fileTrgtKey") : airReqNo;
+		String rawDelFiles = paramMap.get("deleteFileArr");
+		if ("AIRSTS03".equals(prevSts) && hasText(rawDelFiles) && !"[]".equals(rawDelFiles.trim())) {
+			throw new RuntimeException("발권완료된 항공권 신청의 기존 첨부파일은 삭제할 수 없습니다.");
+		}
+		uploadTripFiles(paramMap, mRequest, fileTrgtKey, pgmId);
+
+		Map<String, Object> result = new HashMap<>();
+		result.put("coCd", hasText(existing.get("coCd")) ? existing.get("coCd") : (hasText(paramMap.get("coCd")) ? paramMap.get("coCd") : "GUN"));
+		result.put("airReqNo", airReqNo);
+		result.put("tripReqNo", existing.get("tripReqNo"));
+		result.put("issueNo", issueNo);
+		result.put("reqStsCd", targetSts);
+		result.put("notifyType", ("AIRSTS03".equals(targetSts) && !"AIRSTS03".equals(prevSts)) ? "ISSUE_DONE" : "NONE");
+		result.put("reqUserId", hasText(existing.get("reqUserId")) ? existing.get("reqUserId") : existing.get("creatId"));
+		result.put("handlerId", loginUserId);
+		result.put("reqTitle", hasText(existing.get("tripPurpose")) ? existing.get("tripPurpose") : existing.get("reqTitle"));
+		return result;
+	}
+
+	@Override
+	public int cancelAirTicketReq(Map<String, String> paramMap) throws Exception {
+		String airReqNo = paramMap.get("airReqNo");
+		String loginUserId = paramMap.get("userId");
+		if (!hasText(airReqNo)) {
+			throw new RuntimeException("취소할 항공권 신청번호가 없습니다.");
+		}
+		// Final Pre-Check
+		Map<String, String> existing = pm51Mapper.selectAirTicketA01(paramMap);
+		if (existing == null) {
+			throw new RuntimeException("항공권 신청 정보를 찾을 수 없습니다.");
+		}
+		String curSts = existing.get("reqStsCd");
+		if ("AIRSTS09".equals(curSts)) {
+			throw new RuntimeException("이미 취소된 항공권 신청입니다.");
+		}
+		List<Map<String, String>> existingCosts = pm51Mapper.selectAirTicketA03(paramMap);
+		boolean hasIssueInfo = "AIRSTS02".equals(curSts)
+				|| "AIRSTS03".equals(curSts)
+				|| hasText(existing.get("issueNo"))
+				|| (existingCosts != null && !existingCosts.isEmpty());
+		if (hasIssueInfo && !canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("발권 정보가 입력된 항공권 신청은 항공권 담당자(SPECRTS21) 또는 회계 담당자만 취소할 수 있습니다.");
+		}
+		return pm51Mapper.updateAirTicketA01Cancel(paramMap);
+	}
+
+	@Override
+	public int deleteAirTicketReq(Map<String, String> paramMap) throws Exception {
+		String airReqNo = paramMap.get("airReqNo");
+		String loginUserId = paramMap.get("userId");
+		if (!hasText(airReqNo)) {
+			throw new RuntimeException("삭제할 항공권 신청번호가 없습니다.");
+		}
+		// DB 변경 직전 Final Pre-Check
+		Map<String, String> existing = pm51Mapper.selectAirTicketA01(paramMap);
+		if (existing == null) {
+			throw new RuntimeException("삭제할 항공권 신청 정보를 찾을 수 없습니다.");
+		}
+		String curSts = existing.get("reqStsCd");
+		if ("AIRSTS03".equals(curSts)) {
+			throw new RuntimeException("발권완료된 항공권 신청은 삭제할 수 없습니다.");
+		}
+		List<Map<String, String>> existingCosts = pm51Mapper.selectAirTicketA03(paramMap);
+		if (existingCosts != null && !existingCosts.isEmpty()) {
+			throw new RuntimeException("발권·비용 내역이 등록된 항공권 신청은 삭제할 수 없습니다.");
+		}
+		boolean isHandler = canManageAirTicketIssue(loginUserId);
+		if ("AIRSTS02".equals(curSts) && !isHandler) {
+			throw new RuntimeException("발권진행 중인 항공권 신청은 발권 담당자(SPECRTS21) 또는 회계 담당자만 삭제할 수 있습니다.");
+		}
+		if (!isHandler && hasText(loginUserId)) {
+			String reqUserId = existing.get("reqUserId");
+			String creatId = existing.get("creatId");
+			if (!loginUserId.equals(reqUserId) && !loginUserId.equals(creatId)) {
+				throw new RuntimeException("본인이 작성한 항공권 신청 또는 발권 담당자만 삭제할 수 있습니다.");
+			}
+		}
+
+		Map<String, String> delParam = new HashMap<>();
+		delParam.put("airReqNo", airReqNo);
+
+		// 1. 비용/탑승자 상세 CASCADE 삭제
+		pm51Mapper.deleteAirTicketA03(delParam);
+		pm51Mapper.deleteAirTicketA02(delParam);
+
+		// 2. 첨부파일 CASCADE 삭제 (FILE_TRGT_TYP = 'PM5104P01')
+		String fileTrgtKey = hasText(existing.get("fileTrgtKey")) ? existing.get("fileTrgtKey") : airReqNo;
+		Map<String, String> fileSearchMap = new HashMap<>();
+		fileSearchMap.put("fileTrgtTyp", "PM5104P01");
+		fileSearchMap.put("fileTrgtKey", fileTrgtKey);
+		List<Map<String, String>> deleteFileList = cm08Svc.selectFileListAll(fileSearchMap);
+		if (deleteFileList != null && !deleteFileList.isEmpty()) {
+			for (Map<String, String> delFile : deleteFileList) {
+				String fKey = delFile.get("fileKey");
+				if (!hasText(fKey)) fKey = delFile.get("file_key");
+				if (!hasText(fKey)) fKey = delFile.get("FILE_KEY");
+				if (hasText(fKey)) {
+					cm08Svc.deleteFile(fKey);
+				}
+			}
+		}
+
+		// 3. 항공권 요청서 마스터 삭제
+		return pm51Mapper.deleteAirTicketA01(delParam);
+	}
+
+	private String resolveAirAlertUserName(String userId) {
+		if (!hasText(userId)) return "";
+		Map<String, String> uParam = new HashMap<>();
+		uParam.put("userId", userId.trim());
+		Map<String, String> uInfo = cm06Mapper.selectUserInfo(uParam);
+		if (uInfo != null && hasText(uInfo.get("name"))) {
+			return uInfo.get("name").trim();
+		}
+		return userId.trim();
+	}
+
+	@Override
+	public void sendAirTicketKakaoAlert(Map<String, Object> notifyContext) {
+		if (notifyContext == null || kakao10009Sender == null || kakao10009MessageBuilder == null) return;
+		String notifyType = String.valueOf(notifyContext.getOrDefault("notifyType", "NONE"));
+		if ("NONE".equals(notifyType)) return;
+
+		try {
+			List<String> targetIds = new ArrayList<>();
+			Set<String> dedupTargets = new HashSet<>();
+			String coCd = String.valueOf(notifyContext.getOrDefault("coCd", "GUN")).trim();
+			if (!hasText(coCd)) coCd = "GUN";
+			String airReqNo = String.valueOf(notifyContext.getOrDefault("airReqNo", "")).trim();
+			String tripReqNo = String.valueOf(notifyContext.getOrDefault("tripReqNo", "")).trim();
+			String reqTitle = String.valueOf(notifyContext.getOrDefault("reqTitle", "")).trim();
+			String titleVar;
+			String cnts;
+			String todoCodeNm;
+			String ordrgMngNm;
+			String sanctnDiv2;
+
+			if ("REQ".equals(notifyType)) {
+				String handlerId = String.valueOf(notifyContext.getOrDefault("handlerId", "")).trim();
+				if (hasText(handlerId)) {
+					if (dedupTargets.add(handlerId)) targetIds.add(handlerId);
+				} else {
+					for (String id : selectAirTicketHandlerIds()) {
+						if (hasText(id) && dedupTargets.add(id.trim())) targetIds.add(id.trim());
+					}
+				}
+				String reqUserId = String.valueOf(notifyContext.getOrDefault("reqUserId", "")).trim();
+				ordrgMngNm = resolveAirAlertUserName(reqUserId);
+				titleVar = "항공권 발권";
+				cnts = "[" + tripReqNo + "/" + airReqNo + "] " + reqTitle
+						+ " (탑승 " + notifyContext.getOrDefault("paxCount", 1) + "명)";
+				todoCodeNm = "항공권 발권요청";
+				sanctnDiv2 = "발권 처리";
+			} else if ("ISSUE_DONE".equals(notifyType)) {
+				String reqUserId = String.valueOf(notifyContext.getOrDefault("reqUserId", "")).trim();
+				if (hasText(reqUserId) && dedupTargets.add(reqUserId)) targetIds.add(reqUserId);
+				String handlerId = String.valueOf(notifyContext.getOrDefault("handlerId", "")).trim();
+				String issueNo = String.valueOf(notifyContext.getOrDefault("issueNo", "")).trim();
+				ordrgMngNm = resolveAirAlertUserName(handlerId);
+				titleVar = "항공권 발권완료 확인";
+				cnts = "[" + tripReqNo + (hasText(issueNo) ? "/" + issueNo : "/" + airReqNo) + "] " + reqTitle;
+				todoCodeNm = "항공권 발권완료";
+				sanctnDiv2 = "확정 일정 및 e-티켓 확인";
+			} else {
+				return;
+			}
+
+			if (targetIds.isEmpty()) {
+				logger.warn("[PM5104 Kakao10009] 수신 대상자 없음: notifyType={}, airReqNo={}", notifyType, airReqNo);
+				return;
+			}
+
+			Map<String, String> vars = kakao10009MessageBuilder.vars(titleVar, cnts, todoCodeNm, ordrgMngNm, sanctnDiv2);
+			String title = kakao10009MessageBuilder.talkTitle(vars);
+			String body = kakao10009MessageBuilder.loadBody(coCd);
+			String message = kakao10009MessageBuilder.render(body, vars);
+
+			String senderId = "REQ".equals(notifyType)
+					? String.valueOf(notifyContext.getOrDefault("reqUserId", "")).trim()
+					: String.valueOf(notifyContext.getOrDefault("handlerId", "")).trim();
+
+			for (String targetId : targetIds) {
+				Map<String, String> uParam = new HashMap<>();
+				uParam.put("userId", targetId);
+				Map<String, String> uInfo = cm06Mapper.selectUserInfo(uParam);
+				if (uInfo == null || !hasText(uInfo.get("telNo"))) {
+					logger.warn("[PM5104 Kakao10009] 수신자 휴대전화번호 없음: notifyType={}, targetId={}, airReqNo={}", notifyType, targetId, airReqNo);
+					continue;
+				}
+				String mobile = uInfo.get("telNo");
+				String rcvNm = hasText(uInfo.get("name")) ? uInfo.get("name").trim() : targetId;
+				Kakao10009Sender.Result sendRes;
+				if (kakaoSend) {
+					sendRes = kakao10009Sender.send(mobile, title, message, airReqNo, "PM5104");
+				} else {
+					logger.info("[PM5104 Kakao10009] kakaoSend=false: 실제 발송 없이 OK 이력만 저장: notifyType={}, targetId={}, airReqNo={}",
+							notifyType, targetId, airReqNo);
+					sendRes = kakao10009Sender.historyOnly();
+				}
+				if (sendRes != null && sendRes.getMessageId() != null && notificationHistory != null) {
+					try {
+						Map<String, String> logParam = new HashMap<>();
+						logParam.put("mssageId", sendRes.getMessageId());
+						logParam.put("rcvId", targetId);
+						logParam.put("rcvNm", rcvNm);
+						logParam.put("clntCd", "1");
+						logParam.put("tmplatDiv", Kakao10009MessageBuilder.TMPLAT_DIV);
+						logParam.put("sendgStatus", sendRes.getStatus());
+						logParam.put("title", title);
+						logParam.put("mssage", message);
+						logParam.put("mobile", mobile);
+						logParam.put("nameTo", rcvNm);
+						logParam.put("creatId", hasText(senderId) ? senderId : targetId);
+						logParam.put("creatPgm", "PM5104P01");
+						logParam.put("todoNo", airReqNo);
+						logParam.put("todoDiv2CodeId", "PM5104");
+						notificationHistory.save(logParam);
+					} catch (Exception he) {
+						logger.warn("[PM5104 Kakao10009] 발송 이력 적재 실패(발송 결과는 유지): targetId={}, err={}", targetId, he.getMessage());
+					}
+				}
+				if (sendRes != null && sendRes.isOk()) {
+					logger.info("[PM5104 Kakao10009] 알림톡 발송 성공: notifyType={}, targetId={}, airReqNo={}, messageId={}",
+							notifyType, targetId, airReqNo, sendRes.getMessageId());
+				} else {
+					logger.warn("[PM5104 Kakao10009] 알림톡 발송 실패: notifyType={}, targetId={}, airReqNo={}, status={}, detail={}",
+							notifyType, targetId, airReqNo,
+							sendRes != null ? sendRes.getStatus() : "NULL",
+							sendRes != null ? sendRes.getDetail() : "응답없음");
+				}
+			}
+		} catch (Exception e) {
+			logger.warn("[PM5104 Kakao10009] 알림톡 발송 예외 (DB 저장은 정상 완료): {}", e.getMessage());
+		}
+	}
+
+	private static final String DEFAULT_AIR_HANDLER_MEMO =
+			"**아틀란타 >인천 복귀편 09:45 오전비행기 탑승시, 서베너에서 새벽 2시에 출발해야함, 오후 비행기로 확인 후 전달***인천~아틀란타 직항 //0920 출발, 1155 출발, 2355 출발\n"
+			+ "**아틀란타 도착이 14시 정도가 좋음\n"
+			+ "**AA 항공 연착 심각 > 에어로멕시코로 대체발권 고려 필요\n"
+			+ "**최동조 기원님 UA(유나이티드 항공), SKYPASS 미가입 항공이며, 터미널이 달라서 불편/ AA ,DL 외 SKYPASS 가입 항공이면 다 발권 상관없음\n\n"
+			+ "**전기 항상 박철홍,박찬민,박민성 -> 인천 출발도착(260930)\n"
+			+ "**일정변경(S칸)은 모두 장애로 기입(260930회계팀확인)\n"
+			+ "**터키항공은 미리 통로석으로 좌석지정요청하기(대한항공은 알아서들 함)261011\n"
+			+ "**여권 유효기간 6개월이상 남아야함!!!\n"
+			+ "**인도에서 델리 경유 하지말라고(261015조규언이사요청건)\n"
+			+ "****항공권 좌석관련하여 대한항공은 거의 바로됨(통로석이 선점되어 있으면 못해주고//다른항공은 출발 48시간~24시간사이 웹체크 가능한데 탑승자가 직접해야함.회원가입 필요없고 티켓번호나 예약번호만 있으면 다 가능.";
+
+	@Override
+	public Map<String, String> selectAirTicketMemo(Map<String, String> paramMap) {
+		String memoKey = hasText(paramMap.get("memoKey")) ? paramMap.get("memoKey").trim() : "AIR_HANDLER_GUIDE";
+		Map<String, String> qParam = new HashMap<>();
+		qParam.put("memoKey", memoKey);
+		Map<String, String> row = pm51Mapper.selectAirTicketMemo(qParam);
+		if (row == null) {
+			row = new HashMap<>();
+			row.put("memoKey", memoKey);
+			row.put("memoCnts", DEFAULT_AIR_HANDLER_MEMO);
+		}
+		return row;
+	}
+
+	@Override
+	public int saveAirTicketMemo(Map<String, String> paramMap) throws Exception {
+		String loginUserId = hasText(paramMap.get("userId")) ? paramMap.get("userId").trim() : "";
+		if (!canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("항공권 참고 메모는 지정 담당자(SPECRTS21) 또는 회계 자금담당자(SPECRTS15)만 수정할 수 있습니다.");
+		}
+		String memoKey = hasText(paramMap.get("memoKey")) ? paramMap.get("memoKey").trim() : "AIR_HANDLER_GUIDE";
+		Map<String, String> saveParam = new HashMap<>();
+		saveParam.put("memoKey", memoKey);
+		saveParam.put("memoCnts", paramMap.get("memoCnts") != null ? paramMap.get("memoCnts") : "");
+		saveParam.put("userId", loginUserId);
+		return pm51Mapper.mergeAirTicketMemo(saveParam);
 	}
 
 }

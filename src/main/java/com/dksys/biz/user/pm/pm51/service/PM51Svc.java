@@ -68,4 +68,29 @@ public interface PM51Svc {
 	Map<String, String> selectSalesCodeWbsSchedule(Map<String, String> paramMap);
 
 	List<Map<String, String>> selectTrnContractList(Map<String, String> paramMap);
+
+	// 항공권 신청·발권 및 비용관리 (PM5104)
+	int selectAirTicketListCount(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectAirTicketList(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectAirTicketListByTripReq(Map<String, String> paramMap);
+
+	Map<String, Object> selectAirTicketDtl(Map<String, String> paramMap);
+
+	String selectNextAirIssueNo(Map<String, String> paramMap);
+
+	Map<String, Object> saveAirTicketReq(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
+
+	Map<String, Object> saveAirTicketIssue(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
+
+	int cancelAirTicketReq(Map<String, String> paramMap) throws Exception;
+
+	int deleteAirTicketReq(Map<String, String> paramMap) throws Exception;
+
+	void sendAirTicketKakaoAlert(Map<String, Object> notifyContext);
+
+	Map<String, String> selectAirTicketMemo(Map<String, String> paramMap);
+
+	int saveAirTicketMemo(Map<String, String> paramMap) throws Exception;
 }

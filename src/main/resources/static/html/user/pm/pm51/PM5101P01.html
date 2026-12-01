@@ -1,4 +1,4 @@
-<script src="/static/js/pm51TravelExpense.js?v=20261127_6"></script>
+<script src="/static/js/pm51TravelExpense.js?v=20261201_4"></script>
 <style>
 .disabled-section {
 	opacity: 0.4;
@@ -396,12 +396,12 @@
 			</div><!-- /section-body-1 -->
 
 			<!-- ②③ 영업PM + 자금집행담당자 영역 : 좌우 나란히 배치 -->
-			<div style="display: flex; gap: 10px; align-items: stretch; margin-top: 4px;">
+			<div id="salesFinanceRowWrap" style="display: flex; gap: 10px; align-items: stretch; margin-top: 4px;">
 
 				<!-- ══════════════════════════════════════════════════ -->
 				<!-- 🟩 2구역 : 영업PM 결재 및 확인 영역  (좌측 30%)    -->
 				<!-- ══════════════════════════════════════════════════ -->
-				<div style="flex: 3; display: flex; flex-direction: column; min-width: 0;">
+				<div id="salesConfirmSectionWrap" style="flex: 3; display: flex; flex-direction: column; min-width: 0;">
 					<div class="section-header section-header-2">
 						<span class="section-badge">②</span>
 						영업PM 결재 및 확인 영역
@@ -469,7 +469,7 @@
 				<!-- ══════════════════════════════════════════════════ -->
 				<!-- 🟧 3구역 : 자금집행담당자 작성 영역 (우측 70%)     -->
 				<!-- ══════════════════════════════════════════════════ -->
-				<div style="flex: 7; display: flex; flex-direction: column; min-width: 0;">
+				<div id="financeExpenseSectionWrap" style="flex: 7; display: flex; flex-direction: column; min-width: 0;">
 					<div class="section-header section-header-3">
 						<span class="section-badge">③</span>
 						자금집행담당자 작성 영역
@@ -712,8 +712,10 @@
 	<!-- 하단 버튼 -->
 	<div class="popup_bottom_btn pm5101-footer">
 		<button type="button" id="fileUpBtn" form="popForm" onclick="saveFileOnly();" authchk style="display:none; background-color: #f0ad4e; color: white; border-color: #eea236;">첨부파일저장</button>
+		<button type="button" id="draftSaveBtn" onclick="saveTripReq(false, true);" authchk style="display:none; background-color: #777; color: white; border-color: #666;">임시저장</button>
 		<button type="button" id="saveBtn" onclick="saveTripReq();" authchk>저장</button>
 		<button type="button" id="printBtn" onclick="printTripReqP01();" style="display:none; background-color: #337ab7; color: white; border-color: #2e6da4;">출력</button>
+		<button type="button" id="airTicketBtn" onclick="openAirTicketModalFromReq();" style="display:none; background-color: #17a2b8; color: white; border-color: #138496;">항공권 신청</button>
 		<button type="button" id="lineApproveBtn" onclick="approvePm51Line();" authchk style="display:none; background-color: #337ab7; color: white; border-color: #2e6da4;">결재</button>
 		<button type="button" id="financeSaveBtn" onclick="saveFinanceOnly();" authchk style="display:none; background-color: #337ab7; color: white; border-color: #2e6da4;">자금·일정 저장</button>
 		<button type="button" id="payBtn" onclick="payTripReq();" authchk style="display:none; background-color: #5cb85c; color: white; border-color: #5cb85c;">비용저장+지급완료</button>
@@ -1118,6 +1120,7 @@
 	// 영업PM 본인이고, 결재선상 본인의 결재가 아직 완료되지 않은 경우에만 true
 	// (본인이 이미 결재완료한 경우는 false → 영업PM이라도 이후에는 조회만 가능해야 함)
 	function isSalesPmApprovalPending() {
+		if (currentTripReqMaster && (currentTripReqMaster.aprvStsCd || currentTripReqMaster.APRV_STS_CD) === 'APRVSTS00') return false;
 		if (!isSalesPmUser()) return false;
 		if (!gridViewApproval || !gridViewApproval.target || !gridViewApproval.target.getList) return false;
 		var list = gridViewApproval.target.getList();
@@ -1300,6 +1303,44 @@
 
 		initTravelerGrid();
 		initProjectGrid();
+		if (typeof window.pm51BindGridClipboard === 'function') {
+			window.pm51BindGridClipboard({
+				namespace: '.pm5101Clip',
+				rootSelector: '#popForm',
+				grids: {
+					travelerGrid: {
+						getGrid: function() { return travelerGridView && travelerGridView.target; },
+						readonlyKeys: ['userId', 'positionNm', 'deptNm', 'outSrcYn', 'totalAmt', 'totalAmtUsd', 'totalAmtUsd2'],
+						editableKeys: ['tripStTm', 'tripEdTm'],
+						isKeyLocked: function(key, item) {
+							if (key === 'tripStTm' || key === 'tripEdTm') {
+								return isTravelerGridEditBlocked() && !isTravelerScheduleEditable();
+							}
+							if (hasCompletedApprover()) {
+								var fp = getPm5101FinancePolicy();
+								if (fp.financeLocked) return true;
+								var expenseKeys = ['eatCnt'].concat(getTravelerAmountKeys());
+								if (expenseKeys.indexOf(key) === -1 && !fp.canFinanceManage) return true;
+							}
+							return false;
+						},
+						afterPaste: function() {
+							autoFillEmptyTravelerCounts();
+							recalcExpenseFromTravelerGrid();
+						}
+					},
+					projectGrid: {
+						getGrid: function() { return projectGridView && projectGridView.target; },
+						readonlyKeys: ['ordrsNo', 'clntPjtNm', 'clntNm', 'salesCd', 'coCd', 'clntPjt', 'clntCd', 'equipNm', 'pmId', 'pmNm'],
+						editableKeys: ['tripCondCd'],
+						selectMap: { tripCondCd: window.PM51_TRIP_COND_OPTIONS },
+						isKeyLocked: function(key) {
+							return key === 'tripCondCd' ? isProjectTripCondEditBlocked() : isProjectGridEditBlocked();
+						}
+					}
+				}
+			});
+		}
 		initApprovalArea();
 		gridViewApprovalMng.initView();
 		gridResize(travelerGridView, 0);
@@ -3187,6 +3228,7 @@
 
 			$popForm.find('#fileTrgtKey').val(master.fileTrgtKey || master.tripReqNo || ''); //첨부파일
 			initFileTree(); //첨부파일
+			refreshAirTicketButton(master.tripReqNo);
 
 			// CHG 모드: 원본 스냅샷 저장 및 diff 표시
 			if (popParam && popParam.actionType === 'CHG') {
@@ -3306,10 +3348,11 @@
 		return lines.length > 0;
 	}
 
-	// 저장
-	function saveTripReq(forceOverlap) {
+	// 저장 (isDraftSave === true 이면 임시저장: 결재 미진행)
+	function saveTripReq(forceOverlap, isDraftSave) {
 		if (window.isSavingTripReq) return;
 		window.isSavingTripReq = true;
+		var isDraft = isDraftSave === true;
 		var resetSaveFlag = function() {
 			window.isSavingTripReq = false;
 			window.isFinanceSavingNow = false;
@@ -3469,7 +3512,7 @@
 					if (!isOutSrcTravelerRow(item) && item.userId && item.tripStDt && item.tripEdDt && checkTravelerDateOverlap(item.userId, item.tripStDt, item.tripEdDt, item.userNm, null, function() {
 						// 중복 확인 후 재시도: 재귀 호출 전에 플래그를 먼저 풀어야 saveTripReq(true)가 최상단 가드에서 즉시 반환되지 않는다.
 						resetSaveFlag();
-						saveTripReq(true);
+						saveTripReq(true, isDraft);
 					})) {
 						hasDateOverlap = true;
 						return false;
@@ -3651,113 +3694,162 @@
 
 		formData.append('travelerArr', JSON.stringify(travelerList));
 
-		// 결재선 배열
-		// getList()를 써야 한다: setData2()로 재정렬(예: reorderPayMngApprovalLine)한 결과가 반영된다.
-		// target.list는 그리드 내부 원시 속성으로 setData() 이후에도 갱신되지 않을 수 있어 재정렬 전 순서가 그대로 제출되는 문제가 있었다.
-		var rawApprovalList = gridViewApproval.target.getList() || [];
-		var approvalList = reorderGeneralApprovalLine(rawApprovalList);
-		var approvalArr = [];
-		var sanctnSnApproval = 0;
-		var sanctnSnShare = 0;
-		var seenTodoKeys = {};
+		var isDraftConfirm = !isDraft && !!(currentTripReqMaster && (currentTripReqMaster.aprvStsCd || currentTripReqMaster.APRV_STS_CD) === 'APRVSTS00');
 
-		var seenAppIds = {};
-		$.each(approvalList, function(idx, elem) {
-			if (elem.gb == '결재') {
-				var uid = elem.usrNm || elem.todoId || elem.empNo;
-				if (uid) seenAppIds[uid] = true;
+		// 임시저장(isDraft=true) 시에는 결재자 정보 없이 저장한다.
+		// 임시저장 문서 확정(저장+결재요청) 시에는 정상적인 기본 결재선(신청인/팀장/영업PM + 관리부서 결재선)을 자동 추가한다.
+		if (isDraft) {
+			formData.append('approvalArr', '[]');
+			formData.append('mngApprovalArr', '[]');
+		} else {
+			if (isDraftConfirm || (gridViewApproval.target.getList() || []).length === 0) {
+				setApplicantDefaultApprovalLine($('#reqId').val() || jwt.userId, $('#reqNm').val() || jwt.userNm || jwt.userId);
 			}
-		});
-
-		if(approvalList.length > 0) {
-			for(var i = 0; i < approvalList.length; i++) {
-				var elem = approvalList[i];
-				if (elem.usrNm && elem.usrNm.includes('gyrsult')) {
-					// 외사 또는 외주업체 항목은 제외
-				} else {
-					var approvalListObj = $.extend({}, elem);
-					if (elem.gb == '공유') {
-						var uid = elem.usrNm || elem.todoId || elem.empNo;
-						if (uid && seenAppIds[uid]) {
-							continue; // 결재선에 동일 ID 존재 시 공유선 제외
+			if (isDraftConfirm && gridViewApprovalMng && gridViewApprovalMng.target && (gridViewApprovalMng.target.getList() || []).length === 0) {
+				var defaultMngList = [];
+				var mngSn = 1;
+				$.each(getMngFixedOrderUserIds(), function(_, uId) {
+					var trimmedId = $.trim(uId || '');
+					if (!trimmedId) return true;
+					postAjaxSync("/admin/cm/cm06/selectUserInfo", { userId: trimmedId }, null, function(userData) {
+						var user = userData && userData.userInfo;
+						if (user) {
+							defaultMngList.push({
+								gb: '결재',
+								usrNm: user.id,
+								todoId: user.id,
+								name: user.name,
+								jik: user.levelNm || '',
+								dtNm: user.deptNm || '',
+								lineType: 'APPR',
+								lineTypeNm: '결재',
+								telNo: user.telNo || '',
+								offTelNo: user.offTelNo || '',
+								email: user.email || '',
+								todoDiv2CodeId: 'TODODIV2191',
+								sanctnSn: mngSn++,
+								flag: 'I',
+								coCd: jwt.coCd
+							});
 						}
-						sanctnSnShare += 1;
-						approvalListObj["sanctnSn"] = sanctnSnShare;
-						approvalListObj["todoDiv2CodeId"] = "TODODIV1190";
-					} else if (elem.gb == '결재') {
-						sanctnSnApproval += 1;
-						approvalListObj["sanctnSn"] = sanctnSnApproval;
-						approvalListObj["todoDiv2CodeId"] = "TODODIV2190";
-					}
-					var curKey = approvalListObj.todoKey || approvalListObj.toDoKey || approvalListObj.TODO_KEY;
-					if (actionType === 'C' || (curKey && seenTodoKeys[curKey])) {
-						delete approvalListObj.todoKey;
-						delete approvalListObj.toDoKey;
-						delete approvalListObj.TODO_KEY;
-					} else if (curKey) {
-						seenTodoKeys[curKey] = true;
-					}
-					approvalArr.push(approvalListObj);
+					});
+				});
+				if (defaultMngList.length > 0) {
+					defaultMngList = reorderPayMngApprovalLine(defaultMngList);
+					gridViewApprovalMng.setData2(defaultMngList);
+					gridResize(gridViewApprovalMng, defaultMngList.length);
 				}
 			}
-		}
 
-		formData.append('approvalArr', JSON.stringify(approvalArr));
-		if (isPaymentFlow || (popParam && popParam.actionType === 'CHG')) ensurePayMngApprovalUsers();
-		// getList()를 써야 한다: 바로 위 ensurePayMngApprovalUsers()가 reorderPayMngApprovalLine()으로 순서를
-		// 재정렬한 뒤 setData2()로 반영한 결과는 getList()에서만 확인되고, target.list(원시 속성)는 갱신되지 않는다.
-		var rawMngApprovalList = gridViewApprovalMng.target.getList() || [];
-		var mngApprovalList = reorderPayMngApprovalLine(rawMngApprovalList);
-		var mngApprovalArr = [];
-		var mngSanctnSnApproval = 0;
-		var mngSanctnSnShare = 0;
+			// 결재선 배열
+			// getList()를 써야 한다: setData2()로 재정렬(예: reorderPayMngApprovalLine)한 결과가 반영된다.
+			// target.list는 그리드 내부 원시 속성으로 setData() 이후에도 갱신되지 않을 수 있어 재정렬 전 순서가 그대로 제출되는 문제가 있었다.
+			var rawApprovalList = gridViewApproval.target.getList() || [];
+			var approvalList = reorderGeneralApprovalLine(rawApprovalList);
+			var approvalArr = [];
+			var sanctnSnApproval = 0;
+			var sanctnSnShare = 0;
+			var seenTodoKeys = {};
 
-		var seenMngAppIds = {};
-		$.each(mngApprovalList, function(idx, elem) {
-			if (elem.gb == '결재') {
-				var uid = elem.usrNm || elem.todoId || elem.empNo;
-				if (uid) seenMngAppIds[uid] = true;
-			}
-		});
+			var seenAppIds = {};
+			$.each(approvalList, function(idx, elem) {
+				if (elem.gb == '결재') {
+					var uid = elem.usrNm || elem.todoId || elem.empNo;
+					if (uid) seenAppIds[uid] = true;
+				}
+			});
 
-		if(mngApprovalList.length > 0) {
-			for(var i = 0; i < mngApprovalList.length; i++) {
-				var elem = mngApprovalList[i];
-				if (elem.usrNm && elem.usrNm.includes('gyrsult')) {
-				} else {
-					var approvalListObj = $.extend({}, elem);
-					if (elem.gb == '공유') {
-						var uid = elem.usrNm || elem.todoId || elem.empNo;
-						if (uid && seenMngAppIds[uid]) {
-							continue; // 결재선에 동일 ID 존재 시 공유선 제외
+			if(approvalList.length > 0) {
+				for(var i = 0; i < approvalList.length; i++) {
+					var elem = approvalList[i];
+					if (elem.usrNm && elem.usrNm.includes('gyrsult')) {
+						// 외사 또는 외주업체 항목은 제외
+					} else {
+						var approvalListObj = $.extend({}, elem);
+						if (elem.gb == '공유') {
+							var uid = elem.usrNm || elem.todoId || elem.empNo;
+							if (uid && seenAppIds[uid]) {
+								continue; // 결재선에 동일 ID 존재 시 공유선 제외
+							}
+							sanctnSnShare += 1;
+							approvalListObj["sanctnSn"] = sanctnSnShare;
+							approvalListObj["todoDiv2CodeId"] = "TODODIV1190";
+						} else if (elem.gb == '결재') {
+							sanctnSnApproval += 1;
+							approvalListObj["sanctnSn"] = sanctnSnApproval;
+							approvalListObj["todoDiv2CodeId"] = "TODODIV2190";
 						}
-						mngSanctnSnShare += 1;
-						approvalListObj["sanctnSn"] = mngSanctnSnShare;
-						approvalListObj["todoDiv2CodeId"] = "TODODIV1191";
-					} else if (elem.gb == '결재') {
-						mngSanctnSnApproval += 1;
-						approvalListObj["sanctnSn"] = mngSanctnSnApproval;
-						approvalListObj["todoDiv2CodeId"] = "TODODIV2191";
+						var curKey = approvalListObj.todoKey || approvalListObj.toDoKey || approvalListObj.TODO_KEY;
+						if (actionType === 'C' || isDraftConfirm || (curKey && seenTodoKeys[curKey])) {
+							delete approvalListObj.todoKey;
+							delete approvalListObj.toDoKey;
+							delete approvalListObj.TODO_KEY;
+						} else if (curKey) {
+							seenTodoKeys[curKey] = true;
+						}
+						approvalArr.push(approvalListObj);
 					}
-					var curKeyMng = approvalListObj.todoKey || approvalListObj.toDoKey || approvalListObj.TODO_KEY;
-					if (actionType === 'C' || (curKeyMng && seenTodoKeys[curKeyMng])) {
-						delete approvalListObj.todoKey;
-						delete approvalListObj.toDoKey;
-						delete approvalListObj.TODO_KEY;
-					} else if (curKeyMng) {
-						seenTodoKeys[curKeyMng] = true;
-					}
-					mngApprovalArr.push(approvalListObj);
 				}
 			}
+
+			formData.append('approvalArr', JSON.stringify(approvalArr));
+			if (isPaymentFlow || (popParam && popParam.actionType === 'CHG')) ensurePayMngApprovalUsers();
+			// getList()를 써야 한다: 바로 위 ensurePayMngApprovalUsers()가 reorderPayMngApprovalLine()으로 순서를
+			// 재정렬한 뒤 setData2()로 반영한 결과는 getList()에서만 확인되고, target.list(원시 속성)는 갱신되지 않는다.
+			var rawMngApprovalList = gridViewApprovalMng.target.getList() || [];
+			var mngApprovalList = reorderPayMngApprovalLine(rawMngApprovalList);
+			var mngApprovalArr = [];
+			var mngSanctnSnApproval = 0;
+			var mngSanctnSnShare = 0;
+
+			var seenMngAppIds = {};
+			$.each(mngApprovalList, function(idx, elem) {
+				if (elem.gb == '결재') {
+					var uid = elem.usrNm || elem.todoId || elem.empNo;
+					if (uid) seenMngAppIds[uid] = true;
+				}
+			});
+
+			if(mngApprovalList.length > 0) {
+				for(var i = 0; i < mngApprovalList.length; i++) {
+					var elem = mngApprovalList[i];
+					if (elem.usrNm && elem.usrNm.includes('gyrsult')) {
+					} else {
+						var approvalListObj = $.extend({}, elem);
+						if (elem.gb == '공유') {
+							var uid = elem.usrNm || elem.todoId || elem.empNo;
+							if (uid && seenMngAppIds[uid]) {
+								continue; // 결재선에 동일 ID 존재 시 공유선 제외
+							}
+							mngSanctnSnShare += 1;
+							approvalListObj["sanctnSn"] = mngSanctnSnShare;
+							approvalListObj["todoDiv2CodeId"] = "TODODIV1191";
+						} else if (elem.gb == '결재') {
+							mngSanctnSnApproval += 1;
+							approvalListObj["sanctnSn"] = mngSanctnSnApproval;
+							approvalListObj["todoDiv2CodeId"] = "TODODIV2191";
+						}
+						var curKeyMng = approvalListObj.todoKey || approvalListObj.toDoKey || approvalListObj.TODO_KEY;
+						if (actionType === 'C' || isDraftConfirm || (curKeyMng && seenTodoKeys[curKeyMng])) {
+							delete approvalListObj.todoKey;
+							delete approvalListObj.toDoKey;
+							delete approvalListObj.TODO_KEY;
+						} else if (curKeyMng) {
+							seenTodoKeys[curKeyMng] = true;
+						}
+						mngApprovalArr.push(approvalListObj);
+					}
+				}
+			}
+			formData.append('mngApprovalArr', JSON.stringify(mngApprovalArr));
 		}
-		formData.append('mngApprovalArr', JSON.stringify(mngApprovalArr));
 
 		formData.append('fileTrgtKey', $('#fileTrgtKey').val());
 		formData.append('pgmId', $('#pgmId').val());
 		formData.append('userId', jwt.userId);
 		formData.append('deptId', jwt.deptId || '');
 		formData.append('forceOverlap', forceOverlap ? 'Y' : 'N');
+		formData.append('draftYn', isDraft ? 'Y' : 'N');
 		formData.append('todoDiv2CodeId', 'TODODIV2190');
 		if (appendFileUploadData(formData) === false) {
 			resetSaveFlag();
@@ -3779,6 +3871,24 @@
 			window.isSavingTripReq = false;
 			openProgress(false);
 			if (data.resultCode === 200) {
+				// 임시저장: 결재/알림톡 미진행, 저장된 번호로 상세 재조회하여 항공권 신청 및 추후 확정 가능
+				if (isDraft) {
+					alert("임시저장되었습니다.\n결재는 진행되지 않으며, 확정 시 '저장+결재요청' 버튼을 눌러주세요.");
+					var draftTripReqNo = data.tripReqNo || $('#tripReqNo').val();
+					if (draftTripReqNo) {
+						$('#tripReqNo').val(draftTripReqNo);
+						$('#actionType').val('U');
+						if (popParam) {
+							popParam.actionType = 'U';
+							popParam.tripReqNo = draftTripReqNo;
+						}
+						if (modalStack.last() && typeof modalStack.last().callback === 'function') {
+							modalStack.last().callback(data);
+						}
+						loadTripReqDetail(draftTripReqNo);
+					}
+					return;
+				}
 				// 자금·일정 저장은 지급 전 임시저장이다.
 				// 결재 상태/알림톡/부모 콜백을 건드리거나 팝업을 닫지 않고, 저장된 자료만 다시 조회한다.
 				if (window.isFinanceSavingNow) {
@@ -4591,6 +4701,94 @@
 		}
 	}
 
+	function applySalesFinanceSectionVisibility(master) {
+		var $popForm = $('#popForm');
+		var $rowWrap = $popForm.find('#salesFinanceRowWrap');
+		var $salesWrap = $popForm.find('#salesConfirmSectionWrap');
+		var $finWrap = $popForm.find('#financeExpenseSectionWrap');
+		if (!$rowWrap.length) return;
+
+		var doc = master || currentTripReqMaster || null;
+		var isNew = !doc || $('#actionType').val() === 'C' || (popParam && popParam.actionType === 'C');
+		var isDraftDoc = !!(doc && (doc.aprvStsCd || doc.APRV_STS_CD) === 'APRVSTS00');
+		var actionType = popParam ? popParam.actionType : $('#actionType').val();
+
+		// 임시저장(APRVSTS00) 문서는 자금담당자/영업PM 포함 누구에게도 ②③ 영역 미노출 (항공권 신청 외 처리 불가)
+		if (isDraftDoc) {
+			$salesWrap.hide();
+			$finWrap.hide();
+			$rowWrap.hide();
+			return;
+		}
+
+		// 영업PM 또는 자금집행담당자(SPECRTS15/관리부서결재자/지급모드)는 기존처럼 ②③ 모두 항상 노출·활성 유지
+		var loginId = String(jwt.userId || '').trim().toLowerCase();
+		var assignedPmId = String($('#pmId').val() || (doc && (doc.pmId || doc.PM_ID)) || '').trim().toLowerCase();
+		var isAccountingSide = checkUserAccountingAuth()
+			|| (typeof isCurrentManagementApproverPending === 'function' && isCurrentManagementApproverPending())
+			|| actionType === 'PAY';
+		var isSalesSide = (typeof isSalesPmApprovalPending === 'function' && isSalesPmApprovalPending())
+			|| (typeof isSalesDeptUser === 'function' && isSalesDeptUser())
+			|| (!!loginId && !!assignedPmId && loginId === assignedPmId);
+
+		if (isAccountingSide || isSalesSide) {
+			$salesWrap.show();
+			$finWrap.show();
+			$rowWrap.css('display', 'flex');
+			return;
+		}
+
+		// 일반 출장자 신규 작성 시 ②③ 영역 자동 숨김
+		if (isNew) {
+			$salesWrap.hide();
+			$finWrap.hide();
+			$rowWrap.hide();
+			return;
+		}
+
+		// 일반 출장자 조회/수정 시: 영업PM 확인내용 또는 자금내역이 등록된 영역만 자동 노출
+		var hasSalesInfo = !!(
+			doc.salesCnfrmYn === 'Y'
+			|| $.trim(doc.tripCondCd || '')
+			|| doc.sprtTrfcYn === 'Y'
+			|| doc.sprtLdgYn === 'Y'
+			|| doc.sprtMealYn === 'Y'
+			|| doc.sprtEtcYn === 'Y'
+			|| $.trim(doc.custSprtTxt || '')
+			|| $popForm.find('#salesCnfrmYn').is(':checked')
+		);
+
+		var hasTravelerPayAmt = false;
+		if (travelerGridView && travelerGridView.target && travelerGridView.target.getList) {
+			var tList = travelerGridView.target.getList() || [];
+			for (var i = 0; i < tList.length; i++) {
+				var r = tList[i] || {};
+				if (Number(r.totalAmt || 0) > 0 || Number(r.totalAmtUsd || 0) > 0 || Number(r.totalAmtUsd2 || 0) > 0) {
+					hasTravelerPayAmt = true;
+					break;
+				}
+			}
+		}
+		var hasFinanceInfo = !!(
+			Number(doc.payAmtKrw || 0) > 0
+			|| Number(doc.payAmtUsd || 0) > 0
+			|| Number(doc.payAmtUsd2 || 0) > 0
+			|| $.trim(doc.payDt || '')
+			|| $.trim(doc.payRmk || '')
+			|| hasTravelerPayAmt
+		);
+
+		if (!hasSalesInfo && !hasFinanceInfo) {
+			$salesWrap.hide();
+			$finWrap.hide();
+			$rowWrap.hide();
+		} else {
+			$salesWrap.toggle(hasSalesInfo);
+			$finWrap.toggle(hasFinanceInfo);
+			$rowWrap.css('display', 'flex');
+		}
+	}
+
 	// 통화단위(원화/외화)에 따른 지급금액 외화 항목 입력 가능 여부를 정책 적용 마지막 단계에서 강제하기 위한 래퍼.
 	// applyEditPolicyInner 내부에는 조기 return이 여러 곳에 있어, 그 안에서 직접 호출하면 일부 분기를 놓칠 수 있음.
 	function applyEditPolicy(master) {
@@ -4606,6 +4804,8 @@
 		applyPm51SequentialBlock();
 		// 호출한 부모 화면과 무관하게 팝업 자체의 결재선 상태로 저장/결재 버튼을 최종 정리한다.
 		applySaveApproveButtonPolicy(master);
+		// 일반 출장자 신규 작성 시 ②③ 영역 자동 숨김, 영업PM·자금내역 등록 시 조회 노출 (영업PM/자금담당자는 상시 노출 유지)
+		applySalesFinanceSectionVisibility(master);
 		if (typeof window.syncPm51ApprovalButtons === 'function') {
 			window.syncPm51ApprovalButtons();
 		}
@@ -4711,7 +4911,13 @@
 	// 비용저장+지급완료와 결재는 서로 독립된 처리이므로 지급 전에도 본인 결재를 진행할 수 있다.
 	function applySaveApproveButtonPolicy(master) {
 		var $popArea = $('#popForm').closest('.popup_area');
-		var hasSavedDocument = !!(master || currentTripReqMaster) && !!$('#tripReqNo').val();
+		var doc = master || currentTripReqMaster || null;
+		if (doc && (doc.aprvStsCd || doc.APRV_STS_CD) === 'APRVSTS00') {
+			$('#lineApproveBtn').hide();
+			$('.popup_bottom_btn').find('.callApprovalWorking').remove();
+			return;
+		}
+		var hasSavedDocument = !!doc && !!$('#tripReqNo').val();
 		var isPendingApprover = hasSavedDocument && isMyApprovalPending();
 
 		if (pm51SequentialBlocked) {
@@ -4736,7 +4942,8 @@
 		var $popForm = $popArea.find('#popForm');
 		if (popParam && popParam.actionType === 'CHG') {
 			setFormDisabled(false);
-			$popArea.find('#saveBtn').show();
+			$popArea.find('#draftSaveBtn').hide();
+			$popArea.find('#saveBtn').text('저장').show();
 			$('#lineApproveBtn').hide();
 			$popArea.find('#financeSaveBtn, #payBtn, #deleteBtn, #fileSaveBtn').hide();
 			$payAmtEditableFields().prop('readonly', true).prop('disabled', true); // currCd/currCd2/exrate/exrate2도 포함됨(통화단위 선택권은 회계팀 소유)
@@ -4746,6 +4953,8 @@
 		// 최초 등록(C) 모드이거나 master가 없는 초기 상태인 경우 무조건 영업 확인 영역 잠금 처리
 		// 단, 지급금액은 SPECRTS15(회계담당자) 등록 아이디로 접근한 경우 예외적으로 편집 가능해야 함
 		if (!master || $('#actionType').val() === 'C') {
+			$popArea.find('#draftSaveBtn').show();
+			$popArea.find('#saveBtn').text('저장+결재요청').show();
 			var $payAmtFields = $payAmtEditableFields();
 			if (checkUserAccountingAuth()) {
 				$payAmtFields.prop('readonly', false).css('background', '#ffffff');
@@ -4768,10 +4977,55 @@
 			if ($('#actionType').val() === 'C') return;
 		}
 		var $editButtons = $popForm.find('#autoCalcBtn, .add_btn_small a, #salesCdBtn, #reqNmBtn, #pmNmBtn');
-		var $actionButtons = $popArea.find('#saveBtn, #financeSaveBtn, #payBtn, #deleteBtn, #fileSaveBtn').add($('#lineApproveBtn'));
+		var $actionButtons = $popArea.find('#draftSaveBtn, #saveBtn, #financeSaveBtn, #payBtn, #deleteBtn, #fileSaveBtn').add($('#lineApproveBtn'));
 		var aprvStsCd = master ? (master.aprvStsCd || master.APRV_STS_CD || '') : '';
 		var paid = !!master.payDt;
 		var actionType = popParam.actionType;
+
+		// 임시저장(APRVSTS00) 문서 전용 정책: 작성자 본인만 임시저장/확정(저장+결재요청)/삭제 가능, 출력·결재·자금·영업처리 전면 차단(항공권 신청만 허용)
+		if (aprvStsCd === 'APRVSTS00') {
+			// 비동기 결재선 조회가 먼저 끝나 기본 결재선이 채워진 경우까지 완전히 비운다
+			if (gridViewApproval && gridViewApproval.target) {
+				gridViewApproval.setData2([]);
+				gridResize(gridViewApproval, 0);
+			}
+			if (gridViewApprovalMng && gridViewApprovalMng.target) {
+				gridViewApprovalMng.setData2([]);
+				gridResize(gridViewApprovalMng, 0);
+			}
+			$('.popup_bottom_btn').find('.callApprovalWorking').remove();
+			var isDraftAuthor = (function() {
+				var reqUserId = String($('#reqId').val() || (master ? (master.userId || master.reqId) : '') || '').trim().toLowerCase();
+				var creatId = String(master ? (master.creatId || master.CREAT_ID || '') : '').trim().toLowerCase();
+				var loginUserId = String(jwt.userId || '').trim().toLowerCase();
+				return !!loginUserId && (loginUserId === reqUserId || loginUserId === creatId);
+			})();
+			$popArea.find('#printBtn, #lineApproveBtn, #financeSaveBtn, #payBtn, #fileSaveBtn').hide();
+			if (isDraftAuthor && actionType !== 'PAY' && !isApprovalEntryMode()) {
+				setFormDisabled(false);
+				$popArea.find('#draftSaveBtn').show();
+				$popArea.find('#saveBtn').text('저장+결재요청').show();
+				$popArea.find('#deleteBtn').show();
+				$editButtons.show();
+				$('#popTitle').text('출장신청서 수정 [임시저장]');
+			} else {
+				setFormDisabled(true);
+				$popArea.find('#draftSaveBtn, #saveBtn, #deleteBtn').hide();
+				$editButtons.hide();
+				$('#popTitle').text('출장신청서 조회만가능 [임시저장]');
+			}
+			var $payAmtFieldsDraft = $payAmtEditableFields();
+			$payAmtFieldsDraft.prop('readonly', true).css('background', '#fafafa');
+			$payAmtFieldsDraft.filter('select, input[type="checkbox"], input[type="radio"]').prop('disabled', true);
+			$('#autoCalcBtn').hide();
+			var $salesFieldsDraft = $popForm.find('#salesCnfrmYn, input[name="tripCondCd"], #tripCondEtc, input[name="sprtChk"], input[name="sprtTrfcSub"], input[name="sprtMealSub"], #sprtEtcTxt, #sprtNoneChk, #custSprtTxt');
+			$salesFieldsDraft.prop('disabled', true).css('pointer-events', 'none');
+			$salesFieldsDraft.filter('input[type="checkbox"], input[type="radio"]').addClass('readonly-check');
+			applyCashierConfirmPolicy(master);
+			return;
+		}
+		$popArea.find('#draftSaveBtn').hide();
+		$popArea.find('#saveBtn').text('저장');
 
 		// 신청인 담당팀장 결재 완료 시 출력 버튼 노출
 		if (canPrintTripReq()) {
@@ -5139,9 +5393,15 @@
 				reapplyEditPolicyAfterApprovalLoad();
 				window.pm51DebugApprovalButtons('일반 결재선 조회 완료', undefined, true);
 			} else {
-				gridViewApproval.setData3(0);
+				var isDraftDoc = !!(currentTripReqMaster && (currentTripReqMaster.aprvStsCd || currentTripReqMaster.APRV_STS_CD) === 'APRVSTS00');
+				if (isDraftDoc) {
+					gridViewApproval.setData2([]);
+					gridResize(gridViewApproval, 0);
+				} else {
+					gridViewApproval.setData3(0);
+				}
 				reapplyEditPolicyAfterApprovalLoad();
-				window.pm51DebugApprovalButtons('일반 결재선 없음', undefined, true);
+				window.pm51DebugApprovalButtons(isDraftDoc ? '임시저장 문서(일반 결재선 미표시)' : '일반 결재선 없음', undefined, true);
 			}
 		});
 	}
@@ -5195,11 +5455,19 @@
 				reapplyEditPolicyAfterApprovalLoad();
 				window.pm51DebugApprovalButtons('관리 결재선 조회 완료', undefined, true);
 			} else {
-				setApplicantDefaultApprovalLineMng(function() {
-					ensurePayMngApprovalUsers();
+				var isDraftDocMng = !!(currentTripReqMaster && (currentTripReqMaster.aprvStsCd || currentTripReqMaster.APRV_STS_CD) === 'APRVSTS00');
+				if (isDraftDocMng) {
+					gridViewApprovalMng.setData2([]);
+					gridResize(gridViewApprovalMng, 0);
 					reapplyEditPolicyAfterApprovalLoad();
-					window.pm51DebugApprovalButtons('관리 결재선 기본값 적용', undefined, true);
-				});
+					window.pm51DebugApprovalButtons('임시저장 문서(관리 결재선 미표시)', undefined, true);
+				} else {
+					setApplicantDefaultApprovalLineMng(function() {
+						ensurePayMngApprovalUsers();
+						reapplyEditPolicyAfterApprovalLoad();
+						window.pm51DebugApprovalButtons('관리 결재선 기본값 적용', undefined, true);
+					});
+				}
 			}
 			// 결재선까지 화면에 조회된 뒤에 순차결재 안내를 띄운다(그리드 렌더링 후 실행되도록 지연).
 			setTimeout(function() { alertPm51SequentialPending(todoNo); }, 0);
@@ -6519,8 +6787,16 @@
 	}
 
 	function setApplicantDefaultApprovalLineMng(callback) {
+		if (currentTripReqMaster && (currentTripReqMaster.aprvStsCd || currentTripReqMaster.APRV_STS_CD) === 'APRVSTS00') {
+			if (typeof callback === 'function') callback();
+			return;
+		}
 		// 최초 등록 시 관리부서 결재선 자동 생성 (CODE_ID = 'SPECRTS14')
 		postAjax("/admin/cm/cm05/selectChildCodeList", { codeId: 'SPECRTS14' }, null, function(data) {
+			if (currentTripReqMaster && (currentTripReqMaster.aprvStsCd || currentTripReqMaster.APRV_STS_CD) === 'APRVSTS00') {
+				if (typeof callback === 'function') callback();
+				return;
+			}
 			var list = data.childCodeList || data.resultList || data.result || [];
 			if (list.length === 0) { if (typeof callback === 'function') callback(); return; }
 			var codeEtc = list[0].codeEtc || '';
@@ -6637,6 +6913,7 @@
 	}
 
 	function isMyApprovalPending() {
+		if (currentTripReqMaster && (currentTripReqMaster.aprvStsCd || currentTripReqMaster.APRV_STS_CD) === 'APRVSTS00') return false;
 		var pending = false;
 		if (gridViewApproval && gridViewApproval.target && gridViewApproval.target.getList) {
 			$.each(gridViewApproval.target.getList(), function(idx, elem) {
@@ -6724,6 +7001,39 @@
 		var orderedList = reorderGeneralApprovalLine(filteredList);
 		gridViewApproval.target.setData({ list: orderedList, page: { totalElements: orderedList.length } });
 		gridResize(gridViewApproval, orderedList.length);
+	}
+
+	// 출장신청서 연계 항공권 신청 버튼 상태 갱신 (결재 진행 전/중/후 모두 신청 가능)
+	function refreshAirTicketButton(tripReqNo) {
+		var $btn = $('#popForm').closest('.popup_area').find('#airTicketBtn');
+		if (!tripReqNo) {
+			$btn.hide();
+			return;
+		}
+		$btn.text('항공권 신청').show();
+		postAjax('/user/pm/pm51/selectAirTicketListByTripReq', { tripReqNo: tripReqNo }, null, function(data) {
+			var list = (data && data.result) || [];
+			if (list.length > 0) {
+				$btn.text('항공권 관리 (' + list.length + '건)').show();
+			} else {
+				$btn.text('항공권 신청').show();
+			}
+		});
+	}
+
+	function openAirTicketModalFromReq() {
+		var tripReqNo = $('#popForm').find('#tripReqNo').val() || (currentTripReqMaster && currentTripReqMaster.tripReqNo) || '';
+		if (!tripReqNo) {
+			alert('출장신청서를 먼저 저장한 후 항공권을 신청해 주세요.');
+			return;
+		}
+		openSecondModal('/static/html/user/pm/pm51/PM5104P01.html', 1800, 860, '항공권 발권 신청 / 비용관리', {
+			tripReqNo: tripReqNo,
+			pgmId: 'PM5104P01'
+		}, function() {
+			refreshAirTicketButton(tripReqNo);
+			initFileTree();
+		});
 	}
 
 	// TRN 회사 신청인 판정

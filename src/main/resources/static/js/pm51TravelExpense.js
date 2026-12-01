@@ -120,19 +120,28 @@ window.pm51BuildTripCondSelectHtml = window.pm51BuildTripCondSelectHtml || funct
 };
 
 /*
- * 파일첨부(#fileList_area) 펼침 시 모달 하단 스크롤 자동 이동 (PM5101P01 / PM5102P01 공용)
- * sticky footer 위에서 #fileAttachCnts가 펼쳐졌을 때 화면 아래로 밀린 영역을 즉시 노출한다.
+ * 파일첨부(#fileList_area / #airFileList_area) 펼침 시 모달 하단 스크롤 자동 이동 (PM5101P01 / PM5102P01 / PM5104P01 공용)
+ * sticky footer 위에서 #fileAttachCnts가 펼쳐졌을 때 화면 아래로 밀린 영역이 모두 보이도록 스크롤을 이동한다.
  */
-window.pm51BindFileAreaAutoScroll = function($popArea) {
+window.pm51BindFileAreaAutoScroll = function($popArea, areaId) {
 	if (!$popArea || !$popArea.length) return;
-	$popArea.off('click.pm51FileScroll', '#fileList_area #fileAttachTxt')
-		.on('click.pm51FileScroll', '#fileList_area #fileAttachTxt', function() {
-			setTimeout(function() {
-				var el = $popArea[0];
-				if (el) {
-					el.scrollTop = el.scrollHeight;
-				}
-			}, 50);
+	var selector = areaId
+		? ('#' + areaId + ' #fileAttachTxt, #' + areaId + ' .file-attach-toggle')
+		: '#fileList_area #fileAttachTxt, #airFileList_area #fileAttachTxt';
+	function scrollToBottom() {
+		var el = $popArea[0];
+		if (el) {
+			el.scrollTop = el.scrollHeight;
+		}
+		var $parentScroll = $popArea.closest('.ax5modal-body, [data-ax5modal-body], .modal-body');
+		if ($parentScroll.length) {
+			$parentScroll[0].scrollTop = $parentScroll[0].scrollHeight;
+		}
+	}
+	$popArea.off('click.pm51FileScroll', selector)
+		.on('click.pm51FileScroll', selector, function() {
+			setTimeout(scrollToBottom, 50);
+			setTimeout(scrollToBottom, 250);
 		});
 };
 
@@ -225,7 +234,10 @@ window.pm51InitFileTree = function(opts) {
 		|| $.trim($form.find('#coCd').val() || '')
 		|| 'GUN';
 
-	($popArea.length ? $popArea.find('#fileList_area') : $('#fileList_area')).empty();
+	var areaId = opts.areaId || 'fileList_area';
+	var treeSelector = opts.treeSelector || 'deptTreeOrdars';
+	var gridSelector = opts.gridSelector || 'file-grid';
+	($popArea.length ? $popArea.find('#' + areaId) : $('#' + areaId)).empty();
 	var fileParam = {
 		fileTrgtTyp: opts.fileTrgtTyp || 'PM5101P01',
 		fileTrgtKey: fileTrgtKey,
@@ -234,7 +246,7 @@ window.pm51InitFileTree = function(opts) {
 		userId: (typeof jwt !== 'undefined' && jwt && jwt.userId) || '',
 		comonCd: 'FILETREE'
 	};
-	treeModule.initAll('deptTreeOrdars', 'file-grid', 'FILETREE', fileParam, 'fileList_area', fileCoCd);
+	treeModule.initAll(treeSelector, gridSelector, 'FILETREE', fileParam, areaId, fileCoCd);
 };
 
 /*
@@ -473,4 +485,457 @@ window.pm51EvalRptFinancePolicy = function(ctx) {
 		canShowPayBtn: canShowPayBtn,
 		canShowLineApproveBtn: canShowLineApproveBtn
 	};
+};
+
+/*
+ * 항공권 발권 담당자(SPECRTS21) 및 발권/비용 관리 권한(SPECRTS21 또는 SPECRTS15) 판정 공용 헬퍼.
+ */
+window.pm51CheckAirTicketHandler = function(userId) {
+	var loginId = String(
+		(userId !== undefined && userId !== null ? userId : '')
+		|| (typeof jwt !== 'undefined' && jwt && jwt.userId)
+		|| ''
+	).trim().toLowerCase();
+	if (!loginId) return false;
+	var ids = typeof window.pm51GetSpecrtsUserIds === 'function'
+		? window.pm51GetSpecrtsUserIds('SPECRTS21')
+		: [];
+	for (var i = 0; i < ids.length; i++) {
+		if (String(ids[i] || '').trim().toLowerCase() === loginId) return true;
+	}
+	return false;
+};
+
+window.pm51CanManageAirTicketIssue = function(userId) {
+	return window.pm51CheckAirTicketHandler(userId)
+		|| (typeof window.pm51CheckAccountingAuth === 'function' && window.pm51CheckAccountingAuth(userId));
+};
+
+/*
+ * 항공권 일정 표준 문자열 자동 조합 헬퍼
+ * 예: 26년11월05일(목) 부산 07:45 - 싱가포르 - 첸나이(마드라스) 22:10
+ * 출발/도착일이 다르면 도착일도 표기: 26년11월05일(목) 인천 10:50 - 방콕 - 첸나이 11월06일(금) 00:01
+ */
+window.pm51FormatAirItinerary = function(leg) {
+	leg = leg || {};
+	var weekDays = ['일', '월', '화', '수', '목', '금', '토'];
+	function parseDtm(raw) {
+		var d = String(raw || '').replace(/[^0-9]/g, '');
+		if (d.length < 8) return null;
+		var y = parseInt(d.substring(0, 4), 10);
+		var m = parseInt(d.substring(4, 6), 10);
+		var day = parseInt(d.substring(6, 8), 10);
+		var hh = d.length >= 10 ? d.substring(8, 10) : '';
+		var mm = d.length >= 12 ? d.substring(10, 12) : '';
+		var dt = new Date(y, m - 1, day);
+		if (isNaN(dt.getTime())) return null;
+		return {
+			y2: String(y).slice(-2),
+			m2: (m < 10 ? '0' : '') + m,
+			d2: (day < 10 ? '0' : '') + day,
+			ymd: d.substring(0, 8),
+			dow: weekDays[dt.getDay()],
+			tm: (hh && mm) ? (hh + ':' + mm) : ''
+		};
+	}
+	var dep = parseDtm(leg.depDtm);
+	var arr = parseDtm(leg.arrDtm);
+	var depPort = String(leg.depPort || '').trim();
+	var viaPort = String(leg.viaPort || '').trim();
+	var arrPort = String(leg.arrPort || '').trim();
+	if (!dep && !depPort && !arrPort) return '';
+
+	var parts = [];
+	if (dep) {
+		parts.push(dep.y2 + '년' + dep.m2 + '월' + dep.d2 + '일(' + dep.dow + ')');
+	}
+	var route = [];
+	if (depPort) route.push(depPort + (dep && dep.tm ? ' ' + dep.tm : ''));
+	if (viaPort) route.push(viaPort);
+	if (arrPort) {
+		var arrSuffix = '';
+		if (arr) {
+			if (!dep || arr.ymd !== dep.ymd) {
+				arrSuffix += ' ' + arr.m2 + '월' + arr.d2 + '일(' + arr.dow + ')';
+			}
+			if (arr.tm) arrSuffix += ' ' + arr.tm;
+		}
+		route.push(arrPort + arrSuffix);
+	}
+	if (route.length > 0) parts.push(route.join(' - '));
+	return parts.join(' ').trim();
+};
+
+/*
+ * 항공권 처리상태 공통 배지 렌더링 (PM5101M01 / PM5104M01 동일 스타일 통일).
+ */
+window.pm51RenderAirStsBadge = function(stsCd, opts) {
+	opts = opts || {};
+	var sts = String(stsCd || '').trim();
+	var suffix = opts.suffix || '';
+	var extraAttr = opts.extraAttr || '';
+	if (sts === 'AIRSTS01') return '<span class="label label-primary"' + extraAttr + '>요청' + suffix + '</span>';
+	if (sts === 'AIRSTS02') return '<span class="label label-warning"' + extraAttr + '>발권진행' + suffix + '</span>';
+	if (sts === 'AIRSTS03') return '<span class="label label-success"' + extraAttr + '>발권완료' + suffix + '</span>';
+	if (sts === 'AIRSTS09') return '<span class="label label-danger"' + extraAttr + '>취소</span>';
+	if (opts.fallbackNm) return '<span class="label label-default"' + extraAttr + '>' + opts.fallbackNm + '</span>';
+	return '<span class="label label-default" style="background:#ccc;color:#555;">미신청</span>';
+};
+
+/*
+ * AX5-Grid 공용 클립보드(Ctrl+C / Ctrl+V / Ctrl+X) 바인더 (PM5101P01 / PM5102P01 공용).
+ * - colGroup의 editor 및 editor.disabled(item 컨텍스트)를 자동 존중해 화면별 잠금 정책과 100% 일치시킨다.
+ * - 단일 셀 클릭 및 다중 셀 드래그 선택(selectedColumn), 엑셀 TSV 붙여넣기를 모두 지원한다.
+ */
+window.pm51BindGridClipboard = function(opts) {
+	opts = opts || {};
+	var ns = opts.namespace || '.pm51Clip';
+	var rootSelector = opts.rootSelector || '#popForm';
+	var grids = opts.grids || {};
+	var activeGridName = null;
+	var clickPos = {};
+
+	// 복사 피드백용 스타일 1회 주입
+	if (!document.getElementById('pm51ClipStyle')) {
+		var styleEl = document.createElement('style');
+		styleEl.id = 'pm51ClipStyle';
+		styleEl.textContent = '.pm51-cell-copied { outline: 2px dashed #337ab7 !important; outline-offset: -2px; background-color: rgba(51, 122, 183, 0.08) !important; }';
+		document.head.appendChild(styleEl);
+	}
+
+	function getRoot() {
+		var $r = $(rootSelector);
+		if (!$r.length) return $();
+		var $pop = $r.closest('.popup_area');
+		return $pop.length ? $pop : $r;
+	}
+
+	function isEditingInput() {
+		var el = document.activeElement;
+		if (!el) return false;
+		var tag = el.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+			return $(el).is(':visible');
+		}
+		return false;
+	}
+
+	function copyText(text) {
+		if (text == null) return;
+		var prevEl = document.activeElement;
+		var tmpTa = document.createElement('textarea');
+		tmpTa.value = text;
+		tmpTa.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+		document.body.appendChild(tmpTa);
+		tmpTa.select();
+		var copied = false;
+		try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
+		document.body.removeChild(tmpTa);
+		if (prevEl && prevEl.focus) { try { prevEl.focus(); } catch (e2) {} }
+		if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(text).catch(function() {});
+		}
+	}
+
+	function resolveGridContext() {
+		var $root = getRoot();
+		if (!$root.length) return null;
+		// 1) 다중 셀 드래그 선택(selectedColumn)이 있는 그리드 최우선
+		for (var name in grids) {
+			if (!grids.hasOwnProperty(name)) continue;
+			var g = grids[name].getGrid && grids[name].getGrid();
+			if (g && g.selectedColumn && Object.keys(g.selectedColumn).length > 1) {
+				return { name: name, meta: grids[name], grid: g, $root: $root };
+			}
+		}
+		// 2) 최근 클릭한 그리드
+		if (activeGridName && grids[activeGridName]) {
+			var g2 = grids[activeGridName].getGrid && grids[activeGridName].getGrid();
+			if (g2) return { name: activeGridName, meta: grids[activeGridName], grid: g2, $root: $root };
+		}
+		// 3) focused 그리드 fallback
+		for (var name2 in grids) {
+			if (!grids.hasOwnProperty(name2)) continue;
+			var g3 = grids[name2].getGrid && grids[name2].getGrid();
+			if (g3 && g3.focused) return { name: name2, meta: grids[name2], grid: g3, $root: $root };
+		}
+		return null;
+	}
+
+	function getVisibleCols(grid) {
+		var cols = grid.colGroup || [];
+		var res = [];
+		for (var i = 0; i < cols.length; i++) {
+			var c = cols[i];
+			if (c && c.key && !c.hidden) {
+				res.push({ colIndex: i, key: c.key, col: c });
+			}
+		}
+		return res;
+	}
+
+	function getSelectionCells(ctx) {
+		var cells = [];
+		var selMap = (ctx.grid && ctx.grid.selectedColumn) || {};
+		for (var k in selMap) {
+			if (selMap.hasOwnProperty(k) && selMap[k]) {
+				var c = selMap[k];
+				if (c.dindex !== undefined && c.colIndex !== undefined) {
+					cells.push({ dindex: Number(c.dindex), colIndex: Number(c.colIndex) });
+				}
+			}
+		}
+		if (cells.length === 0) {
+			var pos = clickPos[ctx.name];
+			if (pos && pos.dindex !== undefined && pos.colIndex !== undefined) {
+				cells.push({ dindex: Number(pos.dindex), colIndex: Number(pos.colIndex) });
+			}
+		}
+		return cells;
+	}
+
+	function isCellEditable(ctx, colObj, item) {
+		if (!colObj || !colObj.key) return false;
+		if (ctx.meta.readOnly) return false;
+		if (typeof ctx.meta.isLocked === 'function' && ctx.meta.isLocked()) return false;
+		var readonlyKeys = ctx.meta.readonlyKeys || [];
+		if (readonlyKeys.indexOf(colObj.key) > -1) return false;
+		if (typeof ctx.meta.isKeyLocked === 'function' && ctx.meta.isKeyLocked(colObj.key, item)) return false;
+
+		var editableKeys = ctx.meta.editableKeys || [];
+		if (!colObj.editor && editableKeys.indexOf(colObj.key) === -1) return false;
+		if (colObj.editor && colObj.editor.disabled !== undefined) {
+			if (typeof colObj.editor.disabled === 'function') {
+				if (colObj.editor.disabled.call({ item: item || {}, key: colObj.key })) return false;
+			} else if (colObj.editor.disabled) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	function parseCellValue(ctx, colObj, rawVal) {
+		var s = rawVal == null ? '' : String(rawVal);
+		var trimmed = $.trim(s);
+		var selectMap = ctx.meta.selectMap || {};
+		var optsList = selectMap[colObj.key];
+		if (!optsList && colObj.editor && colObj.editor.type === 'select' && colObj.editor.config && colObj.editor.config.options) {
+			optsList = colObj.editor.config.options;
+		}
+		if (optsList && Array.isArray(optsList)) {
+			var valKey = (colObj.editor && colObj.editor.config && colObj.editor.config.columnKeys && colObj.editor.config.columnKeys.optionValue) || 'CD';
+			var txtKey = (colObj.editor && colObj.editor.config && colObj.editor.config.columnKeys && colObj.editor.config.columnKeys.optionText) || 'NM';
+			for (var i = 0; i < optsList.length; i++) {
+				var o = optsList[i];
+				if (!o) continue;
+				if (String(o[valKey] || o.CD || o.value || '') === trimmed || String(o[txtKey] || o.NM || o.text || '') === trimmed) {
+					return o[valKey] !== undefined ? o[valKey] : (o.CD !== undefined ? o.CD : o.value);
+				}
+			}
+			return trimmed;
+		}
+		var numericKeys = ctx.meta.numericKeys || [];
+		if ((colObj.editor && colObj.editor.type === 'number') || numericKeys.indexOf(colObj.key) > -1) {
+			var n = Number(trimmed.replace(/[^0-9.-]/g, ''));
+			return isNaN(n) ? 0 : n;
+		}
+		return s;
+	}
+
+	function buildTsv(ctx, cells) {
+		if (!cells || !cells.length) return '';
+		var list = ctx.grid.getList() || [];
+		var colGroup = ctx.grid.colGroup || [];
+		var $gridEl = ctx.$root.find('[data-ax5grid="' + ctx.name + '"]');
+		var rowIdxs = [], rowSeen = {}, colIdxs = [], colSeen = {};
+		for (var i = 0; i < cells.length; i++) {
+			var r = cells[i].dindex, c = cells[i].colIndex;
+			if (!rowSeen[r]) { rowSeen[r] = true; rowIdxs.push(r); }
+			if (!colSeen[c]) { colSeen[c] = true; colIdxs.push(c); }
+		}
+		rowIdxs.sort(function(a, b) { return a - b; });
+		colIdxs.sort(function(a, b) { return a - b; });
+
+		var lines = [];
+		for (var ri = 0; ri < rowIdxs.length; ri++) {
+			var rowIdx = rowIdxs[ri];
+			var item = list[rowIdx] || {};
+			var vals = [];
+			for (var ci = 0; ci < colIdxs.length; ci++) {
+				var colIdx = colIdxs[ci];
+				var colObj = colGroup[colIdx];
+				var key = colObj && colObj.key;
+				if (!key) { vals.push(''); continue; }
+				if (typeof ctx.meta.formatCopy === 'function') {
+					vals.push(String(ctx.meta.formatCopy(key, item[key], item) || ''));
+				} else {
+					var $td = $gridEl.find('td[data-ax5grid-data-index="' + rowIdx + '"][data-ax5grid-column-colindex="' + colIdx + '"]');
+					var txt = $td.length ? $.trim($td.text()) : (item[key] == null ? '' : String(item[key]));
+					vals.push(txt);
+				}
+			}
+			lines.push(vals.join('\t'));
+		}
+		return lines.join('\n');
+	}
+
+	function flashCells(ctx, cells) {
+		var $gridEl = ctx.$root.find('[data-ax5grid="' + ctx.name + '"]');
+		$gridEl.find('.pm51-cell-copied').removeClass('pm51-cell-copied');
+		for (var i = 0; i < cells.length; i++) {
+			$gridEl.find('td[data-ax5grid-data-index="' + cells[i].dindex + '"][data-ax5grid-column-colindex="' + cells[i].colIndex + '"]')
+				.addClass('pm51-cell-copied');
+		}
+		setTimeout(function() {
+			$gridEl.find('.pm51-cell-copied').removeClass('pm51-cell-copied');
+		}, 700);
+	}
+
+	function clearCells(ctx, cells) {
+		var list = ctx.grid.getList() || [];
+		var colGroup = ctx.grid.colGroup || [];
+		var touched = {};
+		var anyChanged = false;
+		for (var i = 0; i < cells.length; i++) {
+			var r = cells[i].dindex, c = cells[i].colIndex;
+			var item = list[r];
+			var colObj = colGroup[c];
+			if (!item || !isCellEditable(ctx, colObj, item)) continue;
+			var numericKeys = ctx.meta.numericKeys || [];
+			var emptyVal = ((colObj.editor && colObj.editor.type === 'number') || numericKeys.indexOf(colObj.key) > -1) ? 0 : '';
+			ctx.grid.setValue(r, colObj.key, emptyVal);
+			if (!touched[r]) touched[r] = [];
+			touched[r].push(colObj.key);
+			anyChanged = true;
+		}
+		if (anyChanged) {
+			if (typeof ctx.meta.afterRowChange === 'function') {
+				for (var rk in touched) {
+					if (touched.hasOwnProperty(rk)) ctx.meta.afterRowChange(ctx.grid, Number(rk), touched[rk]);
+				}
+			}
+			if (typeof ctx.meta.afterPaste === 'function') ctx.meta.afterPaste(ctx.grid, touched);
+			ctx.grid.repaint();
+		}
+	}
+
+	function pasteCells(ctx, pasteText) {
+		var normalized = String(pasteText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+		if (normalized.charAt(normalized.length - 1) === '\n') normalized = normalized.slice(0, -1);
+		if (!normalized) return;
+
+		var rows = normalized.split('\n').map(function(line) { return line.split('\t'); });
+		var visibleCols = getVisibleCols(ctx.grid);
+		if (!visibleCols.length) return;
+
+		var pos = clickPos[ctx.name];
+		if (!pos) {
+			var selCells = getSelectionCells(ctx);
+			pos = selCells.length ? selCells[0] : { dindex: 0, colIndex: visibleCols[0].colIndex };
+		}
+		var startRow = Math.max(0, Number(pos.dindex || 0));
+		var startVisIdx = 0;
+		for (var v = 0; v < visibleCols.length; v++) {
+			if (visibleCols[v].colIndex === Number(pos.colIndex)) {
+				startVisIdx = v;
+				break;
+			}
+		}
+
+		var list = ctx.grid.getList() || [];
+		var touched = {};
+		var anyChanged = false;
+		for (var ri = 0; ri < rows.length; ri++) {
+			var targetRow = startRow + ri;
+			if (targetRow >= list.length) break;
+			var item = list[targetRow];
+			var cols = rows[ri];
+			for (var ci = 0; ci < cols.length; ci++) {
+				var visCol = visibleCols[startVisIdx + ci];
+				if (!visCol) break;
+				if (!isCellEditable(ctx, visCol.col, item)) continue;
+				var val = parseCellValue(ctx, visCol.col, cols[ci]);
+				ctx.grid.setValue(targetRow, visCol.key, val);
+				if (!touched[targetRow]) touched[targetRow] = [];
+				touched[targetRow].push(visCol.key);
+				anyChanged = true;
+			}
+		}
+		if (anyChanged) {
+			if (typeof ctx.meta.afterRowChange === 'function') {
+				for (var rk in touched) {
+					if (touched.hasOwnProperty(rk)) ctx.meta.afterRowChange(ctx.grid, Number(rk), touched[rk]);
+				}
+			}
+			if (typeof ctx.meta.afterPaste === 'function') ctx.meta.afterPaste(ctx.grid, touched);
+			ctx.grid.repaint();
+		}
+	}
+
+	var $rootInit = getRoot();
+	$rootInit.off('mousedown' + ns).on('mousedown' + ns, function(e) {
+		var matched = null;
+		for (var name in grids) {
+			if (!grids.hasOwnProperty(name)) continue;
+			var $g = $(e.target).closest('[data-ax5grid="' + name + '"]');
+			if ($g.length) {
+				matched = name;
+				var $td = $(e.target).closest('td[data-ax5grid-data-index][data-ax5grid-column-colindex]');
+				if ($td.length) {
+					clickPos[name] = {
+						dindex: Number($td.attr('data-ax5grid-data-index')),
+						colIndex: Number($td.attr('data-ax5grid-column-colindex')),
+						key: $td.attr('data-ax5grid-column-key') || ''
+					};
+				}
+				break;
+			}
+		}
+		activeGridName = matched;
+	});
+
+	$(document).off(ns);
+
+	$(document).on('keydown' + ns, function(e) {
+		if (!getRoot().length) {
+			$(document).off(ns);
+			return;
+		}
+		if (!(e.ctrlKey || e.metaKey)) return;
+		if (e.which !== 67 && e.which !== 88) return;
+		if (isEditingInput()) return;
+
+		var ctx = resolveGridContext();
+		if (!ctx) return;
+		var cells = getSelectionCells(ctx);
+		if (!cells.length) return;
+
+		e.preventDefault();
+		e.stopPropagation();
+		var tsv = buildTsv(ctx, cells);
+		copyText(tsv);
+		if (e.which === 88) {
+			clearCells(ctx, cells);
+		}
+		flashCells(ctx, cells);
+	});
+
+	$(document).on('paste' + ns, function(e) {
+		if (!getRoot().length) {
+			$(document).off(ns);
+			return;
+		}
+		if (isEditingInput()) return;
+		if (typeof opts.skipPasteIf === 'function' && opts.skipPasteIf(e)) return;
+
+		var ctx = resolveGridContext();
+		if (!ctx || ctx.meta.readOnly) return;
+
+		var clipboardData = (e.originalEvent && e.originalEvent.clipboardData) || window.clipboardData;
+		var pasteText = clipboardData ? clipboardData.getData('text') : '';
+		if (!pasteText) return;
+
+		e.preventDefault();
+		pasteCells(ctx, pasteText);
+	});
 };

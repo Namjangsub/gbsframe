@@ -1,4 +1,4 @@
-<script src="/static/js/pm51TravelExpense.js?v=20261127_6"></script>
+<script src="/static/js/pm51TravelExpense.js?v=20261201_4"></script>
 <div class="popup_area of_a" style="width: 100%; height: 100%;">
 	<style>
 		.final-settlement-row { background-color: #f4cccc !important; }
@@ -1118,63 +1118,57 @@
 			pasteRptCardGrid(clipboard.getData('text'));
 		});
 
-		// 그리드 셀 드래그 선택 후 Ctrl+C 복사:
-		// 모달 내 다중 그리드(9개) 로드로 인해 기본 click 이벤트에서 그리드 간 focus가 해제되는 문제를 방지하고,
-		// 셀 영역을 마우스로 드래그 선택(selectedColumn 보유)한 그리드를 즉시 찾아 클립보드(TSV)로 복사합니다.
-		$(document).off('keydown.pm51GridCopy').on('keydown.pm51GridCopy', function(e) {
-			if (!$('#popForm').length) {
-				$(document).off('keydown.pm51GridCopy');
-				return;
-			}
-			if ((e.ctrlKey || e.metaKey) && (e.which === 67 || e.keyCode === 67)) {
-				if ($(e.target).is('input:visible, textarea:visible, select:visible')) return;
-
-				var allViews = [
-					tripReqTravelerGridView, rptTravelerGridView, rptProjectGridView,
-					tripExpenseStatusGridView, rptCardGridView, dailySettlementGridView,
-					actualSettlementGridView, gridViewApproval, gridViewApprovalMng
-				];
-
-				var targetGrid = null;
-				for (var i = 0; i < allViews.length; i++) {
-					var g = allViews[i] && allViews[i].target;
-					if (g && g.selectedColumn && Object.keys(g.selectedColumn).length > 0) {
-						targetGrid = g;
-						break;
+		// 출장복명서 전 그리드 Ctrl+C / Ctrl+V / Ctrl+X 공용 바인딩 (pm51TravelExpense.js)
+		if (typeof window.pm51BindGridClipboard === 'function') {
+			window.pm51BindGridClipboard({
+				namespace: '.pm5102Clip',
+				rootSelector: '#popForm',
+				skipPasteIf: function(e) {
+					// 카드사 명세 전용 붙여넣기 영역(#rptCardPasteZone)은 기존 paste.pm51Card가 처리
+					return !!$(e.target).closest('#rptCardPasteZone').length;
+				},
+				grids: {
+					tripReqTravelerGrid: {
+						getGrid: function() { return tripReqTravelerGridView && tripReqTravelerGridView.target; },
+						readOnly: true
+					},
+					tripExpenseStatusGrid: {
+						getGrid: function() { return tripExpenseStatusGridView && tripExpenseStatusGridView.target; },
+						readOnly: true
+					},
+					approval_grid_modal: {
+						getGrid: function() { return gridViewApproval && gridViewApproval.target; },
+						readOnly: true
+					},
+					approval_grid_mng_modal: {
+						getGrid: function() { return gridViewApprovalMng && gridViewApprovalMng.target; },
+						readOnly: true
+					},
+					rptTravelerGrid: {
+						getGrid: function() { return rptTravelerGridView && rptTravelerGridView.target; },
+						readonlyKeys: ['userId', 'positionNm', 'deptNm', 'outSrcYn']
+					},
+					rptProjectGrid: {
+						getGrid: function() { return rptProjectGridView && rptProjectGridView.target; },
+						readonlyKeys: ['ordrsNo', 'clntPjtNm', 'clntNm', 'salesCd', 'coCd', 'clntPjt', 'clntCd', 'equipNm', 'pmId', 'pmNm'],
+						editableKeys: ['tripCondCd'],
+						selectMap: { tripCondCd: window.PM51_TRIP_COND_OPTIONS },
+						isKeyLocked: function(key) {
+							return key === 'tripCondCd' ? isRptProjectTripCondEditBlocked() : isRptProjectGridEditBlocked();
+						}
+					},
+					rptCardGrid: {
+						getGrid: function() { return rptCardGridView && rptCardGridView.target; }
+					},
+					dailySettlementGrid: {
+						getGrid: function() { return dailySettlementGridView && dailySettlementGridView.target; }
+					},
+					actualSettlementGrid: {
+						getGrid: function() { return actualSettlementGridView && actualSettlementGridView.target; }
 					}
 				}
-
-				if (targetGrid) {
-					// AX5-Grid copySelect()(숨은 disabled textarea 방식)는 이 화면에서 복사되지 않아 화면 표시 텍스트로 직접 TSV 구성
-					var tsvRows = [], lastD, lastR, rIdx = 0;
-					$.each(targetGrid.selectedColumn, function(key, d) {
-						if (!d) return;
-						if (lastD !== undefined && !(lastD === d.dindex && lastR === d.rowIndex)) rIdx++;
-						lastD = d.dindex;
-						lastR = d.rowIndex;
-						var $cell = targetGrid.$.panel[d.panelName].find('[data-ax5grid-tr-data-index="' + d.dindex + '"]')
-							.find('[data-ax5grid-column-rowindex="' + d.rowIndex + '"][data-ax5grid-column-colindex="' + d.colIndex + '"]');
-						(tsvRows[rIdx] = tsvRows[rIdx] || []).push($.trim($cell.text()));
-					});
-					if (tsvRows.length) {
-						var tsv = $.map(tsvRows, function(cols) { return (cols || []).join('\t'); }).join('\n') + '\n';
-						var prevEl = document.activeElement;
-						var tmpTa = document.createElement('textarea');
-						tmpTa.value = tsv;
-						tmpTa.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-						document.body.appendChild(tmpTa);
-						tmpTa.select();
-						var copied = false;
-						try { copied = document.execCommand('copy'); } catch (err) { copied = false; }
-						document.body.removeChild(tmpTa);
-						if (prevEl && prevEl.focus) { try { prevEl.focus(); } catch (err2) { } }
-						if (!copied && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(tsv);
-						e.preventDefault();
-						e.stopPropagation();
-					}
-				}
-			}
-		});
+			});
+		}
 
 		// 프로젝트명, 영업PM명, 장비명, 출장지 마우스 오버 시 SalesCode 미선택 시 툴팁 표시
 		$('#reqViewClntPjtNm, #reqViewPmNm, #reqViewEquipNm, #reqViewTripPlace').on('mouseenter', function() {
