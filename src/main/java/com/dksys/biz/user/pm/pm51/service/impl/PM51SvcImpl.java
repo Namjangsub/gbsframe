@@ -3506,14 +3506,34 @@ public class PM51SvcImpl implements PM51Svc {
 		result.put("isAcctUser", isAcctMngApprover(loginUserId));
 		result.put("canManageIssue", canManage);
 		result.put("defaultHandlerIds", selectAirTicketHandlerIds());
-		if (canManage) {
-			try {
-				result.put("passportVisaList", pm51Mapper.selectPassportVisaList(new HashMap<String, String>()));
-			} catch (Exception e) {
-				logger.warn("항공권 상세 연계 여권/비자 조회 생략(TB_PM51P01 미생성 등): {}", e.getMessage());
-				result.put("passportVisaList", Collections.emptyList());
+		try {
+			List<Map<String, String>> rawPvList = pm51Mapper.selectPassportVisaList(new HashMap<String, String>());
+			if (canManage) {
+				result.put("passportVisaList", rawPvList);
+			} else {
+				// 일반 사용자에게는 여권번호·비고 등 개인정보를 제외하고 크로스체크 배지 판정용 최소 필드만 제공
+				List<Map<String, String>> maskedList = new ArrayList<>();
+				if (rawPvList != null) {
+					for (Map<String, String> pv : rawPvList) {
+						if (pv == null) continue;
+						Map<String, String> m = new HashMap<>();
+						m.put("userId", pv.get("userId"));
+						m.put("userNm", pv.get("userNm"));
+						m.put("deptNm", pv.get("deptNm"));
+						m.put("compNm", pv.get("compNm"));
+						m.put("passportExpDt", pv.get("passportExpDt"));
+						m.put("usEstaExpDt", pv.get("usEstaExpDt"));
+						m.put("usB1b2ExpDt", pv.get("usB1b2ExpDt"));
+						m.put("cnVisaExpDt", pv.get("cnVisaExpDt"));
+						m.put("inVisaExpDt", pv.get("inVisaExpDt"));
+						m.put("trVisaExpDt", pv.get("trVisaExpDt"));
+						maskedList.add(m);
+					}
+				}
+				result.put("passportVisaList", maskedList);
 			}
-		} else {
+		} catch (Exception e) {
+			logger.warn("항공권 상세 연계 여권/비자 조회 생략(TB_PM51P01 미생성 등): {}", e.getMessage());
 			result.put("passportVisaList", Collections.emptyList());
 		}
 		return result;

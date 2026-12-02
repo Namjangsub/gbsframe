@@ -444,6 +444,7 @@
 	var airTripProjectsCache = [];
 	var airPassportVisaById = {};
 	var airPassportVisaByNmComp = {};
+	var airPassportVisaByStaffNm = {};
 
 	function normPvMatchKey(s) {
 		return $.trim(String(s == null ? '' : s)).replace(/\s+/g, '').toLowerCase();
@@ -452,6 +453,7 @@
 	function indexAirPassportVisaList(list) {
 		airPassportVisaById = {};
 		airPassportVisaByNmComp = {};
+		airPassportVisaByStaffNm = {};
 		$.each(list || [], function(_, r) {
 			if (!r) return;
 			var uid = $.trim(String(r.userId || ''));
@@ -461,24 +463,34 @@
 			if (nmKey && compKey) {
 				airPassportVisaByNmComp[nmKey + '|' + compKey] = r;
 			}
+			// 외주 소속(compNm)이 없는 사내 직원 레코드(엑셀 붙여넣기 포함) 폴백 인덱스
+			if (nmKey && !$.trim(r.compNm || '')) {
+				airPassportVisaByStaffNm[nmKey] = r;
+			}
 		});
 	}
 
 	function findAirPaxPassportVisa(pax) {
 		if (!pax) return null;
+		var nmKey = normPvMatchKey(pax.userNm);
+		var compKey = normPvMatchKey(pax.compNm);
 		// 외주인력: 이름 + 소속(업체명) 복합키로만 매칭 (직원↔외주 및 동명이인 오매칭 차단)
 		if (pax.outSrcYn === 'Y') {
-			var nmKey = normPvMatchKey(pax.userNm);
-			var compKey = normPvMatchKey(pax.compNm);
 			if (nmKey && compKey) {
 				return airPassportVisaByNmComp[nmKey + '|' + compKey] || null;
 			}
 			return null;
 		}
-		// 사내 직원: 사용자 ID 전용 매칭
+		// 사내 직원: 1순위 사용자 ID, 2순위 이름+부서, 3순위 비외주 이름 일치(엑셀 일괄등록 호환)
 		var uid = $.trim(String(pax.userId || ''));
-		if (uid) {
-			return airPassportVisaById[uid.toLowerCase()] || null;
+		if (uid && airPassportVisaById[uid.toLowerCase()]) {
+			return airPassportVisaById[uid.toLowerCase()];
+		}
+		if (nmKey && compKey && airPassportVisaByNmComp[nmKey + '|' + compKey]) {
+			return airPassportVisaByNmComp[nmKey + '|' + compKey];
+		}
+		if (nmKey && airPassportVisaByStaffNm[nmKey]) {
+			return airPassportVisaByStaffNm[nmKey];
 		}
 		return null;
 	}
@@ -498,7 +510,6 @@
 	}
 
 	function showAirPassportPopover(e, dindex) {
-		if (!airCanManageIssue) return;
 		var list = (airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [];
 		var item = list[Number(dindex)];
 		if (!item) return;
@@ -509,7 +520,7 @@
 			: { level: 'NONE', label: '미등록', detail: '' };
 
 		var accent = chk.level === 'OK' ? '#2e7d32' : (chk.level === 'WARN' ? '#d98200' : (chk.level === 'ERR' ? '#c9302c' : '#6c757d'));
-		var titleTxt = escPvHtml(item.userNm || '') + (pv && pv.engNm ? ' <span style="font-weight:normal;font-size:11px;color:#666;">(' + escPvHtml(pv.engNm) + ')</span>' : '');
+		var titleTxt = escPvHtml(item.userNm || '') + (airCanManageIssue && pv && pv.engNm ? ' <span style="font-weight:normal;font-size:11px;color:#666;">(' + escPvHtml(pv.engNm) + ')</span>' : '');
 		var html = '<div class="popover-title" style="color:' + accent + ';border-bottom-color:' + accent + ';">'
 			+ '<span><i class="fas fa-passport" style="margin-right:5px;"></i>' + titleTxt + '</span>'
 			+ '<span class="popover-badge" style="background:' + accent + ';">' + escPvHtml(chk.label || '') + '</span>'
@@ -520,7 +531,9 @@
 			var pp = typeof window.pm51CalcPassportRemain === 'function' ? window.pm51CalcPassportRemain(pv.passportExpDt, chk.refDate) : null;
 			var ppColor = (pp && pp.status === 'EXPIRED') ? '#c9302c' : ((pp && pp.status === 'WARN6M') ? '#d98200' : '#2b542c');
 			var remainDisp = (pp && (pp.labelKo || pp.text)) ? (' (잔여 ' + escPvHtml(pp.labelKo || pp.text) + ')') : '';
-			html += '<div class="popover-item"><b>여권번호:</b> ' + escPvHtml(pv.passportNo || '-') + '</div>';
+			if (airCanManageIssue) {
+				html += '<div class="popover-item"><b>여권번호:</b> ' + escPvHtml(pv.passportNo || '-') + '</div>';
+			}
 			html += '<div class="popover-item"><b>여권만료일:</b> <span style="color:' + ppColor + ';font-weight:600;">'
 				+ escPvHtml(pv.passportExpDt || '-') + remainDisp + '</span></div>';
 			html += '<div class="popover-divider"></div>';
