@@ -681,9 +681,14 @@ window.pm51CalcPassportRemain = function(expDtRaw, refDate) {
 	}
 	var yy = y < 10 ? ('0' + y) : String(y);
 	var txt = yy + '-' + m + '-' + d;
+	var koParts = [];
+	if (y > 0) koParts.push(y + '년');
+	if (m > 0) koParts.push(m + '개월');
+	if (d > 0 || koParts.length === 0) koParts.push(d + '일');
+	var labelKo = koParts.join(' ');
 	var warnLimit = new Date(base.getFullYear(), base.getMonth() + 6, base.getDate());
 	var st = expDt.getTime() < warnLimit.getTime() ? 'WARN6M' : 'OK';
-	return { status: st, text: txt, days: diffDays };
+	return { status: st, text: txt, labelKo: labelKo, days: diffDays };
 };
 
 window.pm51EvalVisaField = function(rawVal, warnDays, refDate) {
@@ -706,7 +711,15 @@ window.pm51CrossCheckPassportVisa = function(pax, pvRecord, nationNm, depDtmRaw)
 	if (!pvRecord) {
 		return { level: 'NONE', label: '미등록', detail: '개인별 여권/비자 미등록 (PM5105에서 등록 필요)' };
 	}
-	var refDate = window.pm51ParseYmdDate(depDtmRaw) || new Date();
+	// 기준일: 출발일이 오늘 이후(미래)면 출발일 기준, 과거/오늘/미입력이면 오늘 기준
+	var today = new Date();
+	today.setHours(0, 0, 0, 0);
+	var depDate = window.pm51ParseYmdDate(depDtmRaw);
+	var useDepRef = !!(depDate && depDate.getTime() > today.getTime());
+	var refDate = useDepRef ? depDate : today;
+	var refLabel = useDepRef
+		? ('출발일(' + depDate.getFullYear() + '-' + String(depDate.getMonth() + 1).padStart(2, '0') + '-' + String(depDate.getDate()).padStart(2, '0') + ') 기준')
+		: '오늘 기준';
 	var pp = window.pm51CalcPassportRemain(pvRecord.passportExpDt, refDate);
 	var issues = [];
 	var level = 'OK';
@@ -719,7 +732,7 @@ window.pm51CrossCheckPassportVisa = function(pax, pvRecord, nationNm, depDtmRaw)
 	} else if (pp.status === 'EXPIRED') {
 		escalate('ERR', '여권 만료(' + (pvRecord.passportExpDt || '') + ')');
 	} else if (pp.status === 'WARN6M') {
-		escalate('ERR', '여권 6개월 미만(' + pp.text + ')');
+		escalate('ERR', '여권 6개월 미만(' + refLabel + ' 잔여 ' + (pp.labelKo || pp.text) + ')');
 	}
 
 	var n = String(nationNm || '').toUpperCase();
@@ -755,11 +768,19 @@ window.pm51CrossCheckPassportVisa = function(pax, pvRecord, nationNm, depDtmRaw)
 	}
 
 	if (level === 'OK') {
-		return { level: 'OK', label: '정상', detail: '여권(' + pp.text + ', ' + (pvRecord.passportNo || '-') + ') 및 비자 유효' };
+		return {
+			level: 'OK',
+			label: '정상',
+			refDate: refDate,
+			refLabel: refLabel,
+			detail: '여권 유효(' + refLabel + ' 잔여 ' + (pp.labelKo || pp.text) + ') 및 비자 정상'
+		};
 	}
 	return {
 		level: level,
 		label: level === 'ERR' ? '확인필요' : '임박',
+		refDate: refDate,
+		refLabel: refLabel,
 		detail: issues.join(' / ')
 	};
 };
