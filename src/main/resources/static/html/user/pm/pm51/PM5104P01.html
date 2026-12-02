@@ -296,11 +296,10 @@
 		<!-- 항공권 발권 담당자 상시 참고 메모 (SPECRTS21 / SPECRTS15 전용, 상시 조회·수정 가능) -->
 		<div id="airHandlerMemoArea" style="display: none; margin-top: 10px; border: 1px solid #f0d98c; border-radius: 4px; background: #fffdf0;">
 			<div style="display: flex; align-items: center; gap: 6px; padding: 5px 10px; background: #fff6d6; border-bottom: 1px solid #f0d98c; font-size: 12px; font-weight: bold; color: #7a5700;">
-				<span>📌 항공권 발권 참고사항 / 주의 메모 (담당자 전용)</span>
+				<span>📌 항공권 발권 참고사항 / 주의 메모 (담당자 전용 · 포커스 이동 시 자동저장)</span>
 				<span id="airHandlerMemoMeta" style="font-size: 11px; font-weight: normal; color: #8a6d3b; margin-left: 6px;"></span>
 				<span style="margin-left: auto; display: inline-flex; gap: 4px;">
 					<button type="button" id="btnToggleAirMemo" class="btn btn-default btn-xs" onclick="toggleAirHandlerMemo();">접기</button>
-					<button type="button" id="btnSaveAirMemo" class="btn btn-warning btn-xs" onclick="saveAirHandlerMemo();">메모 저장</button>
 				</span>
 			</div>
 			<div id="airHandlerMemoBody" style="padding: 6px 8px;">
@@ -1654,6 +1653,9 @@
 		}
 	}
 
+	var airHandlerMemoLastSaved = null;
+	var airHandlerMemoSaving = false;
+
 	function loadAirHandlerMemo(force) {
 		if (!airCanManageIssue) {
 			$root.find('#airHandlerMemoArea').hide();
@@ -1668,6 +1670,7 @@
 			airMemoLoaded = true;
 			var row = data && data.result;
 			var cnts = (row && row.memoCnts !== undefined && row.memoCnts !== null) ? row.memoCnts : DEFAULT_AIR_HANDLER_MEMO;
+			airHandlerMemoLastSaved = cnts;
 			$root.find('#airHandlerMemo').val(cnts);
 			autoResizeAirHandlerMemo();
 			if (row && (row.udtNm || row.udtDttm)) {
@@ -1686,20 +1689,24 @@
 		if (!isVis) autoResizeAirHandlerMemo();
 	};
 
-	window.saveAirHandlerMemo = function() {
-		if (!airCanManageIssue) {
-			alert('항공권 담당자(SPECRTS21) 또는 회계 자금담당자(SPECRTS15)만 수정할 수 있습니다.');
-			return;
-		}
+	window.saveAirHandlerMemo = function(isAuto) {
+		if (!airCanManageIssue || !airMemoLoaded || airHandlerMemoSaving) return;
+		var curVal = $root.find('#airHandlerMemo').val() || '';
+		if (isAuto && curVal === airHandlerMemoLastSaved) return;
+		airHandlerMemoSaving = true;
+		$root.find('#airHandlerMemoMeta').text('(자동저장 중...)');
 		postAjax('/user/pm/pm51/saveAirTicketMemo', {
 			memoKey: 'AIR_HANDLER_GUIDE',
-			memoCnts: $root.find('#airHandlerMemo').val() || '',
+			memoCnts: curVal,
 			userId: jwt.userId
 		}, null, function(data) {
+			airHandlerMemoSaving = false;
 			if (data && data.resultCode == 200) {
-				alert(data.resultMessage || '항공권 참고 메모가 저장되었습니다.');
-				loadAirHandlerMemo(true);
+				airHandlerMemoLastSaved = curVal;
+				var nowStr = moment().format('YYYY-MM-DD HH:mm:ss');
+				$root.find('#airHandlerMemoMeta').text('(자동저장 완료: ' + (jwt.userNm || jwt.userId || '') + ' ' + nowStr + ')');
 			} else {
+				$root.find('#airHandlerMemoMeta').text('(자동저장 실패)');
 				alert((data && data.resultMessage) || '메모 저장 중 오류가 발생했습니다.');
 			}
 		});
@@ -2573,9 +2580,13 @@
 			$root.find('#reqRmk').off('input.pm5104Memo').on('input.pm5104Memo', function() {
 				autoResizeReqRmk();
 			});
-			$root.find('#airHandlerMemo').off('input.pm5104Memo').on('input.pm5104Memo', function() {
-				autoResizeAirHandlerMemo();
-			});
+			$root.find('#airHandlerMemo').off('input.pm5104Memo blur.pm5104Memo')
+				.on('input.pm5104Memo', function() {
+					autoResizeAirHandlerMemo();
+				})
+				.on('blur.pm5104Memo', function() {
+					saveAirHandlerMemo(true);
+				});
 			$(window).off('resize.pm5104Memo').on('resize.pm5104Memo', function() {
 				if (!$('#pm5104PopArea').length) {
 					$(window).off('resize.pm5104Memo');

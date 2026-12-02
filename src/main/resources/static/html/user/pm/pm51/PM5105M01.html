@@ -47,6 +47,35 @@
 	.pv-guide-table th, .pv-guide-table td { border: 1px solid #cfd8dc; padding: 5px 8px; text-align: center; vertical-align: middle; line-height: 1.45; }
 	.pv-guide-table thead th { background: #d9ead3; color: #1b3a1b; font-weight: bold; }
 	.pv-guide-table tbody th { background: #fce5cd; color: #4a2c00; font-weight: bold; width: 120px; }
+	[data-ax5grid="passportVisaGrid"] [data-ax5grid-panel="header"] [data-ax5grid-cellHolder],
+	[data-ax5grid="passportVisaGrid"] [data-ax5grid-panel="left-header"] [data-ax5grid-cellHolder] {
+		white-space: normal;
+		line-height: 1.3;
+	}
+	.add_btn_small a.pv-btn-dirty,
+	.add_btn_small a.pv-btn-dirty:hover,
+	.add_btn_small a.pv-btn-dirty:focus {
+		background: #e67e22;
+		border-color: #d35400;
+		color: #fff;
+		font-weight: bold;
+		box-shadow: 0 0 0 2px rgba(230, 126, 34, 0.25);
+	}
+	.add_btn_small a.pv-btn-dirty:hover {
+		background: #d35400;
+	}
+	.add_btn_small a.pv-btn-dirty,
+	.add_btn_small a.pv-btn-dirty:hover,
+	.add_btn_small a.pv-btn-dirty:focus {
+		background: #e67e22;
+		border-color: #d35400;
+		color: #fff;
+		font-weight: bold;
+		box-shadow: 0 0 0 2px rgba(230, 126, 34, 0.25);
+	}
+	.add_btn_small a.pv-btn-dirty:hover {
+		background: #d35400;
+	}
 </style>
 </head>
 <body>
@@ -81,7 +110,7 @@
 						</td>
 						<th>만료상태 필터</th>
 						<td>
-							<select id="expFilter_S" name="expFilter_S" class="form-control input-sm" onchange="applyClientFilter();" style="width: 100%;">
+							<select id="expFilter_S" name="expFilter_S" class="form-control input-sm" onchange="onChangeExpFilter();" style="width: 100%;">
 								<option value="">전체</option>
 								<option value="PP_WARN">여권 만료 / 6개월 미만</option>
 								<option value="VISA_WARN">비자 만료 / 임박 / 거절·보류</option>
@@ -107,7 +136,6 @@
 					<span id="visaMemoMeta" style="font-size: 11px; font-weight: normal; color: #888; margin-left: 8px;"></span>
 				</span>
 				<span style="display: inline-flex; gap: 4px;">
-					<button type="button" id="btnSaveVisaMemo" class="btn btn-primary btn-xs" onclick="saveVisaHandlerMemo();">메모 저장</button>
 					<button type="button" id="btnToggleVisaMemo" class="btn btn-default btn-xs" onclick="toggleVisaHandlerMemo();">접기</button>
 				</span>
 			</div>
@@ -167,7 +195,7 @@
 			<div class="contents_tit">
 				<span style="height: 30px; line-height: 30px; font-size: 15px; margin-left: 15px;">개인별 여권 / 비자 관리</span>
 				<div class="add_btn_small pdl10">
-					<a onclick="savePassportVisaRows();" style="height: 30px; line-height: 28px; padding: 0 6px; width: auto;" authchk><i class="fas fa-save"></i> 저장</a>
+					<a id="btnSavePassportVisa" onclick="savePassportVisaRows();" style="height: 30px; line-height: 28px; padding: 0 6px; width: auto;" authchk><i class="fas fa-save"></i> 저장</a>
 					<a onclick="openAddUserPassport();" style="height: 30px; line-height: 28px; padding: 0 6px; width: auto;" authchk><i class="fas fa-user-plus"></i> 사원 추가</a>
 					<a onclick="addEmptyPassportRow();" style="height: 30px; line-height: 28px; padding: 0 6px; width: auto;" authchk><i class="fas fa-plus"></i> 빈 행추가</a>
 					<a onclick="deleteSelectedPassportRow();" style="height: 30px; line-height: 28px; padding: 0 6px; width: auto;" authchk><i class="fas fa-trash"></i> 삭제</a>
@@ -188,6 +216,77 @@
 
 <script type="text/javascript">
 	var pvRawList = [];
+	var PV_EDIT_KEYS = ['userId', 'deptNm', 'userNm', 'engNm', 'passportNo', 'passportExpDt', 'usEstaExpDt', 'usB1b2ExpDt', 'cnVisaExpDt', 'inVisaExpDt', 'trVisaExpDt', 'rmk'];
+	var pvSavedGridSnapshot = null;
+	var pvSavedMemo = null;
+	var pvGridDirty = false;
+	var pvMemoDirty = false;
+	var pvMemoSaving = false;
+	var pvAllowUnload = false;
+	var pvPrevExpFilter = '';
+	var PV_EDIT_KEYS = ['userId', 'deptNm', 'userNm', 'engNm', 'passportNo', 'passportExpDt', 'usEstaExpDt', 'usB1b2ExpDt', 'cnVisaExpDt', 'inVisaExpDt', 'trVisaExpDt', 'rmk'];
+	var pvSavedGridSnapshot = null;
+	var pvSavedMemo = null;
+	var pvGridDirty = false;
+	var pvMemoDirty = false;
+	var pvAllowUnload = false;
+	var pvPrevExpFilter = '';
+
+	function buildGridSnapshot(list) {
+		var arr = [];
+		$.each(list || [], function(_, r) {
+			var item = {};
+			for (var i = 0; i < PV_EDIT_KEYS.length; i++) {
+				var k = PV_EDIT_KEYS[i];
+				item[k] = $.trim((r && r[k] !== undefined && r[k] !== null) ? String(r[k]) : '');
+			}
+			arr.push(item);
+		});
+		return JSON.stringify(arr);
+	}
+
+	function syncDirtyUi() {
+		var list = (gridView && gridView.target && gridView.target.getList) ? (gridView.target.getList() || []) : [];
+		pvGridDirty = (pvSavedGridSnapshot !== null && buildGridSnapshot(list) !== pvSavedGridSnapshot);
+		var currentMemo = $('#visaHandlerMemo').val() || '';
+		pvMemoDirty = (pvSavedMemo !== null && currentMemo !== pvSavedMemo);
+		$('#btnSavePassportVisa').toggleClass('pv-btn-dirty', pvGridDirty);
+	}
+
+	function hasUnsavedChanges() {
+		if (!pvGridDirty && !pvMemoDirty) {
+			syncDirtyUi();
+		}
+		return pvGridDirty || pvMemoDirty;
+	}
+
+	function buildGridSnapshot(list) {
+		var arr = [];
+		$.each(list || [], function(_, r) {
+			var item = {};
+			for (var i = 0; i < PV_EDIT_KEYS.length; i++) {
+				var k = PV_EDIT_KEYS[i];
+				item[k] = $.trim((r && r[k] !== undefined && r[k] !== null) ? String(r[k]) : '');
+			}
+			arr.push(item);
+		});
+		return JSON.stringify(arr);
+	}
+
+	function syncDirtyUi() {
+		var list = (gridView && gridView.target && gridView.target.getList) ? (gridView.target.getList() || []) : [];
+		pvGridDirty = (pvSavedGridSnapshot !== null && buildGridSnapshot(list) !== pvSavedGridSnapshot);
+		var currentMemo = $('#visaHandlerMemo').val() || '';
+		pvMemoDirty = (pvSavedMemo !== null && currentMemo !== pvSavedMemo);
+		$('#btnSavePassportVisa').toggleClass('pv-btn-dirty', pvGridDirty);
+	}
+
+	function hasUnsavedChanges() {
+		if (!pvGridDirty && !pvMemoDirty) {
+			syncDirtyUi();
+		}
+		return pvGridDirty || pvMemoDirty;
+	}
 
 	function formatVisaCell(rawVal, warnDays) {
 		var ev = window.pm51EvalVisaField(rawVal, warnDays);
@@ -241,6 +340,7 @@
 						gridView.target.setValue(dindex, '_ppStatus', pp.status);
 					}
 					gridView.target.repaint();
+					syncDirtyUi();
 				}
 				$('#globalDRP .drp-col').eq(1).show();
 			},
@@ -262,8 +362,9 @@
 				sortable: true,
 				showLineNumber: true,
 				frozenColumnIndex: 3,
-				header: { align: 'center', selector: false },
+				header: { align: 'center', selector: false, columnHeight: 42 },
 				body: {
+					mergeCells: ['deptNm'],
 					onClick: function() {
 						this.self.select(this.dindex);
 						if (this.column && this.column.key === 'passportExpDt') {
@@ -277,38 +378,39 @@
 							gridView.target.setValue(this.dindex, '_ppStatus', pp.status);
 							gridView.target.repaint();
 						}
+						syncDirtyUi();
 					}
 				},
 				page: { display: false },
 				columns: [
+					{ key: 'deptNm', label: '부서/소속', width: 105, align: 'center', editor: { type: 'text', disabled: function() { return !!(this.item && this.item.userId && String(this.item.userId).indexOf('PV_') !== 0); } } },
 					{ key: 'userNm', label: '성명', width: 75, align: 'center', editor: { type: 'text' } },
-					{ key: 'deptNm', label: '부서/소속', width: 95, align: 'center', editor: { type: 'text', disabled: function() { return !!(this.item && this.item.userId && String(this.item.userId).indexOf('PV_') !== 0); } } },
 					{ key: 'engNm', label: '영문명', width: 135, align: 'left', editor: { type: 'text' } },
 					{ key: 'passportNo', label: '여권번호', width: 105, align: 'center', editor: { type: 'text' } },
-					{ key: 'passportExpDt', label: '여권만료일 (6개월전)', width: 120, align: 'center', editor: { type: 'text' }, formatter: function() {
+					{ key: 'passportExpDt', label: '여권만료일<br>(6개월전)', width: 120, align: 'center', editor: { type: 'text' }, formatter: function() {
 						var pp = window.pm51CalcPassportRemain(this.value);
 						var safeVal = $('<span>').text(this.value || '').html();
 						if (pp.status === 'EXPIRED') return '<span class="pv-cell-expired">' + safeVal + '</span>';
 						if (pp.status === 'WARN6M') return '<span class="pv-cell-warn" title="6개월 미만">' + safeVal + '</span>';
 						return safeVal;
 					}},
-					{ key: 'remainTxt', label: '여권 남은기간 [연-월-일]', width: 125, align: 'center', formatter: function() {
+					{ key: 'remainTxt', label: '여권 남은기간<br>[연-월-일]', width: 125, align: 'center', formatter: function() {
 						var pp = window.pm51CalcPassportRemain(this.item && this.item.passportExpDt);
 						var txt = pp.text || '';
 						if (pp.status === 'EXPIRED') return '<span class="pv-cell-expired">만료</span>';
 						if (pp.status === 'WARN6M') return '<span class="pv-cell-warn" title="출국 6개월 미만 주의">' + txt + '</span>';
 						return txt;
 					}},
-					{ key: 'usEstaExpDt', label: '미국ESTA (2주전/2년)', width: 130, align: 'center', editor: { type: 'text' }, formatter: function() {
+					{ key: 'usEstaExpDt', label: '미국ESTA<br>(2주전/2년)', width: 115, align: 'center', editor: { type: 'text' }, formatter: function() {
 						return formatVisaCell(this.value, 14);
 					}},
-					{ key: 'usB1b2ExpDt', label: '미국B1B2 (3개월전/10년)', width: 150, align: 'center', editor: { type: 'text' }, formatter: function() {
+					{ key: 'usB1b2ExpDt', label: '미국B1B2<br>(3개월전/10년)', width: 125, align: 'center', editor: { type: 'text' }, formatter: function() {
 						return formatVisaCell(this.value, 90);
 					}},
-					{ key: 'cnVisaExpDt', label: '중국비자 (1개월전/3개월)', width: 135, align: 'center', editor: { type: 'text' }, formatter: function() {
+					{ key: 'cnVisaExpDt', label: '중국비자<br>(1개월전/3개월)', width: 125, align: 'center', editor: { type: 'text' }, formatter: function() {
 						return formatVisaCell(this.value, 30);
 					}},
-					{ key: 'inVisaExpDt', label: '인도비자 (2주전/1년)', width: 130, align: 'center', editor: { type: 'text' }, formatter: function() {
+					{ key: 'inVisaExpDt', label: '인도비자<br>(2주전/1년)', width: 115, align: 'center', editor: { type: 'text' }, formatter: function() {
 						return formatVisaCell(this.value, 14);
 					}},
 					{ key: 'trVisaExpDt', label: '튀르키예 비자', width: 115, align: 'center', editor: { type: 'text' }, formatter: function() {
@@ -319,7 +421,10 @@
 			});
 			return this;
 		},
-		setData: function() {
+		setData: function(pageNo, forceReload) {
+			if (!forceReload && pvGridDirty) {
+				if (!confirm('수정한 자료가 있습니다. 저장하지 않고 새로 조회하시겠습니까?')) return;
+			}
 			var paramObj = { searchValue: $.trim($('#searchValue_S').val() || '') };
 			postAjax('/user/pm/pm51/selectPassportVisaList', paramObj, null, function(data) {
 				if (data && data.resultCode && data.resultCode != 200) {
@@ -332,6 +437,17 @@
 		}
 	};
 
+	function onChangeExpFilter() {
+		if (pvGridDirty) {
+			if (!confirm('수정한 자료가 있습니다. 저장하지 않고 필터를 변경하시겠습니까?')) {
+				$('#expFilter_S').val(pvPrevExpFilter);
+				return;
+			}
+		}
+		pvPrevExpFilter = $('#expFilter_S').val() || '';
+		applyClientFilter();
+	}
+
 	function applyClientFilter() {
 		var filterVal = $('#expFilter_S').val() || '';
 		var filtered = $.grep(pvRawList, function(r) {
@@ -343,7 +459,20 @@
 			if (filterVal === 'OK') return !ppWarn && !r._visaWarn;
 			return true;
 		});
+		filtered.sort(function(a, b) {
+			var da = $.trim((a && a.deptNm) || '');
+			var db = $.trim((b && b.deptNm) || '');
+			if (!da && db) return 1;
+			if (da && !db) return -1;
+			var cmpDept = da.localeCompare(db, 'ko');
+			if (cmpDept !== 0) return cmpDept;
+			var na = $.trim((a && a.userNm) || '');
+			var nb = $.trim((b && b.userNm) || '');
+			return na.localeCompare(nb, 'ko');
+		});
 		gridView.target.setData({ list: filtered, page: { totalElements: filtered.length } });
+		pvSavedGridSnapshot = buildGridSnapshot(gridView.target.getList() || []);
+		syncDirtyUi();
 		resizeGrid(filtered.length);
 	}
 
@@ -391,6 +520,8 @@
 			var res = (data && data.result) || null;
 			var cnts = (res && res.memoCnts !== undefined && res.memoCnts !== null) ? res.memoCnts : DEFAULT_VISA_HANDLER_MEMO;
 			$('#visaHandlerMemo').val(cnts);
+			pvSavedMemo = cnts;
+			syncDirtyUi();
 			if (res && (res.udtNm || res.udtDttm)) {
 				$('#visaMemoMeta').text('(최종수정: ' + (res.udtNm || res.udtId || '') + (res.udtDttm ? ' ' + res.udtDttm : '') + ')');
 			} else {
@@ -410,25 +541,43 @@
 		resizeGrid((gridView.target.getList() || []).length);
 	}
 
-	function saveVisaHandlerMemo() {
+	function saveVisaHandlerMemo(isAuto) {
+		var currentCnts = $('#visaHandlerMemo').val() || '';
+		if (pvMemoSaving) return;
+		if (isAuto && pvSavedMemo !== null && currentCnts === pvSavedMemo) return;
+		pvMemoSaving = true;
+		var prevMeta = $('#visaMemoMeta').text();
+		if (isAuto) {
+			$('#visaMemoMeta').text('(자동 저장중...)');
+		}
 		postAjax('/user/pm/pm51/saveAirTicketMemo', {
 			memoKey: 'VISA_HANDLER_GUIDE',
-			memoCnts: $('#visaHandlerMemo').val() || '',
+			memoCnts: currentCnts,
 			userId: jwt.userId
 		}, null, function(data) {
+			pvMemoSaving = false;
 			if (data && data.resultCode == 200) {
-				alert(data.resultMessage || '비자 참고 메모가 저장되었습니다.');
+				pvSavedMemo = currentCnts;
+				syncDirtyUi();
+				if (!isAuto) {
+					alert(data.resultMessage || '비자 참고 메모가 저장되었습니다.');
+				}
 				loadVisaHandlerMemo();
 			} else {
+				if (isAuto) {
+					$('#visaMemoMeta').text(prevMeta);
+				}
 				alert((data && data.resultMessage) || '메모 저장 중 오류가 발생했습니다.');
 			}
 		});
 	}
 
 	function initSearch() {
+		if (pvGridDirty && !confirm('수정한 자료가 있습니다. 저장하지 않고 초기화하시겠습니까?')) return;
 		$('#searchValue_S').val('');
 		$('#expFilter_S').val('');
-		gridView.setData(0);
+		pvPrevExpFilter = '';
+		gridView.setData(0, true);
 	}
 
 	function openAddUserPassport() {
@@ -463,6 +612,7 @@
 				trVisaExpDt: '',
 				rmk: ''
 			}, 'last');
+			syncDirtyUi();
 			resizeGrid((gridView.target.getList() || []).length);
 		});
 	}
@@ -483,6 +633,7 @@
 			trVisaExpDt: '',
 			rmk: ''
 		}, 'last');
+		syncDirtyUi();
 		resizeGrid((gridView.target.getList() || []).length);
 	}
 
@@ -518,7 +669,7 @@
 		}, null, function(data) {
 			if (data && data.resultMessage) alert(data.resultMessage);
 			if (data && data.resultCode == 200) {
-				gridView.setData(0);
+				gridView.setData(0, true);
 			}
 		});
 	}
@@ -529,6 +680,7 @@
 		var row = rows[0];
 		if (!row.userId) {
 			gridView.target.removeRow(row.__index);
+			syncDirtyUi();
 			resizeGrid((gridView.target.getList() || []).length);
 			return;
 		}
@@ -536,7 +688,7 @@
 		putAjax('/user/pm/pm51/deletePassportVisa', { userId: row.userId }, null, function(data) {
 			if (data && data.resultMessage) alert(data.resultMessage);
 			if (data && data.resultCode == 200) {
-				gridView.setData(0);
+				gridView.setData(0, true);
 			}
 		});
 	}
@@ -546,11 +698,11 @@
 		if (list.length === 0) { alert('다운로드할 데이터가 없습니다.'); return; }
 		var workbook = new ExcelJS.Workbook();
 		var sheet = workbook.addWorksheet('여권비자관리');
-		sheet.addRow(['성명', '부서', '영문명', '여권번호', '여권만료일(6개월전)', '여권 남은기간[연-월-일]', '미국ESTA(2주전)', '미국B1B2(3개월전)', '중국비자(1개월전)', '인도비자(2주전)', '튀르키예비자', '비고']);
+		sheet.addRow(['부서/소속', '성명', '영문명', '여권번호', '여권만료일(6개월전)', '여권 남은기간[연-월-일]', '미국ESTA(2주전)', '미국B1B2(3개월전)', '중국비자(1개월전)', '인도비자(2주전)', '튀르키예비자', '비고']);
 		$.each(list, function(_, r) {
 			var pp = window.pm51CalcPassportRemain(r.passportExpDt);
 			sheet.addRow([
-				r.userNm || '', r.deptNm || '', r.engNm || '', r.passportNo || '',
+				r.deptNm || '', r.userNm || '', r.engNm || '', r.passportNo || '',
 				r.passportExpDt || '', pp.text || '',
 				r.usEstaExpDt || '', r.usB1b2ExpDt || '', r.cnVisaExpDt || '',
 				r.inVisaExpDt || '', r.trVisaExpDt || '', r.rmk || ''
@@ -568,10 +720,53 @@
 
 	$(document).ready(function() {
 		mainDefaultLoad('생산관리', '개인별 여권/비자 관리');
-		gridView.initView().setData(0);
+		gridView.initView().setData(0, true);
 		loadVisaHandlerMemo();
-		$('#visaHandlerMemo').off('input.visaMemo').on('input.visaMemo', function() {
-			autoResizeVisaMemo();
+		$('#visaHandlerMemo')
+			.off('input.visaMemo blur.visaMemo')
+			.on('input.visaMemo', function() {
+				autoResizeVisaMemo();
+				syncDirtyUi();
+			})
+			.on('blur.visaMemo', function() {
+				saveVisaHandlerMemo(true);
+			});
+		$(document).off('input.pm5105Inline', '[data-ax5grid="passportVisaGrid"] input, [data-ax5grid="passportVisaGrid"] textarea, [data-ax5grid="passportVisaGrid"] select')
+			.on('input.pm5105Inline', '[data-ax5grid="passportVisaGrid"] input, [data-ax5grid="passportVisaGrid"] textarea, [data-ax5grid="passportVisaGrid"] select', function() {
+				pvGridDirty = true;
+				$('#btnSavePassportVisa').addClass('pv-btn-dirty');
+			});
+		$(window).off('beforeunload.pm5105').on('beforeunload.pm5105', function(e) {
+			if (pvAllowUnload) return;
+			if (hasUnsavedChanges()) {
+				var msg = '수정한 자료가 있습니다. 저장하지 않고 화면을 벗어나시겠습니까?';
+				e.preventDefault();
+				e.returnValue = msg;
+				return msg;
+			}
+		});
+		$(document).off('keydown.pm5105Reload').on('keydown.pm5105Reload', function(e) {
+			var isReloadKey = (e.keyCode === 116) || ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'r');
+			if (!isReloadKey) return;
+			if (!hasUnsavedChanges()) return;
+			e.preventDefault();
+			if (confirm('수정한 자료가 있습니다. 저장하지 않고 새로고침하시겠습니까?')) {
+				pvAllowUnload = true;
+				location.reload();
+			}
+		});
+		$(document).off('click.pm5105Leave', 'a[href]').on('click.pm5105Leave', 'a[href]', function(e) {
+			if (!hasUnsavedChanges()) return;
+			var href = $.trim($(this).attr('href') || '');
+			var target = $.trim($(this).attr('target') || '');
+			if (!href || href === '#' || href.indexOf('javascript:') === 0 || target === '_blank' || $(this).is('[download]')) return;
+			if (!confirm('수정한 자료가 있습니다. 저장하지 않고 화면을 벗어나시겠습니까?')) {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				return false;
+			}
+			pvAllowUnload = true;
+			setTimeout(function() { pvAllowUnload = false; }, 1000);
 		});
 		if (typeof window.pm51BindGridClipboard === 'function') {
 			window.pm51BindGridClipboard({
@@ -587,6 +782,7 @@
 							var pp = window.pm51CalcPassportRemain(item.passportExpDt);
 							grid.setValue(dindex, 'remainTxt', pp.text || '');
 							grid.setValue(dindex, '_ppStatus', pp.status);
+							syncDirtyUi();
 						}
 					}
 				}
