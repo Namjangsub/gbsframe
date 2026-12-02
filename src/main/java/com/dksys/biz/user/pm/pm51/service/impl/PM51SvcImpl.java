@@ -3501,14 +3501,19 @@ public class PM51SvcImpl implements PM51Svc {
 		}
 
 		String loginUserId = paramMap.get("userId");
+		boolean canManage = canManageAirTicketIssue(loginUserId);
 		result.put("isAirHandler", isAirTicketHandler(loginUserId));
 		result.put("isAcctUser", isAcctMngApprover(loginUserId));
-		result.put("canManageIssue", canManageAirTicketIssue(loginUserId));
+		result.put("canManageIssue", canManage);
 		result.put("defaultHandlerIds", selectAirTicketHandlerIds());
-		try {
-			result.put("passportVisaList", pm51Mapper.selectPassportVisaList(new HashMap<String, String>()));
-		} catch (Exception e) {
-			logger.warn("항공권 상세 연계 여권/비자 조회 생략(TB_PM51P01 미생성 등): {}", e.getMessage());
+		if (canManage) {
+			try {
+				result.put("passportVisaList", pm51Mapper.selectPassportVisaList(new HashMap<String, String>()));
+			} catch (Exception e) {
+				logger.warn("항공권 상세 연계 여권/비자 조회 생략(TB_PM51P01 미생성 등): {}", e.getMessage());
+				result.put("passportVisaList", Collections.emptyList());
+			}
+		} else {
 			result.put("passportVisaList", Collections.emptyList());
 		}
 		return result;
@@ -4220,7 +4225,11 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Override
 	public List<Map<String, String>> selectPassportVisaList(Map<String, String> paramMap) {
-		return pm51Mapper.selectPassportVisaList(paramMap != null ? paramMap : new HashMap<String, String>());
+		String loginUserId = paramMap != null && hasText(paramMap.get("loginUserId")) ? paramMap.get("loginUserId").trim() : "";
+		if (!canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("여권/비자 관리는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 접근할 수 있습니다.");
+		}
+		return pm51Mapper.selectPassportVisaList(paramMap);
 	}
 
 	@Override
@@ -4230,6 +4239,9 @@ public class PM51SvcImpl implements PM51Svc {
 			throw new RuntimeException("저장할 여권/비자 요청 데이터가 없습니다.");
 		}
 		String loginUserId = paramMap.get("userId") != null ? String.valueOf(paramMap.get("userId")).trim() : "";
+		if (!canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("여권/비자 관리는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 저장할 수 있습니다.");
+		}
 		String pgmId = paramMap.get("pgmId") != null && hasText(String.valueOf(paramMap.get("pgmId")))
 				? String.valueOf(paramMap.get("pgmId")).trim() : "PM5105M01";
 		Object rawList = paramMap.get("list");
@@ -4288,6 +4300,10 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Override
 	public int deletePassportVisa(Map<String, String> paramMap) throws Exception {
+		String loginUserId = paramMap != null && hasText(paramMap.get("loginUserId")) ? paramMap.get("loginUserId").trim() : "";
+		if (!canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("여권/비자 관리는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 삭제할 수 있습니다.");
+		}
 		String userId = paramMap != null && hasText(paramMap.get("userId")) ? paramMap.get("userId").trim() : "";
 		if (!hasText(userId)) {
 			throw new RuntimeException("삭제할 대상 ID가 없습니다.");
