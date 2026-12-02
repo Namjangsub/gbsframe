@@ -117,20 +117,74 @@
 	var baseDeptOption;
 	var upperDeptOption;
 	var lastDeptOption;
+	var coCdOption = [];
+	var fi02LastCell = { dindex: null, colIndex: null, colKey: null };
+
+	function buildCoCdOption() {
+		coCdOption = [];
+		$("#coCd option").each(function() {
+			var v = $(this).val();
+			if (v) {
+				coCdOption.push({ cd: v, nm: $(this).text() });
+			}
+		});
+	}
+
+	function normalizePrftYm(val) {
+		var digits = String(val || "").replace(/[^0-9]/g, "");
+		if (digits.length === 6) {
+			return digits.slice(0, 4) + "-" + digits.slice(4, 6);
+		}
+		return String(val || "").trim();
+	}
+
+	function findBaseDeptMeta(baseDeptVal) {
+		var key = String(baseDeptVal || "").trim();
+		if (!key || !Array.isArray(baseDeptOption)) return null;
+		for (var i = 0; i < baseDeptOption.length; i++) {
+			if (baseDeptOption[i].cd === key || baseDeptOption[i].nm === key) {
+				return baseDeptOption[i];
+			}
+		}
+		return null;
+	}
 
 	function getDefaultColumns() {
 		return [
-			{key: "coCd", hidden: true},
-			{key: "creatId", hidden: true}, // 생성, 수정 구분을 위한 컬럼. creatId 가 있으면 조직을 변경 불가
-			{key: "coNm",    label: "회사",   align: "left",   width: 120, styleClass: "grid-cell-blue" },
-			{key: "prftYm",  label: "년월",   align: "center", width: 100, styleClass: "grid-cell-blue"},
-			{key: "baseDept",label: "조직",   align: "left",   width: 140, styleClass: "grid-cell-blue",
-				editor: {type:"select",
-					config:{columnKeys:{optionValue: "cd", optionText: "nm"},
-						options : baseDeptOption
+			{key: "coNm", hidden: true},
+			{key: "creatId", hidden: true}, // 생성, 수정 구분을 위한 컬럼. creatId 가 있으면 PK(회사/년월/조직) 변경 불가
+			{key: "coCd", label: "회사", align: "left", width: 120, styleClass: "grid-cell-blue",
+				formatter: function() {
+					var val = this.value;
+					for (var i = 0; i < coCdOption.length; i++) {
+						if (coCdOption[i].cd === val) return coCdOption[i].nm;
+					}
+					return this.item.coNm || val || "";
+				},
+				editor: {type: "select",
+					config: {columnKeys: {optionValue: "cd", optionText: "nm"},
+						options: coCdOption
 					},
-					disabled : function(){
-						return this.item.creatId; // creatId 여부로 수정 가능여부 판단
+					disabled: function() {
+						return !!this.item.creatId;
+					}
+				}
+			},
+			{key: "prftYm", label: "년월", align: "center", width: 100, styleClass: "grid-cell-blue",
+				editor: {type: "text",
+					attributes: { maxlength: 7, placeholder: "YYYY-MM" },
+					disabled: function() {
+						return !!this.item.creatId;
+					}
+				}
+			},
+			{key: "baseDept", label: "조직", align: "left", width: 140, styleClass: "grid-cell-blue",
+				editor: {type: "select",
+					config: {columnKeys: {optionValue: "cd", optionText: "nm"},
+						options: baseDeptOption
+					},
+					disabled: function() {
+						return !!this.item.creatId; // creatId 여부로 수정 가능여부 판단
 					}
 				}
 			},
@@ -171,6 +225,41 @@
 				},
 				body : {
 					onClick : function() {
+						fi02LastCell = {
+							dindex: this.dindex,
+							colIndex: this.colIndex,
+							colKey: (this.column && this.column.key) ? this.column.key : null
+						};
+					},
+					onDBLClick : function() {
+						fi02LastCell = {
+							dindex: this.dindex,
+							colIndex: this.colIndex,
+							colKey: (this.column && this.column.key) ? this.column.key : null
+						};
+					},
+					onDataChanged : function() {
+						if (this.key === "coCd") {
+							var nm = "";
+							for (var i = 0; i < coCdOption.length; i++) {
+								if (coCdOption[i].cd === this.value) {
+									nm = coCdOption[i].nm;
+									break;
+								}
+							}
+							this.self.setValue(this.dindex, "coNm", nm, true);
+						} else if (this.key === "prftYm") {
+							var norm = normalizePrftYm(this.value);
+							if (norm !== this.value) {
+								this.self.setValue(this.dindex, "prftYm", norm, true);
+							}
+						} else if (this.key === "baseDept") {
+							var deptMeta = findBaseDeptMeta(this.value);
+							if (deptMeta) {
+								if (deptMeta.upperDept !== undefined) this.self.setValue(this.dindex, "upperDept", deptMeta.upperDept || "", true);
+								if (deptMeta.lastDept !== undefined) this.self.setValue(this.dindex, "lastDept", deptMeta.lastDept || "", true);
+							}
+						}
 					}
 				},
 				page : {
@@ -206,9 +295,10 @@
 					},
 					onClick: function (item, param) {
 						var thisGridRow = param.dindex;
-						var thisGridCol = param.colIndex;
+						var colObj = (gridView.target && gridView.target.colGroup) ? gridView.target.colGroup[param.colIndex] : null;
+						var visColIdx = getVisibleColIndexByKey(gridView.target, colObj ? colObj.key : null, param.colIndex);
 						if (item.label == "붙여넣기") {
-							gridPaste(gridView.target, thisGridRow, thisGridCol);
+							gridPaste(gridView.target, thisGridRow, visColIdx);
 						} else if (item.label == "줄추가") {
 							var newRow = $.extend({}, gridView.target.getList()[param.dindex]);
 							delete newRow.creatId;
@@ -266,6 +356,7 @@
 		mainDefaultLoad("회계업무", "이익등록");
 		// 공통코드 set
 		setCommonSelect($("#main_area select[data-kind]"));
+		buildCoCdOption();
 		// 접속자 회사 set
 		$('[data-search="coCd"]').val(jwt.coCd);
 
@@ -273,6 +364,7 @@
 		$('#prftYm').val(new Date().toISOString().slice(0, 7));
 
 		selectBaseDept();
+		bindGridClipboardShortcuts();
 		authChk();
 	});
 
@@ -354,25 +446,37 @@
 
 	// 이익등록 저장
 	function savePalBill(){
-		var formData = {
-			"userId" : jwt.userId,
-			"pgmId" : "FI0201M01"
-		}
 		var detailArr = gridView.target.getList();
-		formData["detailArr"] = JSON.stringify(detailArr);
 
 		for(var i = 0; i < detailArr.length; i++){
-			for(var j = i + 1; j < detailArr.length; j++){
-				if (detailArr[i].baseDept == detailArr[j].baseDept){
-					alert("조직이 중복되었습니다.");
-					return false;
-				}
+			detailArr[i].prftYm = normalizePrftYm(detailArr[i].prftYm);
+			if(!detailArr[i].coCd){
+				alert("회사는 필수 항목입니다.");
+				return false;
+			}
+			if(!detailArr[i].prftYm || !/^\d{4}-\d{2}$/.test(detailArr[i].prftYm)){
+				alert("년월은 YYYY-MM 형식으로 입력하세요.");
+				return false;
 			}
 			if(!detailArr[i].baseDept){
 				alert("조직은 필수 항목입니다.");
 				return false;
 			}
+			for(var j = i + 1; j < detailArr.length; j++){
+				var ymI = String(detailArr[i].prftYm || "").replace(/-/g, "");
+				var ymJ = String(detailArr[j].prftYm || "").replace(/-/g, "");
+				if (detailArr[i].coCd == detailArr[j].coCd && ymI == ymJ && detailArr[i].baseDept == detailArr[j].baseDept){
+					alert("동일 회사/년월/조직이 중복되었습니다.");
+					return false;
+				}
+			}
 		}
+
+		var formData = {
+			"userId" : jwt.userId,
+			"pgmId" : "FI0201M01",
+			"detailArr" : JSON.stringify(detailArr)
+		};
 
 // 		if(confirm("저장하시겠습니까?")){
 			putAjax("/user/fi/fi02/savePalBill", formData, null, function(data){
@@ -386,9 +490,12 @@
 	}
 
 	function copyPrevMonth(){
-		var row = gridView.target.getList().length;
-		if(row > 0){
-			if(confirm($("#prftYm").val()  +" 월에 데이터가 존재합니다. 덮어씌우시겠습니까?")){
+		var targetYm = $("#prftYm").val();
+		var hasTargetMonthRow = gridView.target.getList().some(function(r){
+			return String(r.prftYm || "") === targetYm;
+		});
+		if(hasTargetMonthRow){
+			if(confirm(targetYm +" 월에 데이터가 존재합니다. 덮어씌우시겠습니까?")){
 				callCopyPrevMonth();
 			}
 		} else {
@@ -414,43 +521,333 @@
 	}
 
 
-	function gridPaste(thisGrid, thisGridRow, thisGridCol) {
-		navigator.clipboard.readText()
-		.then(function(pasteData) {
-			if (!pasteData || thisGridRow === undefined) return;
-
-			var pasteRows = pasteData.replace(/[\r\n]+$/, '').split('\n').map(function(row) {
-				return row.split('\t');
+	function copyTextToClipboard(text) {
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			return navigator.clipboard.writeText(text).catch(function() {
+				fallbackCopyText(text);
 			});
+		}
+		fallbackCopyText(text);
+	}
 
-			// hidden 컬럼 제외한 visible 컬럼 목록 (원본 훼손 방지)
-			var tempColumns = (thisGrid.colGroup || []).filter(function(c) { return !c.hidden; });
+	function fallbackCopyText(text) {
+		var $ta = $('<textarea style="position:fixed;left:-9999px;top:-9999px;"></textarea>').val(text).appendTo('body');
+		$ta[0].select();
+		try { document.execCommand('copy'); } catch (e) {}
+		$ta.remove();
+	}
 
-			var currGridData = thisGrid.list;
-			var startRowIndex = thisGridRow;
-			var startColIndex = thisGridCol;
-			var numRows = pasteRows.length;
-			var numCols = pasteRows[0].length;
+	var _fi02ClipboardBound = false;
+	var _fi02GridActive = false;
 
-			var templateRow = JSON.parse(JSON.stringify(currGridData[thisGridRow] || {}));
-			delete templateRow.creatId;
+	function isActualFormInput(target) {
+		var el = target || document.activeElement;
+		if (!el) return false;
+		var $t = $(el);
+		// ax5grid 내부 키보드/클립보드 보조 요소는 편집 입력창으로 보지 않는다.
+		if ($t.is('[data-ax5grid-form="clipboard"], [data-ax5grid-input]')) return false;
+		if ($t.is('[data-ax5grid-editor], [data-ax5grid-editor] *, [data-ax5grid-inline-edit], [data-ax5grid-inline-edit] *')) return true;
+		if ($t.closest('.contents.search, .contents_tit, .modal').length > 0 && $t.is('input, textarea, select')) return true;
+		return false;
+	}
 
-			for (var i = 0; i < numRows; i++) {
-				var calRow = startRowIndex + i;
-				if (calRow >= currGridData.length) {
-					currGridData.push(JSON.parse(JSON.stringify(templateRow)));
+	function getVisibleColumns(thisGrid) {
+		return ((thisGrid && thisGrid.colGroup) || []).filter(function(c) { return c && c.key && !c.hidden; });
+	}
+
+	function getVisibleColIndexByKey(thisGrid, colKey, fallbackColIndex) {
+		var tempColumns = getVisibleColumns(thisGrid);
+		if (colKey) {
+			for (var i = 0; i < tempColumns.length; i++) {
+				if (tempColumns[i].key === colKey) return i;
+			}
+		}
+		if (fallbackColIndex !== null && fallbackColIndex !== undefined && thisGrid && thisGrid.colGroup && thisGrid.colGroup[fallbackColIndex]) {
+			var fk = thisGrid.colGroup[fallbackColIndex].key;
+			for (var j = 0; j < tempColumns.length; j++) {
+				if (tempColumns[j].key === fk) return j;
+			}
+		}
+		return 0;
+	}
+
+	function getVisibleColIndex(thisGrid) {
+		return getVisibleColIndexByKey(thisGrid, fi02LastCell.colKey, fi02LastCell.colIndex);
+	}
+
+	function getSelectedGridCells(thisGrid) {
+		var cells = [];
+		if (!thisGrid) return cells;
+		var selMap = thisGrid.selectedColumn || {};
+		for (var k in selMap) {
+			if (selMap.hasOwnProperty(k) && selMap[k]) {
+				var c = selMap[k];
+				if (c.dindex !== undefined && c.colIndex !== undefined) {
+					cells.push({ dindex: Number(c.dindex), colIndex: Number(c.colIndex) });
 				}
-				for (var j = 0; j < numCols; j++) {
-					var calCol = startColIndex + j;
-					if (calCol >= tempColumns.length) break;
-					var tkey = tempColumns[calCol].key;
-					var cellData = pasteRows[i][j].replace(/\r/g, '');
-					currGridData[calRow][tkey] = cellData;
+			}
+		}
+		if (cells.length === 0 && fi02LastCell.dindex !== null && fi02LastCell.dindex !== undefined) {
+			var colIdx = fi02LastCell.colIndex;
+			if ((colIdx === null || colIdx === undefined) && fi02LastCell.colKey && thisGrid.colGroup) {
+				for (var i = 0; i < thisGrid.colGroup.length; i++) {
+					if (thisGrid.colGroup[i] && thisGrid.colGroup[i].key === fi02LastCell.colKey) {
+						colIdx = i;
+						break;
+					}
+				}
+			}
+			if (colIdx !== null && colIdx !== undefined) {
+				cells.push({ dindex: Number(fi02LastCell.dindex), colIndex: Number(colIdx) });
+			}
+		}
+		return cells;
+	}
+
+	function formatFi02CellValueForCopy(key, val) {
+		if (val === undefined || val === null) return "";
+		var s = String(val);
+		var optMap = { coCd: coCdOption, baseDept: baseDeptOption, upperDept: upperDeptOption, lastDept: lastDeptOption };
+		if (optMap[key]) {
+			var list = optMap[key] || [];
+			for (var i = 0; i < list.length; i++) {
+				if (list[i].cd === s) return list[i].nm || s;
+			}
+		}
+		return s;
+	}
+
+	function resolveFi02OptionCode(options, rawVal) {
+		var s = $.trim(String(rawVal == null ? "" : rawVal));
+		if (!s) return "";
+		var list = options || [];
+		for (var i = 0; i < list.length; i++) {
+			if (list[i].cd === s || list[i].nm === s) return list[i].cd;
+		}
+		return s;
+	}
+
+	function bindGridClipboardShortcuts() {
+		if (_fi02ClipboardBound) return;
+		_fi02ClipboardBound = true;
+
+		// 그리드 영역 클릭 시 활성 상태 전환 + 셀 좌표 즉시 동기화 + 직전 폼 컨트롤 포커스 해제
+		$(document).on("mousedown.fi02Clip", function(e) {
+			var $target = $(e.target);
+			var $grid = $target.closest('[data-ax5grid="first-grid"]');
+			if ($grid.length > 0) {
+				_fi02GridActive = true;
+				var $td = $target.closest('td[data-ax5grid-data-index][data-ax5grid-column-colindex]');
+				if ($td.length > 0) {
+					var cIdx = Number($td.attr('data-ax5grid-column-colindex'));
+					var cKey = $td.attr('data-ax5grid-column-key') || null;
+					if (!cKey && gridView && gridView.target && gridView.target.colGroup && gridView.target.colGroup[cIdx]) {
+						cKey = gridView.target.colGroup[cIdx].key || null;
+					}
+					fi02LastCell = {
+						dindex: Number($td.attr('data-ax5grid-data-index')),
+						colIndex: cIdx,
+						colKey: cKey
+					};
+				}
+				// 인라인 에디터 내부 클릭이 아닐 때만 직전 검색창 input/select/button 포커스 해제
+				if (!$target.closest('input, textarea, select, [data-ax5grid-editor], [data-ax5grid-inline-edit]').length) {
+					var act = document.activeElement;
+					if (act && act !== document.body && typeof act.blur === 'function') {
+						var tag = act.tagName;
+						if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+							act.blur();
+						}
+					}
+				}
+			} else {
+				_fi02GridActive = false;
+			}
+		});
+
+		window.addEventListener("keydown", function(e) {
+			if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+			if (!_fi02GridActive) return;
+			if (isActualFormInput(e.target) || isActualFormInput(document.activeElement)) return;
+			if (!gridView || !gridView.target) return;
+
+			var key = e.keyCode || e.which;
+			if (key === 67 || key === 88) { // Ctrl+C / Ctrl+X
+				if (gridCopy(gridView.target, key === 88)) {
+					e.preventDefault();
+					e.stopPropagation();
+				}
+			}
+		}, true);
+
+		window.addEventListener("paste", function(e) {
+			if (!_fi02GridActive) return;
+			if (isActualFormInput(e.target) || isActualFormInput(document.activeElement)) return;
+			if (!gridView || !gridView.target || !gridView.target.list || gridView.target.list.length === 0) return;
+
+			var startRow = fi02LastCell.dindex;
+			var startCol = getVisibleColIndex(gridView.target);
+			if (startRow === null || startRow === undefined) {
+				var selCells = getSelectedGridCells(gridView.target);
+				if (selCells.length > 0) {
+					startRow = selCells[0].dindex;
+					startCol = getVisibleColIndexByKey(gridView.target, null, selCells[0].colIndex);
+				} else {
+					return;
 				}
 			}
 
-			thisGrid.setData({ list: currGridData, page: { totalElements: currGridData.length } });
+			var clip = e.clipboardData || window.clipboardData;
+			var pasteData = clip ? clip.getData("text") : "";
+			if (!pasteData) return;
+
+			e.preventDefault();
+			e.stopPropagation();
+			applyGridPasteText(gridView.target, startRow, startCol, pasteData);
+		}, true);
+	}
+
+	function gridCopy(thisGrid, isCut) {
+		if (!thisGrid || !thisGrid.list || thisGrid.list.length === 0) return false;
+		var tempColumns = getVisibleColumns(thisGrid);
+		var selectedRows = thisGrid.getList("selected") || [];
+		var cells = getSelectedGridCells(thisGrid);
+
+		// 1) 다중 셀 드래그 선택 시 선택된 셀 범위(TSV) 복사
+		if (cells.length > 1) {
+			var rowMap = {}, rowIdxs = [], colMap = {}, colIdxs = [];
+			for (var i = 0; i < cells.length; i++) {
+				var r = cells[i].dindex, c = cells[i].colIndex;
+				if (!rowMap[r]) { rowMap[r] = true; rowIdxs.push(r); }
+				if (!colMap[c]) { colMap[c] = true; colIdxs.push(c); }
+			}
+			rowIdxs.sort(function(a, b) { return a - b; });
+			colIdxs.sort(function(a, b) { return a - b; });
+			var lines = [];
+			var pkKeys = { coCd: true, prftYm: true, baseDept: true };
+			for (var ri = 0; ri < rowIdxs.length; ri++) {
+				var item = thisGrid.list[rowIdxs[ri]] || {};
+				var vals = [];
+				for (var ci = 0; ci < colIdxs.length; ci++) {
+					var colObj = thisGrid.colGroup[colIdxs[ci]];
+					var key = colObj && colObj.key;
+					vals.push(key ? formatFi02CellValueForCopy(key, item[key]) : "");
+					if (isCut && key && !(item.creatId && pkKeys[key])) {
+						thisGrid.setValue(rowIdxs[ri], key, "");
+					}
+				}
+				lines.push(vals.join("\t"));
+			}
+			copyTextToClipboard(lines.join("\n"));
+			if (isCut) thisGrid.repaint();
+			return true;
+		}
+
+		// 2) 다중 행 체크박스 선택 시 선택된 행 전체 visible 컬럼을 TSV로 복사
+		if (selectedRows.length > 1) {
+			var rowLines = selectedRows.map(function(row) {
+				return tempColumns.map(function(col) {
+					return formatFi02CellValueForCopy(col.key, row[col.key]);
+				}).join("\t");
+			});
+			copyTextToClipboard(rowLines.join("\n"));
+			return true;
+		}
+
+		// 3) 단일 셀 포커스 복사/잘라내기
+		if (fi02LastCell.dindex !== null && fi02LastCell.dindex !== undefined && thisGrid.list[fi02LastCell.dindex]) {
+			var colIdx = getVisibleColIndex(thisGrid);
+			var col = tempColumns[colIdx];
+			if (!col) return false;
+			var rowItem = thisGrid.list[fi02LastCell.dindex];
+			copyTextToClipboard(formatFi02CellValueForCopy(col.key, rowItem[col.key]));
+			if (isCut) {
+				var pk = { coCd: true, prftYm: true, baseDept: true };
+				if (!(rowItem.creatId && pk[col.key])) {
+					thisGrid.setValue(fi02LastCell.dindex, col.key, "");
+					thisGrid.repaint();
+				}
+			}
+			return true;
+		}
+		return false;
+	}
+
+	function gridPaste(thisGrid, thisGridRow, thisGridCol) {
+		if (!navigator.clipboard || !navigator.clipboard.readText) return;
+		navigator.clipboard.readText()
+		.then(function(pasteData) {
+			applyGridPasteText(thisGrid, thisGridRow, thisGridCol, pasteData);
 		})
 		.catch(function() {});
+	}
+
+	function applyGridPasteText(thisGrid, thisGridRow, thisGridCol, pasteData) {
+		if (!pasteData || thisGridRow === undefined || thisGridRow === null) return;
+
+		var pasteRows = pasteData.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n$/, '').split('\n').map(function(row) {
+			return row.split('\t');
+		});
+
+		// hidden 컬럼 제외한 visible 컬럼 목록 (원본 훼손 방지)
+		var tempColumns = getVisibleColumns(thisGrid);
+
+		var currGridData = thisGrid.list;
+		var startRowIndex = thisGridRow;
+		var startColIndex = (thisGridCol !== undefined && thisGridCol !== null) ? thisGridCol : 0;
+		var numRows = pasteRows.length;
+		var pkKeys = { coCd: true, prftYm: true, baseDept: true };
+		var amtKeys = { sellAmt: true, sellPrftAmt: true, sellMngAmt: true, salesPrftAmt: true, bfrxPrftAmt: true };
+
+		var templateRow = JSON.parse(JSON.stringify(currGridData[thisGridRow] || {}));
+		delete templateRow.creatId;
+
+		for (var i = 0; i < numRows; i++) {
+			var calRow = startRowIndex + i;
+			if (calRow >= currGridData.length) {
+				currGridData.push(JSON.parse(JSON.stringify(templateRow)));
+			}
+			var isExistingRow = !!currGridData[calRow].creatId;
+			var rowCols = pasteRows[i];
+			for (var j = 0; j < rowCols.length; j++) {
+				var calCol = startColIndex + j;
+				if (calCol >= tempColumns.length) break;
+				var tkey = tempColumns[calCol].key;
+				if (isExistingRow && pkKeys[tkey]) continue;
+
+				var cellData = rowCols[j].replace(/\r/g, '').trim();
+				if (tkey === "coCd") {
+					var matchedCo = resolveFi02OptionCode(coCdOption, cellData);
+					currGridData[calRow].coCd = matchedCo;
+					for (var c = 0; c < coCdOption.length; c++) {
+						if (coCdOption[c].cd === matchedCo) {
+							currGridData[calRow].coNm = coCdOption[c].nm;
+							break;
+						}
+					}
+					cellData = matchedCo;
+				} else if (tkey === "baseDept") {
+					cellData = resolveFi02OptionCode(baseDeptOption, cellData);
+				} else if (tkey === "upperDept") {
+					cellData = resolveFi02OptionCode(upperDeptOption, cellData);
+				} else if (tkey === "lastDept") {
+					cellData = resolveFi02OptionCode(lastDeptOption, cellData);
+				} else if (tkey === "prftYm") {
+					cellData = normalizePrftYm(cellData);
+				} else if (tkey === "baseDept") {
+					var deptMeta = findBaseDeptMeta(cellData);
+					if (deptMeta) {
+						cellData = deptMeta.cd;
+						if (deptMeta.upperDept !== undefined) currGridData[calRow].upperDept = deptMeta.upperDept || "";
+						if (deptMeta.lastDept !== undefined) currGridData[calRow].lastDept = deptMeta.lastDept || "";
+					}
+				} else if (amtKeys[tkey]) {
+					cellData = cellData.replace(/,/g, '');
+				}
+				currGridData[calRow][tkey] = cellData;
+			}
+		}
+
+		thisGrid.setData({ list: currGridData, page: { totalElements: currGridData.length } });
 	}
 </script>
