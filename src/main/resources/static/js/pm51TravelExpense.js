@@ -583,6 +583,66 @@ window.pm51RenderAirStsBadge = function(stsCd, opts) {
 };
 
 /*
+ * 항공권 비용 행별 실질 상태 계산 및 배지 렌더링 (PM5104M01 / PM5104P01 공용).
+ * - CANCEL 상계행 및 동일 (airReqNo, paxSeq, ticketNo)에 CANCEL 상계행이 존재하는 기존 발권행은 '취소'
+ * - 취소되지 않은 CHANGE + AIRSTS03 행은 '재발행'
+ * - 그 외는 마스터 상태(reqStsCd / defaultStsCd) 표시
+ */
+window.pm51EnrichAirCostRowStates = function(list, defaultStsCd) {
+	var cancelledTicketMap = {};
+	var cancelledPaxMap = {};
+	$.each(list || [], function(_, r) {
+		if (!r || r.ticketDiv !== 'CANCEL') return;
+		var reqKey = (r.airReqNo || '') + '|' + (r.paxSeq || '');
+		cancelledPaxMap[reqKey] = true;
+		var tNo = $.trim(r.ticketNo || '');
+		if (tNo) {
+			cancelledTicketMap[reqKey + '|' + tNo] = true;
+		}
+	});
+	$.each(list || [], function(_, r) {
+		if (!r) return;
+		var baseSts = r.reqStsCd || defaultStsCd || '';
+		var reqKey = (r.airReqNo || '') + '|' + (r.paxSeq || '');
+		var tNo = $.trim(r.ticketNo || '');
+		var hasSameTicketCancel = tNo ? !!cancelledTicketMap[reqKey + '|' + tNo] : !!cancelledPaxMap[reqKey];
+		var isRowCancelled = (baseSts === 'AIRSTS09')
+			|| (r.ticketDiv === 'CANCEL')
+			|| (r.ticketDiv !== 'CHANGE' && hasSameTicketCancel);
+		// 재발행은 해당 탑승자에게 취소(CANCEL) 이력이 존재하고, 취소되지 않은 신규 발권완료 행일 때만 인정
+		var isRowReissued = !isRowCancelled && baseSts === 'AIRSTS03' && !!cancelledPaxMap[reqKey];
+		r._isRowCancelled = isRowCancelled;
+		r._isRowReissued = isRowReissued;
+		r._displayStsCd = isRowCancelled ? 'AIRSTS09' : baseSts;
+		r._displayStsNm = isRowCancelled ? '취소' : (isRowReissued ? '재발행' : (r.reqStsNm || ''));
+		r.rowCancelPaxNms = isRowCancelled ? (r.cancelPaxNms || '') : '';
+		r.rowCancelRsn = isRowCancelled ? (r.cancelRsn || '') : '';
+	});
+	return list;
+};
+
+window.pm51RenderAirCostRowStsBadge = function(item, allRows, defaultStsCd) {
+	if (!item) return '';
+	if (item._displayStsCd === undefined && Array.isArray(allRows)) {
+		window.pm51EnrichAirCostRowStates(allRows, defaultStsCd);
+	}
+	var sts = item._displayStsCd || item.reqStsCd || defaultStsCd || '';
+	var badge;
+	if (item._isRowReissued) {
+		badge = '<span class="label label-info" style="background:#1f7a4c;">재발행</span>';
+	} else {
+		badge = window.pm51RenderAirStsBadge(sts, { fallbackNm: item._displayStsNm || item.reqStsNm || '' });
+	}
+	if (item._isRowCancelled && (item.cancelPaxNms || item.cancelRsn)) {
+		var tip = (item.cancelPaxNms ? '취소대상: ' + item.cancelPaxNms : '')
+			+ (item.cancelRsn ? (item.cancelPaxNms ? ' / ' : '') + '사유: ' + item.cancelRsn : '');
+		var safeTip = String(tip).replace(/"/g, '&quot;');
+		return '<span title="' + safeTip + '">' + badge + '</span>';
+	}
+	return badge;
+};
+
+/*
  * AX5-Grid 공용 클립보드(Ctrl+C / Ctrl+V / Ctrl+X) 바인더 (PM5101P01 / PM5102P01 공용).
  * - colGroup의 editor 및 editor.disabled(item 컨텍스트)를 자동 존중해 화면별 잠금 정책과 100% 일치시킨다.
  * - 단일 셀 클릭 및 다중 셀 드래그 선택(selectedColumn), 엑셀 TSV 붙여넣기를 모두 지원한다.

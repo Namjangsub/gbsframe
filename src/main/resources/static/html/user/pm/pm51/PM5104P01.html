@@ -1,4 +1,4 @@
-<script src="/static/js/pm51TravelExpense.js?v=20261201_2"></script>
+<script src="/static/js/pm51TravelExpense.js?v=20261202_2"></script>
 <div class="popup_area of_a" id="pm5104PopArea" style="width: 100%; height: 100%;">
 	<style>
 		#pm5104PopArea .section-header {
@@ -121,6 +121,7 @@
 			<span id="airStsBadge" class="air-sts-badge air-sts-AIRSTS01">신규요청</span>
 		</h4>
 	</div>
+	<div id="airCancelInfoBanner" style="display: none; margin: 4px 0 6px; padding: 6px 10px; background: #fff5f5; border: 1px solid #ebccd1; border-left: 4px solid #d9534f; border-radius: 3px; font-size: 12px; color: #a94442;"></div>
 
 	<form id="airPopForm" onsubmit="return false;">
 		<input type="hidden" id="airReqNo" name="airReqNo">
@@ -279,6 +280,7 @@
 							<button type="button" id="btnDelCostCol" class="btn btn-default btn-xs" onclick="removeAirCostColumn();" style="white-space: nowrap;">- 비용열 삭제</button>
 							<span style="display: inline-block; width: 6px;"></span>
 							<button type="button" id="btnAutoCostRows" class="btn btn-primary btn-xs" onclick="autoGenerateAirCostRows();" style="white-space: nowrap;">발권·비용 자동생성</button>
+							<button type="button" id="btnGenCancelOffset" class="btn btn-warning btn-xs" onclick="generateAirCancelOffsetRows();" style="display: none; white-space: nowrap;">취소 상계행 생성</button>
 							<button type="button" id="btnAddCostRow" class="btn btn-default btn-xs" onclick="addAirCostRow();" style="white-space: nowrap;">+ 행추가</button>
 							<button type="button" id="btnDelCostRow" class="btn btn-default btn-xs" onclick="deleteAirCostRow();" style="white-space: nowrap;">- 삭제</button>
 						</div>
@@ -306,6 +308,57 @@
 		<button type="button" id="btnCompleteAirIssue" onclick="saveAirTicketIssue('AIRSTS03');" style="display: none; background-color: #5cb85c; color: white; border-color: #4cae4c;">발권완료 처리 (알림톡)</button>
 		<button type="button" id="btnCancelAirReq" onclick="cancelAirTicketReq();" style="display: none; background-color: #d9534f; color: white; border-color: #d43f3a;">요청 취소</button>
 		<button type="button" class="close_btn" onclick="modalStack.close();">닫기</button>
+	</div>
+
+	<!-- 항공권 취소 확인 다이얼로그 (취소대상자·취소일자·취소사유·상계행 자동생성) -->
+	<div id="airCancelDialogOverlay" style="display: none; position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.45); z-index: 99990; align-items: center; justify-content: center;">
+		<div style="background: #fff; width: 520px; max-width: 92vw; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,0.28); overflow: hidden; text-align: left;">
+			<div style="background: #d9534f; color: #fff; padding: 9px 14px; font-weight: bold; font-size: 13px; display: flex; justify-content: space-between; align-items: center;">
+				<span>항공권 취소 처리</span>
+				<button type="button" onclick="closeAirCancelDialog();" style="background: transparent; border: none; color: #fff; font-size: 16px; cursor: pointer; line-height: 1;">&times;</button>
+			</div>
+			<div style="padding: 12px 14px; font-size: 12px;">
+				<table class="popup_table" style="margin-bottom: 8px;">
+					<colgroup>
+						<col width="24%">
+						<col width="76%">
+					</colgroup>
+					<tr>
+						<th class="hit">취소 대상자</th>
+						<td>
+							<div id="airCancelPaxListWrap" style="display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 3px 4px;"></div>
+							<div id="airCancelModeHint" style="font-size: 11px; color: #8a6d3b; margin-top: 2px;"></div>
+						</td>
+					</tr>
+					<tr>
+						<th class="hit">취소 일자</th>
+						<td>
+							<input type="text" id="airCancelDtInput" class="form-control input-sm" readonly style="width: 140px; display: inline-block; cursor: pointer; background: #fff;" title="클릭하여 취소일자 선택">
+							<span style="font-size: 11px; color: #666; margin-left: 6px;">(상계행의 발행날짜로 적용)</span>
+						</td>
+					</tr>
+					<tr>
+						<th class="hit">취소 사유</th>
+						<td>
+							<textarea id="airCancelRsnInput" class="form-control input-sm" rows="3" maxlength="500" placeholder="취소 사유를 입력해 주세요. (예: 현장 일정 연기로 인한 항공권 취소)"></textarea>
+						</td>
+					</tr>
+					<tr id="airCancelAutoOffsetRow" style="display: none;">
+						<th>상계행 생성</th>
+						<td>
+							<label style="font-weight: normal; margin: 0; cursor: pointer;">
+								<input type="checkbox" id="airCancelAutoOffsetChk" checked style="vertical-align: middle; margin-right: 4px;">
+								기존 발권 행 유지 + 취소일자 기준 <b>마이너스(-) 상계행</b> 별도 자동 추가
+							</label>
+						</td>
+					</tr>
+				</table>
+				<div style="text-align: right; margin-top: 10px; display: flex; justify-content: flex-end; gap: 6px;">
+					<button type="button" class="btn btn-danger btn-sm" onclick="submitAirCancelDialog();">취소 확정 (알림톡 발송)</button>
+					<button type="button" class="btn btn-default btn-sm" onclick="closeAirCancelDialog();">닫기</button>
+				</div>
+			</div>
+		</div>
 	</div>
 </div>
 
@@ -751,6 +804,13 @@
 
 	function buildAirCostColumns() {
 		var cols = [
+			{ key: '_rowSts', label: '상태', width: 65, align: 'center', formatter: function() {
+				if (typeof window.pm51RenderAirCostRowStsBadge === 'function') {
+					var allRows = (airCostGrid && airCostGrid.getList) ? (airCostGrid.getList() || []) : [];
+					return window.pm51RenderAirCostRowStsBadge(this.item, allRows, airCurrentSts);
+				}
+				return '';
+			}},
 			{ key: 'issueDt', label: '발행날짜', width: 90, align: 'center', editor: { type: 'text', disabled: function() { return !airCanManageIssue; } } },
 			{ key: 'paxSeq', label: '이름', width: 85, align: 'center',
 				formatter: function() { return findAirPaxNameBySeq(this.value, this.item && this.item.userNm); },
@@ -802,7 +862,7 @@
 
 	function buildAirCostFootSum() {
 		var foot = [
-			{ label: '합계', colspan: 4, align: 'center' },
+			{ label: '합계', colspan: 5, align: 'center' },
 			{ key: 'amt', collector: 'sum', formatter: 'money', align: 'right' },
 			{ key: 'feeAmt', collector: 'sum', formatter: 'money', align: 'right' }
 		];
@@ -842,6 +902,12 @@
 					if (ALL_AIR_COST_AMOUNT_KEYS.indexOf(this.key) > -1) {
 						airCostGrid.setValue(dindex, 'totAmt', calcAirCostRowTotal(item));
 					}
+					if (this.key === 'ticketDiv' || this.key === 'ticketNo') {
+						if (typeof window.pm51EnrichAirCostRowStates === 'function') {
+							window.pm51EnrichAirCostRowStates(airCostGrid.getList() || [], airCurrentSts);
+						}
+						airCostGrid.repaint();
+					}
 					if (this.key === 'paxSeq' && item.paxSeq) {
 						var paxList = (airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [];
 						for (var i = 0; i < paxList.length; i++) {
@@ -871,6 +937,9 @@
 				delete copy.__modified__;
 				return normalizeAirCostRow(copy);
 			});
+		if (typeof window.pm51EnrichAirCostRowStates === 'function') {
+			window.pm51EnrichAirCostRowStates(rows, airCurrentSts);
+		}
 		initAirCostGrid();
 		airCostGrid.setData(rows);
 		resizeAirCostGrid(rows.length);
@@ -1001,7 +1070,7 @@
 			airCostGrid: {
 				getGrid: function() { return airCostGrid; },
 				isLocked: function() { return !airCanManageIssue; },
-				readonlyKeys: ['totAmt'],
+				readonlyKeys: ['_rowSts', 'totAmt'],
 				numericKeys: ['amt', 'feeAmt', 'ktxAmt', 'insAmt', 'visaAmt', 'hotelAmt', 'noshowFeeAmt', 'ticketAmt', 'refundFeeAmt'],
 				selectMap: {
 					paxSeq: getAirPaxSelectOptions,
@@ -1446,7 +1515,10 @@
 		$root.find('#btnSaveAirIssue')
 			.text(isCancelled ? '취소비용 저장' : '발권·비용 임시저장')
 			.toggle(hasAirReqNo && airCanManageIssue);
-		$root.find('#btnCompleteAirIssue').toggle(hasAirReqNo && airCanManageIssue && !isCancelled);
+		$root.find('#btnCompleteAirIssue')
+			.text(isCancelled ? '재발행 완료 (알림톡)' : '발권완료 처리 (알림톡)')
+			.toggle(hasAirReqNo && airCanManageIssue);
+		$root.find('#btnGenCancelOffset').toggle(hasAirReqNo && airCanManageIssue && (isDone || isCancelled));
 
 		// 항공권 담당자 상시 참고 메모: 문서 상태와 무관하게 담당자에게 항시 노출 및 상시 수정 가능
 		loadAirHandlerMemo(false);
@@ -1721,12 +1793,14 @@
 				}
 			});
 			activeExtraCostKeys = detectedExtra;
+			updateStsBadge(a01.reqStsCd || 'AIRSTS01');
 			rebuildAirCostGrid(loadedCostRows);
 			resizeAirPaxGrid((data.a02 || []).length);
-			updateStsBadge(a01.reqStsCd || 'AIRSTS01');
+			renderAirCancelInfoBanner(a01);
 		} else {
 			$form.find('#airReqNo, #airReqNoDisp, #issueNo, #issueDoneDt, #reqRmk, #prefAirline').val('');
 			$form.find('#reqStsCd').val('AIRSTS01');
+			renderAirCancelInfoBanner(null);
 			populateFromTripReq(tripM01, data.tripD01 || [], data.tripD03 || []);
 			populateAirHandlerSelect(data.defaultHandlerIds || [], '', '');
 		}
@@ -1873,20 +1947,31 @@
 		if (!airCanManageIssue) { alert('항공권 담당자(SPECRTS21) 또는 회계 자금담당자(SPECRTS15)만 작성할 수 있습니다.'); return; }
 		var paxList = airPaxGrid.getList() || [];
 		if (paxList.length === 0) { alert('탑승자 목록이 없습니다.'); return; }
+		var existingRaw = airCostGrid.getList() || [];
+		var isReissue = existingRaw.length > 0;
+		if (isReissue) {
+			if (!confirm('기존 발권·취소 내역(' + existingRaw.length + '건)을 그대로 유지하고,\n탑승자 ' + paxList.length + '명의 재발행 행을 아래에 추가하시겠습니까?')) {
+				return;
+			}
+		}
 		var issueNo = $.trim($form.find('#issueNo').val() || '');
 		if (!issueNo) {
 			window.generateAirIssueNo(function(gen) { issueNo = gen; });
 		}
 		var today = moment().format('YYYY-MM-DD');
 		var acctCd = guessAcctSubjByTripType($form.find('#tripTypeNm').val());
-		var rows = [];
+		var rows = $.map(existingRaw, function(r) {
+			var copy = $.extend({}, r);
+			delete copy.__index; delete copy.__original_index; delete copy.__selected__; delete copy.__modified__;
+			return normalizeAirCostRow(copy);
+		});
 		$.each(paxList, function(idx, p) {
 			var pSeq = p.paxSeq || (idx + 1);
 			rows.push(normalizeAirCostRow({
 				issueNo: issueNo, issueDt: today, paxSeq: pSeq, userNm: p.userNm || '',
 				ticketNo: '', airlineCd: $.trim(p.outAirlineCd || p.inAirlineCd || ''), amt: 0, feeAmt: 0, totAmt: 0, costDiv: 'AIRCOST01',
-				payMethod: 'AIRPAY01', ticketDiv: 'NORMAL',
-				costType: 'MFG', acctSubjCd: acctCd, tripDir: 'RT', rmk: ''
+				payMethod: 'AIRPAY01', ticketDiv: isReissue ? 'CHANGE' : 'NORMAL',
+				costType: 'MFG', acctSubjCd: acctCd, tripDir: 'RT', rmk: isReissue ? '[재발행]' : ''
 			}));
 		});
 		airCostGrid.setData(rows);
@@ -2002,7 +2087,9 @@
 			alert('항공권 담당자(SPECRTS21) 또는 회계 자금담당자(SPECRTS15)만 처리할 수 있습니다.');
 			return;
 		}
-		var sts = (airCurrentSts === 'AIRSTS09') ? 'AIRSTS09' : (targetSts || $form.find('#reqStsCd').val() || 'AIRSTS02');
+		var sts = (airCurrentSts === 'AIRSTS09' && targetSts !== 'AIRSTS03')
+			? 'AIRSTS09'
+			: (targetSts || $form.find('#reqStsCd').val() || 'AIRSTS02');
 		if (sts === 'AIRSTS03') {
 			var paxList = airPaxGrid.getList() || [];
 			if (paxList.length === 0) {
@@ -2030,7 +2117,10 @@
 					}
 				}
 			}
-			if (!confirm('발권완료 처리하시겠습니까? 요청자에게 발권완료 알림톡이 발송됩니다.')) return;
+			var doneMsg = (airCurrentSts === 'AIRSTS09')
+				? '재발행 완료 처리하시겠습니까? 상태가 [발권완료]로 전환되고 요청자에게 발권완료 알림톡이 발송됩니다.'
+				: '발권완료 처리하시겠습니까? 요청자에게 발권완료 알림톡이 발송됩니다.';
+			if (!confirm(doneMsg)) return;
 		}
 		var fd = buildAirFormData({ reqStsCd: sts });
 		if (!fd) return;
@@ -2047,16 +2137,181 @@
 		});
 	};
 
+	function renderAirCancelInfoBanner(a01) {
+		var $banner = $root.find('#airCancelInfoBanner');
+		if (!$banner.length) return;
+		if (!a01 || (!$.trim(a01.cancelRsn || '') && !$.trim(a01.cancelPaxNms || '') && a01.reqStsCd !== 'AIRSTS09')) {
+			$banner.hide().empty();
+			return;
+		}
+		var isFull = a01.reqStsCd === 'AIRSTS09';
+		var parts = ['<b>[' + (isFull ? '취소 완료' : '부분 취소 이력') + ']</b>'];
+		if (a01.cancelDttm) parts.push('취소일시: ' + $('<span>').text(a01.cancelDttm).html());
+		if (a01.cancelPaxNms) parts.push('취소대상자: <b>' + $('<span>').text(a01.cancelPaxNms).html() + '</b>');
+		if (a01.cancelRsn) parts.push('취소사유: ' + $('<span>').text(a01.cancelRsn).html());
+		$banner.html(parts.join(' &nbsp;|&nbsp; ')).show();
+	}
+
+	window.generateAirCancelOffsetRows = function() {
+		if (!airCanManageIssue) { alert('항공권 담당자(SPECRTS21) 또는 회계 자금담당자(SPECRTS15)만 사용할 수 있습니다.'); return; }
+		var allRows = airCostGrid.getList() || [];
+		if (allRows.length === 0) { alert('상계할 기존 발권·비용 행이 없습니다.'); return; }
+		var selected = airCostGrid.getList('selected') || [];
+		var sourceRows = selected.length > 0 ? selected : $.grep(allRows, function(r) {
+			return r && r.ticketDiv !== 'CANCEL' && (parseAmtNum(r.amt) > 0 || parseAmtNum(r.ticketAmt) > 0);
+		});
+		if (sourceRows.length === 0) { alert('상계 생성할 정상/변경 발권 행이 없습니다.'); return; }
+		var today = moment().format('YYYY-MM-DD');
+		var added = 0;
+		var newRows = $.map(allRows, function(r) {
+			var copy = $.extend({}, r);
+			delete copy.__index; delete copy.__original_index; delete copy.__selected__; delete copy.__modified__;
+			return normalizeAirCostRow(copy);
+		});
+		$.each(sourceRows, function(_, src) {
+			if (!src || src.ticketDiv === 'CANCEL') return;
+			var origAmt = parseAmtNum(src.amt);
+			var origTicketAmt = parseAmtNum(src.ticketAmt);
+			if (origAmt <= 0 && origTicketAmt <= 0) return;
+			newRows.push(normalizeAirCostRow({
+				issueNo: $.trim($form.find('#issueNo').val() || src.issueNo || ''),
+				issueDt: today,
+				paxSeq: src.paxSeq || '1',
+				userNm: src.userNm || '',
+				ticketNo: src.ticketNo || '',
+				airlineCd: src.airlineCd || '',
+				amt: origAmt > 0 ? -origAmt : 0,
+				feeAmt: 0,
+				ktxAmt: 0,
+				insAmt: 0,
+				visaAmt: 0,
+				hotelAmt: 0,
+				noshowFeeAmt: 0,
+				ticketAmt: origTicketAmt > 0 ? -origTicketAmt : 0,
+				refundFeeAmt: 0,
+				costDiv: 'AIRCOST04',
+				payMethod: src.payMethod || 'AIRPAY01',
+				ticketDiv: 'CANCEL',
+				costType: src.costType || 'MFG',
+				acctSubjCd: src.acctSubjCd || guessAcctSubjByTripType($form.find('#tripTypeNm').val()),
+				tripDir: src.tripDir || 'RT',
+				rmk: '[취소상계] ' + (src.rmk || '')
+			}));
+			added++;
+		});
+		if (added === 0) { alert('마이너스(-) 상계할 양수 금액의 발권 행이 없습니다.'); return; }
+		if (activeExtraCostKeys.indexOf('refundFeeAmt') === -1) {
+			activeExtraCostKeys.push('refundFeeAmt');
+		}
+		rebuildAirCostGrid(newRows);
+		alert('취소 상계행 ' + added + '건이 별도 행(' + today + ')으로 추가되었습니다.\n발행날짜(취소일)·환불수수료를 확인한 뒤 저장해 주세요.');
+	};
+
+	window.closeAirCancelDialog = function() {
+		$root.find('#airCancelDialogOverlay').hide();
+	};
+
+	function updateAirCancelModeHint() {
+		var $chks = $root.find('#airCancelPaxListWrap input[type="checkbox"]');
+		var total = $chks.length;
+		var checked = $chks.filter(':checked').length;
+		var $hint = $root.find('#airCancelModeHint');
+		if (total === 0 || checked === total) {
+			$hint.text('전체 탑승자 선택: 요청서 상태가 [취소]로 전환됩니다.');
+		} else if (checked > 0) {
+			$hint.text('일부 탑승자 선택(' + checked + '/' + total + '명): 부분 취소 처리되며 요청서 상태는 유지되고 선택자 상계행만 생성됩니다.');
+		} else {
+			$hint.text('취소할 탑승자를 1명 이상 선택해 주세요.');
+		}
+	}
+
 	window.cancelAirTicketReq = function() {
 		var airReqNo = $form.find('#airReqNo').val();
 		if (!airReqNo) return;
-		if (!confirm('항공권 신청을 취소하시겠습니까?')) return;
+		var paxList = (airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [];
+		var $wrap = $root.find('#airCancelPaxListWrap').empty();
+		$.each(paxList, function(idx, p) {
+			var pSeq = String(p.paxSeq || (idx + 1));
+			var pNm = $.trim(p.userNm || '') || (pSeq + '번');
+			var $lbl = $('<label style="font-weight: normal; margin: 0; cursor: pointer;">');
+			var $cb = $('<input type="checkbox" checked style="vertical-align: middle; margin-right: 3px;">').val(pSeq).attr('data-nm', pNm);
+			$cb.on('change', updateAirCancelModeHint);
+			$lbl.append($cb).append($('<span>').text(pNm));
+			$wrap.append($lbl);
+		});
+		$root.find('#airCancelDtInput').val(moment().format('YYYY-MM-DD')).off('click').on('click', function() {
+			if (typeof DateRangePicker === 'undefined' || !DateRangePicker.open) return;
+			var cur = $.trim($(this).val()) || moment().format('YYYY-MM-DD');
+			$('#airLegTimeRow, #airLegClearBtn').remove();
+			DateRangePicker.open({
+				title: '취소일자 선택',
+				startLabel: '취소일자',
+				startDt: cur,
+				endDt: cur,
+				singleMode: true,
+				onApply: function(sd) {
+					if (sd) $root.find('#airCancelDtInput').val(sd);
+					$('#globalDRP .drp-col').eq(1).show();
+				},
+				onCancel: function() {
+					$('#globalDRP .drp-col').eq(1).show();
+				}
+			});
+			$('#globalDRP').css('z-index', 99999);
+			$('#globalDRP .drp-col').eq(1).hide();
+		});
+		$root.find('#airCancelRsnInput').val('');
+		var hasPositiveCost = $.grep((airCostGrid && airCostGrid.getList) ? (airCostGrid.getList() || []) : [], function(c) {
+			return c && c.ticketDiv !== 'CANCEL' && (parseAmtNum(c.amt) > 0 || parseAmtNum(c.ticketAmt) > 0);
+		}).length > 0;
+		$root.find('#airCancelAutoOffsetRow').toggle(hasPositiveCost && airCanManageIssue);
+		$root.find('#airCancelAutoOffsetChk').prop('checked', hasPositiveCost && airCanManageIssue);
+		updateAirCancelModeHint();
+		$root.find('#airCancelDialogOverlay').css('display', 'flex');
+		$root.find('#airCancelRsnInput').focus();
+	};
+
+	window.submitAirCancelDialog = function() {
+		var airReqNo = $form.find('#airReqNo').val();
+		if (!airReqNo) return;
+		var $chks = $root.find('#airCancelPaxListWrap input[type="checkbox"]');
+		var total = $chks.length;
+		var selSeqs = [];
+		var selNms = [];
+		$chks.filter(':checked').each(function() {
+			selSeqs.push($(this).val());
+			selNms.push($(this).attr('data-nm') || '');
+		});
+		if (total > 0 && selSeqs.length === 0) {
+			alert('취소할 탑승자를 1명 이상 선택해 주세요.');
+			return;
+		}
+		var cancelDt = $.trim($root.find('#airCancelDtInput').val() || '') || moment().format('YYYY-MM-DD');
+		var cancelRsn = $.trim($root.find('#airCancelRsnInput').val() || '');
+		if (!cancelRsn) {
+			alert('취소 사유를 입력해 주세요.');
+			$root.find('#airCancelRsnInput').focus();
+			return;
+		}
+		var isPartial = total > 0 && selSeqs.length < total;
+		var autoOffset = $root.find('#airCancelAutoOffsetRow').is(':visible') && $root.find('#airCancelAutoOffsetChk').is(':checked');
+		var confirmMsg = (isPartial ? '선택한 탑승자 [' + selNms.join(', ') + ']의 항공권을 부분 취소' : '항공권 신청을 취소')
+			+ '하시겠습니까?\n(알림톡이 자동 발송됩니다.)';
+		if (!confirm(confirmMsg)) return;
+
 		putAjax('/user/pm/pm51/cancelAirTicketReq', {
 			airReqNo: airReqNo,
 			userId: jwt.userId,
-			pgmId: 'PM5104P01'
+			pgmId: 'PM5104P01',
+			cancelDt: cancelDt,
+			cancelRsn: cancelRsn,
+			cancelPaxSeqs: selSeqs.join(','),
+			cancelPaxNms: selNms.join(', '),
+			partialCancelYn: isPartial ? 'Y' : 'N',
+			autoOffsetYn: autoOffset ? 'Y' : 'N'
 		}, null, function(data) {
 			if (data && data.resultCode == 200) {
+				closeAirCancelDialog();
 				alert(data.resultMessage || '취소되었습니다.');
 				if (modalStack.last() && typeof modalStack.last().callback === 'function') {
 					modalStack.last().callback(data);

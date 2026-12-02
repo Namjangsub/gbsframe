@@ -45,7 +45,7 @@
 <script src="/static/js/jquery.blockUI.js"></script>
 <script src="/static/js/manualPopup.js"></script>
 <script src="/static/js/common/GridColumnConfig.js"></script>
-<script src="/static/js/pm51TravelExpense.js?v=20261201_3"></script>
+<script src="/static/js/pm51TravelExpense.js?v=20261202_2"></script>
 <style>
 	.table_input .air-multi-wrap { position: relative; display: inline-block; width: 100%; max-width: 170px; vertical-align: middle; }
 	.table_input .air-multi-btn {
@@ -223,13 +223,19 @@
 		return null;
 	}
 
+	function enrichAirLedgerRowStatus(list) {
+		if (typeof window.pm51EnrichAirCostRowStates === 'function') {
+			return window.pm51EnrichAirCostRowStates(list);
+		}
+		return list;
+	}
+
 	function buildLedgerColumns(extraKeys) {
 		var cols = [
 			{ key: 'issueDt', label: '요청날짜', width: 80, align: 'center' },
-			{ key: 'reqStsNm', label: '상태', width: 70, align: 'center', formatter: function() {
-				var sts = (this.item && this.item.reqStsCd) || '';
-				if (typeof window.pm51RenderAirStsBadge === 'function') {
-					return window.pm51RenderAirStsBadge(sts, { fallbackNm: this.value || '' });
+			{ key: 'reqStsNm', label: '상태', width: 75, align: 'center', formatter: function() {
+				if (typeof window.pm51RenderAirCostRowStsBadge === 'function') {
+					return window.pm51RenderAirCostRowStsBadge(this.item, null, '');
 				}
 				return this.value || '';
 			}},
@@ -260,7 +266,9 @@
 			{ key: 'clntNm', label: '업체', width: 80, align: 'center' },
 			{ key: 'tripTypeNm', label: '유형', width: 90, align: 'center' },
 			{ key: 'tripReqNo', label: '출장신청서번호', width: 120, align: 'center' },
-			{ key: 'airReqNo', label: '발권신청서번호', width: 125, align: 'center' }
+			{ key: 'airReqNo', label: '발권신청서번호', width: 125, align: 'center' },
+			{ key: 'rowCancelPaxNms', label: '취소대상자', width: 100, align: 'center' },
+			{ key: 'rowCancelRsn', label: '취소사유', width: 180, align: 'left' }
 		);
 		return cols;
 	}
@@ -277,7 +285,7 @@
 		});
 		foot.push(
 			{ key: 'totAmt', collector: 'sum', formatter: 'money', align: 'right' },
-			{ label: '', colspan: 14 }
+			{ label: '', colspan: 16 }
 		);
 		return [foot];
 	}
@@ -310,7 +318,7 @@
 				paramObj[$(elem).data('search')] = $(elem).val() || '';
 			});
 			postAjax('/user/pm/pm51/selectAirTicketList', paramObj, null, function(data) {
-				var list = (data && data.result) || [];
+				var list = enrichAirLedgerRowStatus((data && data.result) || []);
 				var detected = [];
 				$.each(AIR_LEDGER_EXTRA_COST_COLS, function(_, meta) {
 					for (var i = 0; i < list.length; i++) {
@@ -499,7 +507,7 @@
 			var meta = findLedgerExtraMeta(key);
 			if (meta) headers.push(meta.label);
 		});
-		headers.push('합계', '결제방법', 'Sales Code', '출장목적', '정상/변경', '제조/판관', '계정과목', '부문(기계/전기)', '출발/복귀', '일정(출발일자,시간,도착일자,시간)', '지역', '업체', '유형', '출장신청서번호', '발권신청서번호');
+		headers.push('합계', '결제방법', 'Sales Code', '출장목적', '정상/변경', '제조/판관', '계정과목', '부문(기계/전기)', '출발/복귀', '일정(출발일자,시간,도착일자,시간)', '지역', '업체', '유형', '출장신청서번호', '발권신청서번호', '취소대상자', '취소사유');
 		sheet.addRow(headers);
 		$.each(list, function(_, r) {
 			var rowArr = [r.issueNo || '', r.issueDt || '', r.userNm || '', r.ticketNo || '', r.airlineCd || '', Number(r.amt || 0), Number(r.feeAmt || 0)];
@@ -514,7 +522,8 @@
 				r.payMethodNm || '', r.repSalesCd || '', r.tripPurpose || '',
 				r.ticketDivNm || '', r.costTypeNm || '', r.acctSubjNm || '', r.partDivNm || '',
 				r.tripDirNm || '', r.itineraryTxt || '',
-				r.nationNm || '', r.clntNm || '', r.tripTypeNm || '', r.tripReqNo || '', r.airReqNo || ''
+				r.nationNm || '', r.clntNm || '', r.tripTypeNm || '', r.tripReqNo || '', r.airReqNo || '',
+				r.rowCancelPaxNms || '', r.rowCancelRsn || ''
 			);
 			sheet.addRow(rowArr);
 		});

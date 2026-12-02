@@ -84,7 +84,7 @@ public interface PM51Svc {
 
 	Map<String, Object> saveAirTicketIssue(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
 
-	int cancelAirTicketReq(Map<String, String> paramMap) throws Exception;
+	Map<String, Object> cancelAirTicketReq(Map<String, String> paramMap) throws Exception;
 
 	int deleteAirTicketReq(Map<String, String> paramMap) throws Exception;
 

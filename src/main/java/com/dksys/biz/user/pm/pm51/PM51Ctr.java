@@ -501,10 +501,24 @@ public class PM51Ctr {
 	@PutMapping("/cancelAirTicketReq")
 	public String cancelAirTicketReq(@RequestBody Map<String, String> paramMap, ModelMap model) {
 		try {
-			int updated = pm51Svc.cancelAirTicketReq(paramMap);
+			Map<String, Object> cancelled = pm51Svc.cancelAirTicketReq(paramMap);
+			int updated = cancelled != null && cancelled.get("updated") instanceof Number
+					? ((Number) cancelled.get("updated")).intValue() : 0;
 			if (updated > 0) {
+				// DB 트랜잭션 커밋 완료 후 취소 알림톡 발송
+				pm51Svc.sendAirTicketKakaoAlert(cancelled);
+				boolean isPartial = "Y".equals(String.valueOf(cancelled.getOrDefault("partialCancelYn", "N")));
+				int offsetCnt = cancelled.get("offsetCount") instanceof Number
+						? ((Number) cancelled.get("offsetCount")).intValue() : 0;
+				String baseMsg = isPartial
+						? "선택한 탑승자의 항공권 부분 취소가 처리되었습니다."
+						: "항공권 신청이 취소되었습니다.";
+				if (offsetCnt > 0) {
+					baseMsg += " (취소 상계행 " + offsetCnt + "건 자동 생성)";
+				}
 				model.addAttribute("resultCode", 200);
-				model.addAttribute("resultMessage", "항공권 신청이 취소되었습니다.");
+				model.addAttribute("resultMessage", baseMsg);
+				model.addAttribute("offsetCount", offsetCnt);
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", "취소 대상 항공권 신청을 찾을 수 없습니다.");

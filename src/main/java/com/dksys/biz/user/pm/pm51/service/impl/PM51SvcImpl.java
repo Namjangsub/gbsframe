@@ -78,7 +78,7 @@ public class PM51SvcImpl implements PM51Svc {
 	@Autowired(required = false)
 	ApprovalNotificationHistorySvc notificationHistory;
 
-	@Value("${am.notification.kakao.send:true}")
+	@Value("${kakaoSend:false}")
 	private boolean kakaoSend;
 
 	@Override
@@ -3652,11 +3652,11 @@ public class PM51SvcImpl implements PM51Svc {
 		String prevSts = existing.get("reqStsCd");
 		String targetSts = hasText(paramMap.get("reqStsCd")) ? paramMap.get("reqStsCd").trim() : "AIRSTS02";
 		if ("AIRSTS09".equals(prevSts)) {
-			if ("AIRSTS03".equals(targetSts)) {
-				throw new RuntimeException("취소된 항공권 신청은 발권완료 처리할 수 없습니다.");
+			if (!"AIRSTS03".equals(targetSts)) {
+				// 취소 상태의 일반 임시저장(취소비용 저장)은 상태 AIRSTS09 유지
+				targetSts = "AIRSTS09";
 			}
-			// 취소 상태에서도 취소수수료/환불 비용 등록은 허용하되 상태는 AIRSTS09(취소)로 유지한다.
-			targetSts = "AIRSTS09";
+			// AIRSTS03 요청 시에는 재발행 완료(발권완료 전환)로 처리 (아래 재발행 비용행 검증 수행)
 		}
 		String pgmId = hasText(paramMap.get("pgmId")) ? paramMap.get("pgmId").trim() : "PM5104P01";
 		paramMap.put("pgmId", pgmId);
@@ -3808,11 +3808,15 @@ public class PM51SvcImpl implements PM51Svc {
 	}
 
 	@Override
-	public int cancelAirTicketReq(Map<String, String> paramMap) throws Exception {
+	public Map<String, Object> cancelAirTicketReq(Map<String, String> paramMap) throws Exception {
 		String airReqNo = paramMap.get("airReqNo");
 		String loginUserId = paramMap.get("userId");
 		if (!hasText(airReqNo)) {
 			throw new RuntimeException("취소할 항공권 신청번호가 없습니다.");
+		}
+		String cancelRsn = hasText(paramMap.get("cancelRsn")) ? paramMap.get("cancelRsn").trim() : "";
+		if (!hasText(cancelRsn)) {
+			throw new RuntimeException("취소 사유를 입력해 주세요.");
 		}
 		// Final Pre-Check
 		Map<String, String> existing = pm51Mapper.selectAirTicketA01(paramMap);
@@ -3831,7 +3835,114 @@ public class PM51SvcImpl implements PM51Svc {
 		if (hasIssueInfo && !canManageAirTicketIssue(loginUserId)) {
 			throw new RuntimeException("발권 정보가 입력된 항공권 신청은 항공권 담당자(SPECRTS21) 또는 회계 담당자만 취소할 수 있습니다.");
 		}
-		return pm51Mapper.updateAirTicketA01Cancel(paramMap);
+
+		// 취소 대상자 목록 정리 (누락 시 탑승자 전체 자동 보강)
+		String cancelPaxNms = hasText(paramMap.get("cancelPaxNms")) ? paramMap.get("cancelPaxNms").trim() : "";
+		String cancelPaxSeqsRaw = hasText(paramMap.get("cancelPaxSeqs")) ? paramMap.get("cancelPaxSeqs").trim() : "";
+		Set<String> cancelPaxSeqSet = new HashSet<>();
+		if (hasText(cancelPaxSeqsRaw)) {
+			for (String s : cancelPaxSeqsRaw.split(",")) {
+				if (hasText(s)) cancelPaxSeqSet.add(s.trim());
+			}
+		}
+		List<Map<String, String>> paxList = pm51Mapper.selectAirTicketA02(paramMap);
+		if (!hasText(cancelPaxNms) && paxList != null && !paxList.isEmpty()) {
+			StringBuilder sb = new StringBuilder();
+			for (Map<String, String> p : paxList) {
+				String pSeq = String.valueOf(p.getOrDefault("paxSeq", "")).trim();
+				if (!cancelPaxSeqSet.isEmpty() && !cancelPaxSeqSet.contains(pSeq)) continue;
+				String nm = p.get("userNm");
+				if (hasText(nm)) {
+					if (sb.length() > 0) sb.append(", ");
+					sb.append(nm.trim());
+				}
+			}
+			cancelPaxNms = sb.toString();
+		}
+
+		boolean isPartial = "Y".equalsIgnoreCase(paramMap.get("partialCancelYn"));
+		// 부분취소 시 기존 취소대상자 이력이 있으면 병합 보관
+		String prevCancelPax = existing.get("cancelPaxNms");
+		String mergedCancelPax = cancelPaxNms;
+		if (isPartial && hasText(prevCancelPax) && hasText(cancelPaxNms) && !prevCancelPax.contains(cancelPaxNms)) {
+			mergedCancelPax = prevCancelPax + ", " + cancelPaxNms;
+		}
+
+		Map<String, String> cancelParam = new HashMap<>(paramMap);
+		cancelParam.put("cancelRsn", cancelRsn);
+		cancelParam.put("cancelPaxNms", mergedCancelPax);
+		cancelParam.put("partialCancelYn", isPartial ? "Y" : "N");
+		int updated = pm51Mapper.updateAirTicketA01Cancel(cancelParam);
+
+		// 발권일과 취소일이 다를 수 있으므로, 별도 취소일자(cancelDt)의 신규 행으로 마이너스(-) 상계행 자동 추가
+		int offsetCount = 0;
+		boolean autoOffset = "Y".equalsIgnoreCase(paramMap.get("autoOffsetYn"));
+		if (updated > 0 && autoOffset && existingCosts != null && !existingCosts.isEmpty()) {
+			String todayYmd = new java.text.SimpleDateFormat("yyyyMMdd").format(new java.util.Date());
+			String cancelDt = normalizeDigits(paramMap.get("cancelDt"), 8);
+			if (!hasText(cancelDt)) cancelDt = todayYmd;
+
+			int maxSeq = 0;
+			for (Map<String, String> c : existingCosts) {
+				int cs = (int) parseDoubleSafe(c.get("costSeq"));
+				if (cs > maxSeq) maxSeq = cs;
+			}
+			for (Map<String, String> c : existingCosts) {
+				if (c == null) continue;
+				if ("CANCEL".equalsIgnoreCase(c.get("ticketDiv"))) continue;
+				String pSeq = String.valueOf(c.getOrDefault("paxSeq", "")).trim();
+				if (!cancelPaxSeqSet.isEmpty() && !cancelPaxSeqSet.contains(pSeq)) continue;
+				double origAmt = parseDoubleSafe(c.get("amt"));
+				double origTicketAmt = parseDoubleSafe(c.get("ticketAmt"));
+				if (origAmt <= 0 && origTicketAmt <= 0) continue;
+
+				Map<String, String> offRow = new HashMap<>();
+				offRow.put("airReqNo", airReqNo);
+				offRow.put("costSeq", String.valueOf(++maxSeq));
+				offRow.put("paxSeq", hasText(pSeq) ? pSeq : "1");
+				offRow.put("issueNo", hasText(c.get("issueNo")) ? c.get("issueNo") : existing.get("issueNo"));
+				offRow.put("issueDt", cancelDt);
+				offRow.put("ticketNo", hasText(c.get("ticketNo")) ? c.get("ticketNo") : "");
+				offRow.put("airlineCd", hasText(c.get("airlineCd")) ? c.get("airlineCd") : "");
+				offRow.put("costDiv", "AIRCOST04");
+				offRow.put("amt", String.valueOf(origAmt > 0 ? -origAmt : 0.0));
+				offRow.put("feeAmt", "0");
+				offRow.put("ktxAmt", "0");
+				offRow.put("insAmt", "0");
+				offRow.put("visaAmt", "0");
+				offRow.put("hotelAmt", "0");
+				offRow.put("noshowFeeAmt", "0");
+				offRow.put("ticketAmt", String.valueOf(origTicketAmt > 0 ? -origTicketAmt : 0.0));
+				offRow.put("refundFeeAmt", "0");
+				offRow.put("currCd", hasText(c.get("currCd")) ? c.get("currCd") : "CURR01");
+				offRow.put("payMethod", hasText(c.get("payMethod")) ? c.get("payMethod") : "AIRPAY01");
+				offRow.put("ticketDiv", "CANCEL");
+				offRow.put("costType", hasText(c.get("costType")) ? c.get("costType") : "MFG");
+				offRow.put("acctSubjCd", c.get("acctSubjCd"));
+				offRow.put("tripDir", hasText(c.get("tripDir")) ? c.get("tripDir") : "RT");
+				offRow.put("rmk", "[취소상계] " + cancelRsn);
+				offRow.put("userId", loginUserId);
+				pm51Mapper.insertAirTicketA03(offRow);
+				offsetCount++;
+			}
+		}
+
+		Map<String, Object> result = new HashMap<>();
+		result.put("updated", updated);
+		result.put("offsetCount", offsetCount);
+		result.put("coCd", hasText(existing.get("coCd")) ? existing.get("coCd") : "GUN");
+		result.put("airReqNo", airReqNo);
+		result.put("tripReqNo", existing.get("tripReqNo"));
+		result.put("issueNo", existing.get("issueNo"));
+		result.put("reqTitle", hasText(existing.get("tripPurpose")) ? existing.get("tripPurpose") : existing.get("reqTitle"));
+		result.put("reqUserId", hasText(existing.get("reqUserId")) ? existing.get("reqUserId") : existing.get("creatId"));
+		result.put("handlerId", existing.get("handlerId"));
+		result.put("actorId", loginUserId);
+		result.put("cancelRsn", cancelRsn);
+		result.put("cancelPaxNms", cancelPaxNms);
+		result.put("partialCancelYn", isPartial ? "Y" : "N");
+		result.put("notifyType", updated > 0 ? "CANCEL" : "NONE");
+		return result;
 	}
 
 	@Override
@@ -3951,6 +4062,33 @@ public class PM51SvcImpl implements PM51Svc {
 				cnts = "[" + tripReqNo + (hasText(issueNo) ? "/" + issueNo : "/" + airReqNo) + "] " + reqTitle;
 				todoCodeNm = "항공권 발권완료";
 				sanctnDiv2 = "확정 일정 및 e-티켓 확인";
+			} else if ("CANCEL".equals(notifyType)) {
+				String reqUserId = String.valueOf(notifyContext.getOrDefault("reqUserId", "")).trim();
+				String handlerId = String.valueOf(notifyContext.getOrDefault("handlerId", "")).trim();
+				String actorId = String.valueOf(notifyContext.getOrDefault("actorId", "")).trim();
+				String issueNo = String.valueOf(notifyContext.getOrDefault("issueNo", "")).trim();
+				String cancelPaxNms = String.valueOf(notifyContext.getOrDefault("cancelPaxNms", "")).trim();
+				String cancelRsn = String.valueOf(notifyContext.getOrDefault("cancelRsn", "")).trim();
+				boolean isPartial = "Y".equalsIgnoreCase(String.valueOf(notifyContext.getOrDefault("partialCancelYn", "N")));
+				// 요청자 본인이 직접 취소하면 발권담당자에게, 담당자가 취소하면 요청자에게 알림 발송
+				if (hasText(actorId) && actorId.equalsIgnoreCase(reqUserId)) {
+					if (hasText(handlerId)) {
+						if (dedupTargets.add(handlerId)) targetIds.add(handlerId);
+					} else {
+						for (String id : selectAirTicketHandlerIds()) {
+							if (hasText(id) && dedupTargets.add(id.trim())) targetIds.add(id.trim());
+						}
+					}
+				} else if (hasText(reqUserId) && dedupTargets.add(reqUserId)) {
+					targetIds.add(reqUserId);
+				}
+				ordrgMngNm = resolveAirAlertUserName(hasText(actorId) ? actorId : handlerId);
+				titleVar = isPartial ? "항공권 부분취소 확인" : "항공권 발권취소 확인";
+				cnts = "[" + tripReqNo + (hasText(issueNo) ? "/" + issueNo : "/" + airReqNo) + "] " + reqTitle
+						+ (hasText(cancelPaxNms) ? " / 취소대상: " + cancelPaxNms : "")
+						+ (hasText(cancelRsn) ? " / 사유: " + cancelRsn : "");
+				todoCodeNm = isPartial ? "항공권 부분취소" : "항공권 발권취소";
+				sanctnDiv2 = "취소 내역 확인";
 			} else {
 				return;
 			}
@@ -3967,7 +4105,9 @@ public class PM51SvcImpl implements PM51Svc {
 
 			String senderId = "REQ".equals(notifyType)
 					? String.valueOf(notifyContext.getOrDefault("reqUserId", "")).trim()
-					: String.valueOf(notifyContext.getOrDefault("handlerId", "")).trim();
+					: ("CANCEL".equals(notifyType)
+						? String.valueOf(notifyContext.getOrDefault("actorId", notifyContext.getOrDefault("handlerId", ""))).trim()
+						: String.valueOf(notifyContext.getOrDefault("handlerId", "")).trim());
 
 			for (String targetId : targetIds) {
 				Map<String, String> uParam = new HashMap<>();

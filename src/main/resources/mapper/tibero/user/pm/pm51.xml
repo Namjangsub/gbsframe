@@ -1977,7 +1977,10 @@
 			A.REQ_USER_ID,
 			U_REQ.NAME AS REQ_USER_NM,
 			A.HANDLER_ID,
-			U_HND.NAME AS HANDLER_NM
+			U_HND.NAME AS HANDLER_NM,
+			A.CANCEL_RSN,
+			A.CANCEL_PAX_NMS,
+			TO_CHAR(A.CANCEL_DTTM, 'YYYY-MM-DD HH24:MI') AS CANCEL_DTTM
 		  FROM TB_PM51A01 A
 		  LEFT OUTER JOIN TB_PM51A02 P ON A.AIR_REQ_NO = P.AIR_REQ_NO
 		  LEFT OUTER JOIN TB_PM51A03 C ON P.AIR_REQ_NO = C.AIR_REQ_NO AND P.PAX_SEQ = C.PAX_SEQ
@@ -2077,6 +2080,9 @@
 			A.PREF_AIRLINE,
 			A.REQ_RMK,
 			A.ISSUE_DONE_DT,
+			A.CANCEL_RSN,
+			A.CANCEL_PAX_NMS,
+			TO_CHAR(A.CANCEL_DTTM, 'YYYY-MM-DD HH24:MI') AS CANCEL_DTTM,
 			A.FILE_TRGT_KEY,
 			A.CREAT_ID,
 			A.CREAT_DTTM
@@ -2254,14 +2260,17 @@
 		 WHERE AIR_REQ_NO    = #{airReqNo}
 	</update>
 
-	<!-- 항공권 신청 취소 -->
+	<!-- 항공권 신청 취소 (전체취소: AIRSTS09 전환 / 부분취소: 상태 유지 + 취소대상자·사유 기록) -->
 	<update id="updateAirTicketA01Cancel" parameterType="Map">
 		UPDATE TB_PM51A01
-		   SET REQ_STS_CD = 'AIRSTS09',
-		       UDT_ID     = #{userId, jdbcType=VARCHAR},
-		       UDT_PGM    = #{pgmId, jdbcType=VARCHAR},
-		       UDT_DTTM   = CURRENT_TIMESTAMP
-		 WHERE AIR_REQ_NO = #{airReqNo}
+		   SET REQ_STS_CD     = CASE WHEN #{partialCancelYn, jdbcType=VARCHAR} = 'Y' THEN REQ_STS_CD ELSE 'AIRSTS09' END,
+		       CANCEL_RSN     = #{cancelRsn, jdbcType=VARCHAR},
+		       CANCEL_PAX_NMS = #{cancelPaxNms, jdbcType=VARCHAR},
+		       CANCEL_DTTM    = CURRENT_TIMESTAMP,
+		       UDT_ID         = #{userId, jdbcType=VARCHAR},
+		       UDT_PGM        = #{pgmId, jdbcType=VARCHAR},
+		       UDT_DTTM       = CURRENT_TIMESTAMP
+		 WHERE AIR_REQ_NO     = #{airReqNo}
 	</update>
 
 	<!-- 항공권 탑승자 및 출발/복귀 일정 등록 -->
