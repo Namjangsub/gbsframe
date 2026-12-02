@@ -1408,7 +1408,6 @@
     		WYSIWYGHTML('#pfuEtc', 700),
         ]).then((editors) => {
 
-        	editors.forEach(ed => enableBlobImageCopyToClipboard(ed));
 
                	if (paramActionType == "U" || paramActionType == "T" || paramActionType == "S") {
        				selectPFUInfo();				//PFU 정보 호출
@@ -1771,19 +1770,14 @@
 	function enableBlobImageCopyToClipboard(editor) {
 		  editor.on('copy', async (e) => {
 		    try {
-		      // 1) 현재 선택 노드에서 IMG를 최대한 안정적으로 찾기
-		      let node = editor.selection && editor.selection.getNode ? editor.selection.getNode() : null;
-
-		      // IMG가 직접 선택되지 않은 경우(figure/a/span 등) 대비
-		      let img = null;
-		      if (node) {
-		        if (node.nodeName === 'IMG') img = node;
-		        else if (node.querySelector) img = node.querySelector('img');
-		        if (!img && node.closest) img = node.closest('img');
-		      }
-
-		      // 그래도 없으면 종료(텍스트 복사 등은 기본 동작 유지)
-		      if (!img) return;
+		      // 이미지 하나를 직접 선택한 경우만 처리. 텍스트/혼합 선택은 기본 복사 유지.
+		      const img = editor.selection.getNode();
+		      if (!img || img.nodeName !== 'IMG') return;
+		      const range = editor.selection.getRng();
+		      if (!range || range.collapsed) return;
+		      const selected = range.cloneContents();
+		      if (selected.childNodes.length !== 1 || selected.firstChild.nodeName !== 'IMG') return;
+		      if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === 'undefined') return;
 
 		      const src = img.getAttribute('src') || '';
 		      if (!src.startsWith('blob:')) return; // blob 아닌 이미지는 기본복사로 놔둠
