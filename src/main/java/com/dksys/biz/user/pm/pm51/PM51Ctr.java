@@ -575,4 +575,51 @@ public class PM51Ctr {
 		return "jsonView";
 	}
 
+	@PostMapping("/selectPassportVisaList")
+	public String selectPassportVisaList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			List<Map<String, String>> result = pm51Svc.selectPassportVisaList(paramMap);
+			model.addAttribute("result", result);
+			model.addAttribute("resultCode", 200);
+		} catch (Exception e) {
+			logger.warn("여권/비자 목록 조회 예외: {}", e.getMessage());
+			model.addAttribute("result", java.util.Collections.emptyList());
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/savePassportVisaList")
+	public String savePassportVisaList(@RequestBody Map<String, Object> paramMap, ModelMap model) {
+		try {
+			int saved = pm51Svc.savePassportVisaList(paramMap);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "여권/비자 정보 " + saved + "건이 저장되었습니다.");
+			model.addAttribute("savedCount", saved);
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
+	@PutMapping("/deletePassportVisa")
+	public String deletePassportVisa(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			int deleted = pm51Svc.deletePassportVisa(paramMap);
+			if (deleted > 0) {
+				model.addAttribute("resultCode", 200);
+				model.addAttribute("resultMessage", "여권/비자 정보가 삭제되었습니다.");
+			} else {
+				model.addAttribute("resultCode", 500);
+				model.addAttribute("resultMessage", "삭제할 여권/비자 정보를 찾을 수 없습니다.");
+			}
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
 }

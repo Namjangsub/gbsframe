@@ -1,4 +1,4 @@
-<script src="/static/js/pm51TravelExpense.js?v=20261202_2"></script>
+<script src="/static/js/pm51TravelExpense.js?v=20261202_3"></script>
 <div class="popup_area of_a" id="pm5104PopArea" style="width: 100%; height: 100%;">
 	<style>
 		#pm5104PopArea .section-header {
@@ -113,6 +113,71 @@
 			font-weight: normal !important;
 			box-sizing: content-box !important;
 		}
+		/* 여권/비자 마우스 호버 팝오버 툴팁 (BM1901M01 스타일 동일) */
+		.pm5104-pv-popover {
+			position: fixed;
+			z-index: 999999;
+			display: none;
+			background: #ffffff;
+			border: 1px solid #3b62b1;
+			border-radius: 6px;
+			box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+			padding: 10px 14px;
+			min-width: 280px;
+			max-width: 400px;
+			max-height: 420px;
+			overflow-y: auto;
+			font-size: 12px;
+			color: #333333;
+			pointer-events: none;
+			line-height: 1.45;
+			text-align: left;
+		}
+		.pm5104-pv-popover .popover-title {
+			font-weight: bold;
+			border-bottom: 2px solid #3b62b1;
+			padding-bottom: 6px;
+			margin-bottom: 8px;
+			font-size: 13px;
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+		}
+		.pm5104-pv-popover .popover-badge {
+			font-size: 11px;
+			font-weight: bold;
+			color: #ffffff;
+			padding: 2px 7px;
+			border-radius: 3px;
+			white-space: nowrap;
+			margin-left: 8px;
+		}
+		.pm5104-pv-popover .popover-item {
+			padding: 2px 0;
+			color: #444444;
+			word-break: break-all;
+		}
+		.pm5104-pv-popover .popover-item b {
+			color: #222222;
+			display: inline-block;
+			min-width: 82px;
+			font-weight: 600;
+		}
+		.pm5104-pv-popover .popover-divider {
+			border-top: 1px dashed #d8dee6;
+			margin: 6px 0;
+		}
+		.pm5104-pv-popover .popover-box {
+			margin-top: 4px;
+			margin-bottom: 4px;
+			padding: 6px 9px;
+			background: #f8f9fa;
+			border-left: 3px solid #3b62b1;
+			border-radius: 3px;
+			font-size: 11.5px;
+			color: #333;
+			white-space: pre-wrap;
+		}
 	</style>
 
 	<div class="tit_contents">
@@ -122,6 +187,7 @@
 		</h4>
 	</div>
 	<div id="airCancelInfoBanner" style="display: none; margin: 4px 0 6px; padding: 6px 10px; background: #fff5f5; border: 1px solid #ebccd1; border-left: 4px solid #d9534f; border-radius: 3px; font-size: 12px; color: #a94442;"></div>
+	<div id="airPassportCrossCheckBanner" style="display: none; margin: 4px 0 6px; padding: 6px 10px; background: #fff8e6; border: 1px solid #faebcc; border-left: 4px solid #f0ad4e; border-radius: 3px; font-size: 12px; color: #8a6d3b;"></div>
 
 	<form id="airPopForm" onsubmit="return false;">
 		<input type="hidden" id="airReqNo" name="airReqNo">
@@ -208,7 +274,10 @@
 							* 탑승자 및 출발/복귀 일정 <span style="font-size: 11px; font-weight: normal; color: #666;">(출발일자·시간, 도착일자·시간 입력 시 표준 일정 자동조합)</span>
 						</td>
 						<td style="text-align: right;">
-							<div id="airPaxBtnWrap" class="add_btn_small pdl10">
+							<div class="add_btn_small pdl10" style="display: inline-block;">
+								<a onclick="window.open('/static/html/user/pm/pm51/PM5105M01.html', '_blank');" style="height: 26px; line-height: 24px; width: auto; padding: 0 8px;" title="개인별 여권/비자 관리 화면 열기"><i class="fas fa-passport"></i> 여권/비자 관리</a>
+							</div>
+							<div id="airPaxBtnWrap" class="add_btn_small pdl10" style="display: inline-block;">
 								<a onclick="addAirPaxRow();" style="height: 26px; line-height: 24px; width: auto; padding: 0 8px;">+ 탑승자추가</a>
 								<a onclick="deleteAirPaxRow();" style="height: 26px; line-height: 24px; width: auto; padding: 0 8px;">- 선택삭제</a>
 							</div>
@@ -374,6 +443,159 @@
 	var airTripMasterCache = null;
 	var airTripTravelersCache = [];
 	var airTripProjectsCache = [];
+	var airPassportVisaById = {};
+	var airPassportVisaByNmComp = {};
+
+	function normPvMatchKey(s) {
+		return $.trim(String(s == null ? '' : s)).replace(/\s+/g, '').toLowerCase();
+	}
+
+	function indexAirPassportVisaList(list) {
+		airPassportVisaById = {};
+		airPassportVisaByNmComp = {};
+		$.each(list || [], function(_, r) {
+			if (!r) return;
+			var uid = $.trim(String(r.userId || ''));
+			if (uid) airPassportVisaById[uid.toLowerCase()] = r;
+			var nmKey = normPvMatchKey(r.userNm);
+			var compKey = normPvMatchKey(r.compNm || r.deptNm);
+			if (nmKey && compKey) {
+				airPassportVisaByNmComp[nmKey + '|' + compKey] = r;
+			}
+		});
+	}
+
+	function findAirPaxPassportVisa(pax) {
+		if (!pax) return null;
+		// 외주인력: 이름 + 소속(업체명) 복합키로만 매칭 (직원↔외주 및 동명이인 오매칭 차단)
+		if (pax.outSrcYn === 'Y') {
+			var nmKey = normPvMatchKey(pax.userNm);
+			var compKey = normPvMatchKey(pax.compNm);
+			if (nmKey && compKey) {
+				return airPassportVisaByNmComp[nmKey + '|' + compKey] || null;
+			}
+			return null;
+		}
+		// 사내 직원: 사용자 ID 전용 매칭
+		var uid = $.trim(String(pax.userId || ''));
+		if (uid) {
+			return airPassportVisaById[uid.toLowerCase()] || null;
+		}
+		return null;
+	}
+
+	function escPvHtml(s) {
+		return String(s == null ? '' : s)
+			.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+	}
+
+	function formatPvPopVisaVal(raw, warnDays) {
+		if (!$.trim(raw || '')) return '<span style="color:#aaa;">미등록</span>';
+		var ev = typeof window.pm51EvalVisaField === 'function' ? window.pm51EvalVisaField(raw, warnDays) : { status: 'OK', text: raw };
+		if (ev.status === 'EXPIRED') return '<span style="color:#c9302c;font-weight:bold;">' + escPvHtml(ev.text) + ' (만료)</span>';
+		if (ev.status === 'WARN') return '<span style="color:#d98200;font-weight:bold;">' + escPvHtml(ev.text) + ' (' + ev.days + '일 남음)</span>';
+		if (ev.status === 'HOLD') return '<span style="color:#b36b00;font-weight:bold;">' + escPvHtml(ev.text) + '</span>';
+		return '<span style="color:#2b542c;font-weight:600;">' + escPvHtml(ev.text) + '</span>';
+	}
+
+	function showAirPassportPopover(e, dindex) {
+		var list = (airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [];
+		var item = list[Number(dindex)];
+		if (!item) return;
+		var pv = findAirPaxPassportVisa(item);
+		var nationNm = $.trim($form.find('#nationNm').val() || '');
+		var chk = typeof window.pm51CrossCheckPassportVisa === 'function'
+			? window.pm51CrossCheckPassportVisa(item, pv, nationNm, item.outDepDtm)
+			: { level: 'NONE', label: '미등록', detail: '' };
+
+		var accent = chk.level === 'OK' ? '#2e7d32' : (chk.level === 'WARN' ? '#d98200' : (chk.level === 'ERR' ? '#c9302c' : '#6c757d'));
+		var titleTxt = escPvHtml(item.userNm || '') + (pv && pv.engNm ? ' <span style="font-weight:normal;font-size:11px;color:#666;">(' + escPvHtml(pv.engNm) + ')</span>' : '');
+		var html = '<div class="popover-title" style="color:' + accent + ';border-bottom-color:' + accent + ';">'
+			+ '<span><i class="fas fa-passport" style="margin-right:5px;"></i>' + titleTxt + '</span>'
+			+ '<span class="popover-badge" style="background:' + accent + ';">' + escPvHtml(chk.label || '') + '</span>'
+			+ '</div>';
+		html += '<div class="popover-box" style="border-left-color:' + accent + ';">' + escPvHtml(chk.detail || '') + '</div>';
+
+		if (pv) {
+			var pp = typeof window.pm51CalcPassportRemain === 'function' ? window.pm51CalcPassportRemain(pv.passportExpDt) : null;
+			var ppColor = (pp && pp.status === 'EXPIRED') ? '#c9302c' : ((pp && pp.status === 'WARN6M') ? '#d98200' : '#2b542c');
+			html += '<div class="popover-item"><b>여권번호:</b> ' + escPvHtml(pv.passportNo || '-') + '</div>';
+			html += '<div class="popover-item"><b>여권만료일:</b> <span style="color:' + ppColor + ';font-weight:600;">'
+				+ escPvHtml(pv.passportExpDt || '-') + (pp && pp.text ? ' (잔여 ' + escPvHtml(pp.text) + ')' : '') + '</span></div>';
+			html += '<div class="popover-divider"></div>';
+			html += '<div class="popover-item"><b>미국 ESTA:</b> ' + formatPvPopVisaVal(pv.usEstaExpDt, 14) + '</div>';
+			html += '<div class="popover-item"><b>미국 B1B2:</b> ' + formatPvPopVisaVal(pv.usB1b2ExpDt, 90) + '</div>';
+			if ($.trim(pv.cnVisaExpDt || '')) html += '<div class="popover-item"><b>중국비자:</b> ' + formatPvPopVisaVal(pv.cnVisaExpDt, 30) + '</div>';
+			if ($.trim(pv.inVisaExpDt || '')) html += '<div class="popover-item"><b>인도비자:</b> ' + formatPvPopVisaVal(pv.inVisaExpDt, 14) + '</div>';
+			if ($.trim(pv.trVisaExpDt || '')) html += '<div class="popover-item"><b>튀르키예:</b> ' + formatPvPopVisaVal(pv.trVisaExpDt, 14) + '</div>';
+			if ($.trim(pv.rmk || '')) {
+				html += '<div class="popover-divider"></div>';
+				html += '<div class="popover-item"><b>비고:</b> ' + escPvHtml(pv.rmk) + '</div>';
+			}
+		}
+
+		var $pop = $('#pm5104PvPopover');
+		if ($pop.length === 0) {
+			$pop = $('<div id="pm5104PvPopover" class="pm5104-pv-popover"></div>');
+			$('body').append($pop);
+		}
+		$pop.css('border-color', accent).html(html).show();
+		moveAirPassportPopover(e);
+	}
+
+	function moveAirPassportPopover(e) {
+		var $pop = $('#pm5104PvPopover');
+		if (!$pop.length || !$pop.is(':visible')) return;
+		var pad = 14;
+		var left = e.clientX + pad;
+		var top = e.clientY + pad;
+		var w = $pop.outerWidth();
+		var h = $pop.outerHeight();
+		if (left + w > window.innerWidth - 10) left = Math.max(10, e.clientX - w - pad);
+		if (top + h > window.innerHeight - 10) top = Math.max(10, window.innerHeight - h - 10);
+		$pop.css({ left: left + 'px', top: top + 'px' });
+	}
+
+	function hideAirPassportPopover() {
+		$('#pm5104PvPopover').hide();
+	}
+
+	function bindAirPassportPopoverEvents() {
+		var ns = '.pm5104PvPop';
+		$(document).off(ns);
+		$(document).on('mouseenter' + ns, '#pm5104PopArea .pm5104-pv-badge', function(e) {
+			showAirPassportPopover(e, $(this).attr('data-dindex'));
+		});
+		$(document).on('mousemove' + ns, '#pm5104PopArea .pm5104-pv-badge', function(e) {
+			moveAirPassportPopover(e);
+		});
+		$(document).on('mouseleave' + ns, '#pm5104PopArea .pm5104-pv-badge', function() {
+			hideAirPassportPopover();
+		});
+		$(window).off('scroll' + ns).on('scroll' + ns, hideAirPassportPopover);
+	}
+
+	function renderAirPassportCrossCheckBanner() {
+		var $banner = $root.find('#airPassportCrossCheckBanner');
+		if (!$banner.length || typeof window.pm51CrossCheckPassportVisa !== 'function') return;
+		var paxList = (airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [];
+		var nationNm = $.trim($form.find('#nationNm').val() || '');
+		var warnMsgs = [];
+		$.each(paxList, function(_, p) {
+			if (!p || !$.trim(p.userNm || '')) return;
+			var pv = findAirPaxPassportVisa(p);
+			var chk = window.pm51CrossCheckPassportVisa(p, pv, nationNm, p.outDepDtm);
+			if (chk.level === 'ERR' || chk.level === 'WARN') {
+				var color = chk.level === 'ERR' ? '#c9302c' : '#8a6d3b';
+				warnMsgs.push('<span style="color:' + color + ';font-weight:bold;">' + $('<span>').text(p.userNm).html() + '</span>: ' + $('<span>').text(chk.detail).html());
+			}
+		});
+		if (warnMsgs.length === 0) {
+			$banner.hide().empty();
+			return;
+		}
+		$banner.html('<b>[여권/비자 크로스체크 주의]</b> ' + warnMsgs.join(' &nbsp;|&nbsp; ')).show();
+	}
 	var $root = $('#pm5104PopArea');
 	var $form = $root.find('#airPopForm');
 
@@ -774,6 +996,15 @@
 				}},
 				{ key: 'compNm', label: '소속/업체', width: 70, align: 'left', editor: { type: 'text', disabled: isAirReqLocked } },
 				{ key: 'userNm', label: '이름', width: 70, align: 'center', editor: { type: 'text', disabled: isAirReqLocked } },
+				{ key: 'pvCheck', label: '여권/비자', width: 72, align: 'center', formatter: function() {
+					if (typeof window.pm51CrossCheckPassportVisa !== 'function') return '';
+					var pv = findAirPaxPassportVisa(this.item);
+					var nationNm = $.trim($form.find('#nationNm').val() || '');
+					var chk = window.pm51CrossCheckPassportVisa(this.item, pv, nationNm, this.item && this.item.outDepDtm);
+					var cls = chk.level === 'OK' ? 'label-success' : (chk.level === 'WARN' ? 'label-warning' : (chk.level === 'ERR' ? 'label-danger' : 'label-default'));
+					var extraStyle = chk.level === 'NONE' ? ' style="background:#bbb;cursor:pointer;"' : ' style="cursor:pointer;"';
+					return '<span class="label ' + cls + ' pm5104-pv-badge" data-dindex="' + this.dindex + '"' + extraStyle + '>' + chk.label + '</span>';
+				}},
 				{ key: 'positionNm', label: '직급', width: 55, align: 'center', editor: { type: 'text', disabled: isAirReqLocked } },
 				{ key: 'partDiv', label: '부문', width: 40, align: 'center',
 					formatter: function() { return findOptionNm(AIR_PART_DIV_OPTIONS, this.value); },
@@ -1029,7 +1260,7 @@
 					if (itinKeys.indexOf(key) > -1) return isAirItineraryLocked();
 					return isAirReqLocked();
 				},
-				readonlyKeys: ['outSrcYn', 'tripEtc'],
+				readonlyKeys: ['outSrcYn', 'pvCheck', 'tripEtc'],
 				numericKeys: [],
 				selectMap: { partDiv: AIR_PART_DIV_OPTIONS },
 				addRow: function() { window.addAirPaxRow(); },
@@ -1734,6 +1965,7 @@
 
 	function bindAirDetail(data) {
 		airCanManageIssue = !!(data.canManageIssue || window.pm51CanManageAirTicketIssue());
+		indexAirPassportVisaList(data.passportVisaList || []);
 		var a01 = data.a01;
 		var tripM01 = data.tripM01;
 		if (tripM01) {
@@ -1805,6 +2037,7 @@
 			populateAirHandlerSelect(data.defaultHandlerIds || [], '', '');
 		}
 		applyAirEditPolicy();
+		renderAirPassportCrossCheckBanner();
 		initAirFileTree();
 	}
 
@@ -2329,6 +2562,7 @@
 			initAirPaxGrid();
 			initAirCostGrid();
 			initAirGridClipboard();
+			bindAirPassportPopoverEvents();
 
 			$root.find('#linkedAirReqSel').off('change').on('change', function() {
 				var selNo = $(this).val();

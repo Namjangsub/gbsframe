@@ -3505,6 +3505,12 @@ public class PM51SvcImpl implements PM51Svc {
 		result.put("isAcctUser", isAcctMngApprover(loginUserId));
 		result.put("canManageIssue", canManageAirTicketIssue(loginUserId));
 		result.put("defaultHandlerIds", selectAirTicketHandlerIds());
+		try {
+			result.put("passportVisaList", pm51Mapper.selectPassportVisaList(new HashMap<String, String>()));
+		} catch (Exception e) {
+			logger.warn("항공권 상세 연계 여권/비자 조회 생략(TB_PM51P01 미생성 등): {}", e.getMessage());
+			result.put("passportVisaList", Collections.emptyList());
+		}
 		return result;
 	}
 
@@ -4176,6 +4182,14 @@ public class PM51SvcImpl implements PM51Svc {
 			+ "**인도에서 델리 경유 하지말라고(261015조규언이사요청건)\n"
 			+ "****항공권 좌석관련하여 대한항공은 거의 바로됨(통로석이 선점되어 있으면 못해주고//다른항공은 출발 48시간~24시간사이 웹체크 가능한데 탑승자가 직접해야함.회원가입 필요없고 티켓번호나 예약번호만 있으면 다 가능.";
 
+	private static final String DEFAULT_VISA_HANDLER_MEMO =
+			"★ B1 비자 발급 예정 인원\n\n"
+			+ "최인덕 7월달 출장예정, 9월이후 인터뷰 가능  (폴란드출장중 9/20일복귀)\n"
+			+ "임섭효 (B1 비자 인터뷰:7/24 캔슬  , 8월 21일 슬보박~ 9/10일 복귀, 9/21인도 예정\n"
+			+ "문득재 - (임섭효 부장님 진행후에 바로)//// 27년3월 신청가능~!!\n"
+			+ "배근휘 9월이후 인터뷰 가능  -->멕시코 출장후 9/15복귀\n"
+			+ "김경곤 8월달 이후 인터뷰 가능 /사내 →손민성 차장님께 B1 가능 알림 → 날짜 확인요청함";
+
 	@Override
 	public Map<String, String> selectAirTicketMemo(Map<String, String> paramMap) {
 		String memoKey = hasText(paramMap.get("memoKey")) ? paramMap.get("memoKey").trim() : "AIR_HANDLER_GUIDE";
@@ -4185,7 +4199,7 @@ public class PM51SvcImpl implements PM51Svc {
 		if (row == null) {
 			row = new HashMap<>();
 			row.put("memoKey", memoKey);
-			row.put("memoCnts", DEFAULT_AIR_HANDLER_MEMO);
+			row.put("memoCnts", "VISA_HANDLER_GUIDE".equals(memoKey) ? DEFAULT_VISA_HANDLER_MEMO : DEFAULT_AIR_HANDLER_MEMO);
 		}
 		return row;
 	}
@@ -4202,6 +4216,90 @@ public class PM51SvcImpl implements PM51Svc {
 		saveParam.put("memoCnts", paramMap.get("memoCnts") != null ? paramMap.get("memoCnts") : "");
 		saveParam.put("userId", loginUserId);
 		return pm51Mapper.mergeAirTicketMemo(saveParam);
+	}
+
+	@Override
+	public List<Map<String, String>> selectPassportVisaList(Map<String, String> paramMap) {
+		return pm51Mapper.selectPassportVisaList(paramMap != null ? paramMap : new HashMap<String, String>());
+	}
+
+	@Override
+	@SuppressWarnings("unchecked")
+	public int savePassportVisaList(Map<String, Object> paramMap) throws Exception {
+		if (paramMap == null) {
+			throw new RuntimeException("저장할 여권/비자 요청 데이터가 없습니다.");
+		}
+		String loginUserId = paramMap.get("userId") != null ? String.valueOf(paramMap.get("userId")).trim() : "";
+		String pgmId = paramMap.get("pgmId") != null && hasText(String.valueOf(paramMap.get("pgmId")))
+				? String.valueOf(paramMap.get("pgmId")).trim() : "PM5105M01";
+		Object rawList = paramMap.get("list");
+		if (!(rawList instanceof List)) {
+			throw new RuntimeException("저장할 여권/비자 목록이 없습니다.");
+		}
+		List<Map<String, Object>> rows = (List<Map<String, Object>>) rawList;
+		if (rows.isEmpty()) {
+			throw new RuntimeException("저장할 여권/비자 행이 없습니다.");
+		}
+		int saved = 0;
+		for (int i = 0; i < rows.size(); i++) {
+			Map<String, Object> row = rows.get(i);
+			if (row == null) continue;
+			String userId = row.get("userId") != null ? String.valueOf(row.get("userId")).trim() : "";
+			String userNm = row.get("userNm") != null ? String.valueOf(row.get("userNm")).trim() : "";
+			String compNm = row.get("compNm") != null ? String.valueOf(row.get("compNm")).trim() : "";
+			String engNm = row.get("engNm") != null ? String.valueOf(row.get("engNm")).trim() : "";
+			if (!hasText(userNm) && !hasText(engNm)) {
+				continue;
+			}
+			if (!hasText(userId)) {
+				String keySeed = (hasText(userNm) ? userNm : engNm) + "_" + compNm;
+				String hashHex = Integer.toHexString(keySeed.toLowerCase().hashCode()).toUpperCase();
+				String alpha = (hasText(engNm) ? engNm : userNm).replaceAll("[^A-Za-z0-9]", "").toUpperCase();
+				if (alpha.length() > 18) alpha = alpha.substring(0, 18);
+				userId = "PV_" + (hasText(alpha) ? alpha + "_" : "") + hashHex;
+				if (userId.length() > 38) userId = userId.substring(0, 38);
+			}
+			if (!hasText(userNm)) {
+				userNm = engNm;
+			}
+			Map<String, String> saveParam = new HashMap<>();
+			saveParam.put("userId", userId);
+			saveParam.put("userNm", userNm);
+			saveParam.put("compNm", compNm);
+			saveParam.put("engNm", engNm);
+			saveParam.put("passportNo", row.get("passportNo") != null ? String.valueOf(row.get("passportNo")).trim() : "");
+			saveParam.put("passportExpDt", normalizeDigits(row.get("passportExpDt") != null ? String.valueOf(row.get("passportExpDt")) : "", 8));
+			saveParam.put("usEstaExpDt", row.get("usEstaExpDt") != null ? String.valueOf(row.get("usEstaExpDt")).trim() : "");
+			saveParam.put("usB1b2ExpDt", row.get("usB1b2ExpDt") != null ? String.valueOf(row.get("usB1b2ExpDt")).trim() : "");
+			saveParam.put("cnVisaExpDt", row.get("cnVisaExpDt") != null ? String.valueOf(row.get("cnVisaExpDt")).trim() : "");
+			saveParam.put("inVisaExpDt", row.get("inVisaExpDt") != null ? String.valueOf(row.get("inVisaExpDt")).trim() : "");
+			saveParam.put("trVisaExpDt", row.get("trVisaExpDt") != null ? String.valueOf(row.get("trVisaExpDt")).trim() : "");
+			saveParam.put("rmk", row.get("rmk") != null ? String.valueOf(row.get("rmk")).trim() : "");
+			saveParam.put("loginUserId", hasText(loginUserId) ? loginUserId : "SYSTEM");
+			saveParam.put("pgmId", pgmId);
+			pm51Mapper.mergePassportVisa(saveParam);
+			saved++;
+		}
+		if (saved == 0) {
+			throw new RuntimeException("저장할 유효한 여권/비자 행(성명 또는 영문명 필수)이 없습니다.");
+		}
+		return saved;
+	}
+
+	@Override
+	public int deletePassportVisa(Map<String, String> paramMap) throws Exception {
+		String userId = paramMap != null && hasText(paramMap.get("userId")) ? paramMap.get("userId").trim() : "";
+		if (!hasText(userId)) {
+			throw new RuntimeException("삭제할 대상 ID가 없습니다.");
+		}
+		// Final Pre-Check: 실시간 DB 존재 확인
+		Map<String, String> chkParam = new HashMap<>();
+		chkParam.put("userId", userId);
+		List<Map<String, String>> exists = pm51Mapper.selectPassportVisaList(chkParam);
+		if (exists == null || exists.isEmpty()) {
+			throw new RuntimeException("이미 삭제되었거나 존재하지 않는 여권/비자 정보입니다.");
+		}
+		return pm51Mapper.deletePassportVisa(chkParam);
 	}
 
 }

@@ -93,4 +93,11 @@ public interface PM51Svc {
 	Map<String, String> selectAirTicketMemo(Map<String, String> paramMap);
 
 	int saveAirTicketMemo(Map<String, String> paramMap) throws Exception;
+
+	// 개인별 여권/비자 관리 (PM5105)
+	List<Map<String, String>> selectPassportVisaList(Map<String, String> paramMap);
+
+	int savePassportVisaList(Map<String, Object> paramMap) throws Exception;
+
+	int deletePassportVisa(Map<String, String> paramMap) throws Exception;
 }

@@ -2419,4 +2419,104 @@
 			VALUES (#{memoKey, jdbcType=VARCHAR}, #{memoCnts, jdbcType=CLOB}, #{userId, jdbcType=VARCHAR}, CURRENT_TIMESTAMP, #{userId, jdbcType=VARCHAR}, CURRENT_TIMESTAMP)
 	</insert>
 
+	<!-- ===================================================================== -->
+	<!-- 개인별 여권/비자 관리 (PM5105: TB_PM51P01)                              -->
+	<!-- ===================================================================== -->
+	<select id="selectPassportVisaList" parameterType="Map" resultType="CamelMap">
+		SELECT
+			P.USER_ID,
+			P.USER_NM,
+			NVL(P.COMP_NM, NVL(D.DEPT_NM, '')) AS DEPT_NM,
+			P.COMP_NM,
+			NVL(L.LEVEL_NM, '') AS LEVEL_NM,
+			P.ENG_NM,
+			P.PASSPORT_NO,
+			CASE
+				WHEN LENGTH(P.PASSPORT_EXP_DT) = 8
+				THEN SUBSTR(P.PASSPORT_EXP_DT, 1, 4) || '-' || SUBSTR(P.PASSPORT_EXP_DT, 5, 2) || '-' || SUBSTR(P.PASSPORT_EXP_DT, 7, 2)
+				ELSE P.PASSPORT_EXP_DT
+			END AS PASSPORT_EXP_DT,
+			P.US_ESTA_EXP_DT,
+			P.US_B1B2_EXP_DT,
+			P.CN_VISA_EXP_DT,
+			P.IN_VISA_EXP_DT,
+			P.TR_VISA_EXP_DT,
+			P.RMK,
+			P.USE_YN,
+			TO_CHAR(P.UDT_DTTM, 'YYYY-MM-DD HH24:MI') AS UDT_DTTM
+		  FROM TB_PM51P01 P
+		  LEFT OUTER JOIN TB_CM06M01 U ON U.ID = P.USER_ID
+		  LEFT OUTER JOIN TB_CM04M01 D ON D.DEPT_ID = SUBSTR(NVL(U.DEPT_ID, U.VIEW_DEPT_ID), 1, 5)
+		  LEFT OUTER JOIN TB_CM07M01 L ON L.LEVEL_CD = U.LEVEL_CD
+		 WHERE NVL(P.USE_YN, 'Y') = 'Y'
+		<if test="searchValue != null and searchValue != ''">
+		   AND (
+		       UPPER(P.USER_NM) LIKE '%' || UPPER(#{searchValue}) || '%'
+		       OR UPPER(NVL(P.ENG_NM, '')) LIKE '%' || UPPER(#{searchValue}) || '%'
+		       OR UPPER(NVL(P.PASSPORT_NO, '')) LIKE '%' || UPPER(#{searchValue}) || '%'
+		       OR UPPER(NVL(P.RMK, '')) LIKE '%' || UPPER(#{searchValue}) || '%'
+		       OR UPPER(NVL(P.COMP_NM, '')) LIKE '%' || UPPER(#{searchValue}) || '%'
+		       OR UPPER(NVL(D.DEPT_NM, '')) LIKE '%' || UPPER(#{searchValue}) || '%'
+		   )
+		</if>
+		<if test="userId != null and userId != ''">
+		   AND P.USER_ID = #{userId}
+		</if>
+		 ORDER BY P.USER_NM ASC, P.USER_ID ASC
+	</select>
+
+	<insert id="mergePassportVisa" parameterType="Map">
+		MERGE INTO TB_PM51P01 T
+		USING (SELECT #{userId, jdbcType=VARCHAR} AS USER_ID FROM DUAL) S
+		   ON (T.USER_ID = S.USER_ID)
+		WHEN MATCHED THEN
+			UPDATE SET
+				T.USER_NM         = #{userNm, jdbcType=VARCHAR},
+				T.COMP_NM         = #{compNm, jdbcType=VARCHAR},
+				T.ENG_NM          = #{engNm, jdbcType=VARCHAR},
+				T.PASSPORT_NO     = #{passportNo, jdbcType=VARCHAR},
+				T.PASSPORT_EXP_DT = REPLACE(REPLACE(#{passportExpDt, jdbcType=VARCHAR}, '-', ''), '.', ''),
+				T.US_ESTA_EXP_DT  = #{usEstaExpDt, jdbcType=VARCHAR},
+				T.US_B1B2_EXP_DT  = #{usB1b2ExpDt, jdbcType=VARCHAR},
+				T.CN_VISA_EXP_DT  = #{cnVisaExpDt, jdbcType=VARCHAR},
+				T.IN_VISA_EXP_DT  = #{inVisaExpDt, jdbcType=VARCHAR},
+				T.TR_VISA_EXP_DT  = #{trVisaExpDt, jdbcType=VARCHAR},
+				T.RMK             = #{rmk, jdbcType=VARCHAR},
+				T.USE_YN          = 'Y',
+				T.UDT_ID          = #{loginUserId, jdbcType=VARCHAR},
+				T.UDT_PGM         = #{pgmId, jdbcType=VARCHAR},
+				T.UDT_DTTM        = CURRENT_TIMESTAMP
+		WHEN NOT MATCHED THEN
+			INSERT (
+				USER_ID, USER_NM, COMP_NM, ENG_NM, PASSPORT_NO, PASSPORT_EXP_DT,
+				US_ESTA_EXP_DT, US_B1B2_EXP_DT, CN_VISA_EXP_DT, IN_VISA_EXP_DT, TR_VISA_EXP_DT,
+				RMK, USE_YN, CREAT_ID, CREAT_PGM, CREAT_DTTM, UDT_ID, UDT_PGM, UDT_DTTM
+			) VALUES (
+				#{userId, jdbcType=VARCHAR},
+				#{userNm, jdbcType=VARCHAR},
+				#{compNm, jdbcType=VARCHAR},
+				#{engNm, jdbcType=VARCHAR},
+				#{passportNo, jdbcType=VARCHAR},
+				REPLACE(REPLACE(#{passportExpDt, jdbcType=VARCHAR}, '-', ''), '.', ''),
+				#{usEstaExpDt, jdbcType=VARCHAR},
+				#{usB1b2ExpDt, jdbcType=VARCHAR},
+				#{cnVisaExpDt, jdbcType=VARCHAR},
+				#{inVisaExpDt, jdbcType=VARCHAR},
+				#{trVisaExpDt, jdbcType=VARCHAR},
+				#{rmk, jdbcType=VARCHAR},
+				'Y',
+				#{loginUserId, jdbcType=VARCHAR},
+				#{pgmId, jdbcType=VARCHAR},
+				CURRENT_TIMESTAMP,
+				#{loginUserId, jdbcType=VARCHAR},
+				#{pgmId, jdbcType=VARCHAR},
+				CURRENT_TIMESTAMP
+			)
+	</insert>
+
+	<delete id="deletePassportVisa" parameterType="Map">
+		DELETE FROM TB_PM51P01
+		 WHERE USER_ID = #{userId}
+	</delete>
+
 </mapper>

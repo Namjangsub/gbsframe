@@ -643,6 +643,128 @@ window.pm51RenderAirCostRowStsBadge = function(item, allRows, defaultStsCd) {
 };
 
 /*
+ * 개인별 여권/비자 만료 계산 및 항공권 크로스체크 공용 헬퍼 (PM5105M01 / PM5104P01 공용).
+ */
+window.pm51ParseYmdDate = function(raw) {
+	var s = $.trim(String(raw == null ? '' : raw));
+	if (!s) return null;
+	var m = s.match(/^(\d{4})[-./]?(\d{2})[-./]?(\d{2})/);
+	if (!m) return null;
+	var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+	if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+	var dt = new Date(y, mo - 1, d);
+	if (isNaN(dt.getTime()) || dt.getFullYear() !== y || dt.getMonth() !== (mo - 1) || dt.getDate() !== d) return null;
+	return dt;
+};
+
+window.pm51CalcPassportRemain = function(expDtRaw, refDate) {
+	var expDt = window.pm51ParseYmdDate(expDtRaw);
+	if (!expDt) return { status: 'NONE', text: '', days: null };
+	var base = refDate instanceof Date ? new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate()) : new Date();
+	base.setHours(0, 0, 0, 0);
+	var diffDays = Math.floor((expDt.getTime() - base.getTime()) / 86400000);
+	if (diffDays <= 0) {
+		return { status: 'EXPIRED', text: '만료', days: diffDays };
+	}
+	// [연-월-일] 계산
+	var y = expDt.getFullYear() - base.getFullYear();
+	var m = expDt.getMonth() - base.getMonth();
+	var d = expDt.getDate() - base.getDate();
+	if (d < 0) {
+		m -= 1;
+		var prevMonthLastDay = new Date(expDt.getFullYear(), expDt.getMonth(), 0).getDate();
+		d += prevMonthLastDay;
+	}
+	if (m < 0) {
+		y -= 1;
+		m += 12;
+	}
+	var yy = y < 10 ? ('0' + y) : String(y);
+	var txt = yy + '-' + m + '-' + d;
+	var warnLimit = new Date(base.getFullYear(), base.getMonth() + 6, base.getDate());
+	var st = expDt.getTime() < warnLimit.getTime() ? 'WARN6M' : 'OK';
+	return { status: st, text: txt, days: diffDays };
+};
+
+window.pm51EvalVisaField = function(rawVal, warnDays, refDate) {
+	var s = $.trim(String(rawVal == null ? '' : rawVal));
+	if (!s) return { status: 'NONE', text: '', days: null };
+	var expDt = window.pm51ParseYmdDate(s);
+	if (!expDt) {
+		return { status: 'HOLD', text: s, days: null };
+	}
+	var base = refDate instanceof Date ? new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate()) : new Date();
+	base.setHours(0, 0, 0, 0);
+	var diffDays = Math.floor((expDt.getTime() - base.getTime()) / 86400000);
+	var norm = expDt.getFullYear() + '-' + String(expDt.getMonth() + 1).padStart(2, '0') + '-' + String(expDt.getDate()).padStart(2, '0');
+	if (diffDays <= 0) return { status: 'EXPIRED', text: norm, days: diffDays };
+	if (diffDays <= (warnDays || 14)) return { status: 'WARN', text: norm, days: diffDays };
+	return { status: 'OK', text: norm, days: diffDays };
+};
+
+window.pm51CrossCheckPassportVisa = function(pax, pvRecord, nationNm, depDtmRaw) {
+	if (!pvRecord) {
+		return { level: 'NONE', label: '미등록', detail: '개인별 여권/비자 미등록 (PM5105에서 등록 필요)' };
+	}
+	var refDate = window.pm51ParseYmdDate(depDtmRaw) || new Date();
+	var pp = window.pm51CalcPassportRemain(pvRecord.passportExpDt, refDate);
+	var issues = [];
+	var level = 'OK';
+	function escalate(lv, msg) {
+		issues.push(msg);
+		if (lv === 'ERR' || (lv === 'WARN' && level === 'OK')) level = lv;
+	}
+	if (pp.status === 'NONE') {
+		escalate('WARN', '여권만료일 미입력');
+	} else if (pp.status === 'EXPIRED') {
+		escalate('ERR', '여권 만료(' + (pvRecord.passportExpDt || '') + ')');
+	} else if (pp.status === 'WARN6M') {
+		escalate('ERR', '여권 6개월 미만(' + pp.text + ')');
+	}
+
+	var n = String(nationNm || '').toUpperCase();
+	var isUS = /미국|US|USA|알라바마|조지아|서배너|애틀랜타|텍사스|디트로이트|오하이오|미시간/.test(n);
+	var isCN = /중국|CN|CHINA|상해|북경|베이징|심천|광저우|청도|소주/.test(n);
+	var isIN = /인도|INDIA|첸나이|델리|푸네|뭄바이|하이데라바드/.test(n);
+	var isTR = /터키|튀르키예|TURKEY|이스탄불|앙카라/.test(n);
+
+	if (isUS) {
+		var esta = window.pm51EvalVisaField(pvRecord.usEstaExpDt, 14, refDate);
+		var b1b2 = window.pm51EvalVisaField(pvRecord.usB1b2ExpDt, 90, refDate);
+		if (b1b2.status === 'OK' || esta.status === 'OK') {
+			// 둘 중 하나 유효하면 통과
+		} else if (b1b2.status === 'WARN' || esta.status === 'WARN') {
+			escalate('WARN', '미국 비자(ESTA/B1B2) 만료 임박');
+		} else {
+			var usMsg = '미국 비자(ESTA/B1B2) 없음/만료';
+			if (b1b2.status === 'HOLD') usMsg = '미국 B1B2 ' + b1b2.text;
+			escalate('ERR', usMsg);
+		}
+	} else if (isCN) {
+		var cn = window.pm51EvalVisaField(pvRecord.cnVisaExpDt, 30, refDate);
+		if (cn.status === 'EXPIRED' || cn.status === 'NONE' || cn.status === 'HOLD') escalate('ERR', '중국비자 ' + (cn.text || '미등록/만료'));
+		else if (cn.status === 'WARN') escalate('WARN', '중국비자 1개월 이내 임박(' + cn.text + ')');
+	} else if (isIN) {
+		var ind = window.pm51EvalVisaField(pvRecord.inVisaExpDt, 14, refDate);
+		if (ind.status === 'EXPIRED' || ind.status === 'NONE' || ind.status === 'HOLD') escalate('ERR', '인도비자 ' + (ind.text || '미등록/만료'));
+		else if (ind.status === 'WARN') escalate('WARN', '인도비자 2주 이내 임박(' + ind.text + ')');
+	} else if (isTR) {
+		var tr = window.pm51EvalVisaField(pvRecord.trVisaExpDt, 14, refDate);
+		if (tr.status === 'EXPIRED' || tr.status === 'NONE' || tr.status === 'HOLD') escalate('ERR', '튀르키예비자 ' + (tr.text || '미등록/만료'));
+		else if (tr.status === 'WARN') escalate('WARN', '튀르키예비자 만료 임박(' + tr.text + ')');
+	}
+
+	if (level === 'OK') {
+		return { level: 'OK', label: '정상', detail: '여권(' + pp.text + ', ' + (pvRecord.passportNo || '-') + ') 및 비자 유효' };
+	}
+	return {
+		level: level,
+		label: level === 'ERR' ? '확인필요' : '임박',
+		detail: issues.join(' / ')
+	};
+};
+
+/*
  * AX5-Grid 공용 클립보드(Ctrl+C / Ctrl+V / Ctrl+X) 바인더 (PM5101P01 / PM5102P01 공용).
  * - colGroup의 editor 및 editor.disabled(item 컨텍스트)를 자동 존중해 화면별 잠금 정책과 100% 일치시킨다.
  * - 단일 셀 클릭 및 다중 셀 드래그 선택(selectedColumn), 엑셀 TSV 붙여넣기를 모두 지원한다.
