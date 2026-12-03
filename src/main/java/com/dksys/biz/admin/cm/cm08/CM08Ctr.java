@@ -51,6 +51,7 @@ import com.dksys.biz.admin.cm.cm25.service.CM25Svc;
 import com.dksys.biz.cmn.vo.PaginationInfo;
 import com.dksys.biz.config.RequestUtils;
 import com.dksys.biz.util.MessageUtils;
+import com.dksys.biz.util.VideoTranscodeUtil;
 
 @Controller
 @RequestMapping("/admin/cm/cm08")
@@ -61,6 +62,9 @@ public class CM08Ctr {
 	
 	@Autowired
 	MessageUtils messageUtils;
+
+	@Autowired
+	VideoTranscodeUtil videoTranscodeUtil;
 	
 	@Autowired
 	CM08Svc cm08Svc;
@@ -217,21 +221,23 @@ public class CM08Ctr {
             try{
 				String fileName = file.getName().substring(file.getName().indexOf("_") + 1); // 실제 파일명 추출
 				String extension = fileName.substring(fileName.lastIndexOf('.') + 1).toLowerCase(); // 확장자 추출
+				File streamFile = "mp4".equals(extension) ? videoTranscodeUtil.ensureWebCompatibleMp4(file) : file;
 
 				// Content-Type 및 Content-Disposition 설정
 				String contentType = "application/octet-stream";
 				String dispositionType = "attachment";
 
-				if (Arrays.asList("pdf", "jpg", "jpeg", "png", "heic").contains(extension)) {
+				if (Arrays.asList("pdf", "jpg", "jpeg", "jfif", "png", "heic", "mp4").contains(extension)) {
 			        if ("pdf".equals(extension)) contentType = "application/pdf";
-			        if ("jpg".equals(extension) || "jpeg".equals(extension)) contentType = "image/jpeg";
+			        if ("jpg".equals(extension) || "jpeg".equals(extension) || "jfif".equals(extension)) contentType = "image/jpeg";
 			        if ("png".equals(extension)) contentType = "image/png";
 			        if ("heic".equals(extension)) contentType = "image/heic";
+			        if ("mp4".equals(extension)) contentType = "video/mp4";
 			        dispositionType = "inline";
 			    } // 필요한 경우 다른 이미지 포맷 추가 가능
 
 				response.setContentType(contentType + "; charset=UTF-8");
-				response.setContentLengthLong(file.length());
+				response.setContentLengthLong(streamFile.length());
 				response.setHeader("Content-Disposition",
 						dispositionType + "; filename=\"" + java.net.URLEncoder.encode(fileName, "UTF-8").replaceAll("\\+", "%20") + "\"");
 				response.setHeader("X-Request-Id", reqId);
@@ -240,7 +246,7 @@ public class CM08Ctr {
                 FileInputStream fis = null;
                 
                 try {
-                    fis = new FileInputStream(file);
+                    fis = new FileInputStream(streamFile);
                     //FileCopyUtils 은  int로 응답하므로 대용량(2GB 초과)시 문제 발생
                     bytesSent = FileCopyUtils.copy(fis, out);
                     out.flush();
