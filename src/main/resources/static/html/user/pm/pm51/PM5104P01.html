@@ -770,6 +770,12 @@
 		return raw || '';
 	}
 
+	function formatDate8(raw) {
+		var d = String(raw || '').replace(/[^0-9]/g, '');
+		if (d.length >= 8) return d.substring(0, 4) + '-' + d.substring(4, 6) + '-' + d.substring(6, 8);
+		return $.trim(String(raw || ''));
+	}
+
 	function splitAirDtm(raw) {
 		var formatted = formatDtm12(raw);
 		var m = String(formatted || '').match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}):(\d{2}))?/);
@@ -796,64 +802,49 @@
 		var depKey = isOut ? 'outDepDtm' : 'inDepDtm';
 		var arrKey = isOut ? 'outArrDtm' : 'inArrDtm';
 		var depParts = splitAirDtm(row && row[depKey]);
-		var arrParts = splitAirDtm(row && row[arrKey]);
 		var todayStr = moment().format('YYYY-MM-DD');
-		var startDt = depParts.date || arrParts.date || todayStr;
-		var endDt = arrParts.date || depParts.date || startDt;
+		var initDt = depParts.date || todayStr;
 
+		$('#airLegTimeRow, #airLegClearBtn').remove();
 		DateRangePicker.open({
-			title: isOut ? '출발(출국) 구간 — 출발일시 ~ 도착일시' : '복귀(귀국) 구간 — 출발일시 ~ 도착일시',
+			title: isOut ? '출발(출국) 출발일자 선택' : '복귀(귀국) 출발일자 선택',
 			startLabel: '출발일자',
-			endLabel: '도착일자',
-			startDt: startDt,
-			endDt: endDt,
-			onApply: function(sd, ed) {
-				var stTime = ($('#airLegStartHour').val() || '00') + ':' + ($('#airLegStartMin').val() || '00');
-				var edTime = ($('#airLegEndHour').val() || '00') + ':' + ($('#airLegEndMin').val() || '00');
-				var fullDep = sd ? (sd + ' ' + stTime) : '';
-				var fullArr = ed ? (ed + ' ' + edTime) : '';
-				airPaxGrid.setValue(dindex, depKey, fullDep);
-				airPaxGrid.setValue(dindex, arrKey, fullArr);
+			startDt: initDt,
+			endDt: initDt,
+			singleMode: true,
+			onApply: function(sd) {
+				var dateVal = sd ? formatDate8(sd) : '';
+				airPaxGrid.setValue(dindex, depKey, dateVal);
+				airPaxGrid.setValue(dindex, arrKey, dateVal);
 				var item = (airPaxGrid.getList() || [])[dindex];
 				if (item) {
 					if (isOut) {
 						var outTxt = window.pm51FormatAirItinerary({
 							depPort: item.outDepPort, viaPort: item.outViaPort, arrPort: item.outArrPort,
-							depDtm: fullDep, arrDtm: fullArr
+							depDtm: dateVal, arrDtm: ''
 						});
 						if (outTxt) airPaxGrid.setValue(dindex, 'outItineraryTxt', outTxt);
 					} else {
 						var inTxt = window.pm51FormatAirItinerary({
 							depPort: item.inDepPort, viaPort: item.inViaPort, arrPort: item.inArrPort,
-							depDtm: fullDep, arrDtm: fullArr
+							depDtm: dateVal, arrDtm: ''
 						});
 						if (inTxt) airPaxGrid.setValue(dindex, 'inItineraryTxt', inTxt);
 					}
 				}
 				airPaxGrid.repaint();
+				if (isOut) renderAirPassportCrossCheckBanner();
 				$('#airLegTimeRow, #airLegClearBtn').remove();
+				$('#globalDRP .drp-col').eq(1).show();
+			},
+			onCancel: function() {
+				$('#airLegTimeRow, #airLegClearBtn').remove();
+				$('#globalDRP .drp-col').eq(1).show();
 			}
 		});
 
-		$('#airLegTimeRow, #airLegClearBtn').remove();
-		$('#globalDRP .drp-col').eq(1).show();
 		$('#globalDRP').css('z-index', 99999);
-		$('#globalDRP .drp-footer').before(
-			'<div id="airLegTimeRow" style="padding:10px 12px;border-top:1px solid #e2e8f0;background:#f8fafc;display:flex;align-items:center;justify-content:space-around;font-size:12px;">' +
-			'  <div style="display:inline-flex;align-items:center;gap:4px;">' +
-			'    <span style="font-weight:bold;color:#2d3748;margin-right:4px;">출발시각</span>' +
-			'    <select id="airLegStartHour" class="form-control input-sm" style="width:66px;height:28px;padding:2px 4px;font-size:12px;display:inline-block;background:#fff;">' + buildAirNumOptions(23, depParts.hour, '시') + '</select>' +
-			'    <select id="airLegStartMin" class="form-control input-sm" style="width:66px;height:28px;padding:2px 4px;font-size:12px;display:inline-block;background:#fff;">' + buildAirNumOptions(59, depParts.min, '분') + '</select>' +
-			'  </div>' +
-			'  <div style="width:1px;height:24px;background:#cbd5e0;"></div>' +
-			'  <div style="display:inline-flex;align-items:center;gap:4px;">' +
-			'    <span style="font-weight:bold;color:#2d3748;margin-right:4px;">도착시각</span>' +
-			'    <select id="airLegEndHour" class="form-control input-sm" style="width:66px;height:28px;padding:2px 4px;font-size:12px;display:inline-block;background:#fff;">' + buildAirNumOptions(23, arrParts.hour, '시') + '</select>' +
-			'    <select id="airLegEndMin" class="form-control input-sm" style="width:66px;height:28px;padding:2px 4px;font-size:12px;display:inline-block;background:#fff;">' + buildAirNumOptions(59, arrParts.min, '분') + '</select>' +
-			'  </div>' +
-			'</div>'
-		);
-
+		$('#globalDRP .drp-col').eq(1).hide();
 		$('#gDrpApply').before(
 			'<button type="button" id="airLegClearBtn" class="drp-btn-cancel" style="background:#e53e3e;border-color:#c53030;color:#fff;margin-right:8px;"><i class="fas fa-eraser"></i> 초기화</button>'
 		);
@@ -861,11 +852,14 @@
 			airPaxGrid.setValue(dindex, depKey, '');
 			airPaxGrid.setValue(dindex, arrKey, '');
 			airPaxGrid.repaint();
+			if (isOut) renderAirPassportCrossCheckBanner();
 			$('#airLegTimeRow, #airLegClearBtn').remove();
+			$('#globalDRP .drp-col').eq(1).show();
 			DateRangePicker.hide();
 		});
 		$('#gDrpCancel, #gDrpClose').off('click.airLegCleanup').on('click.airLegCleanup', function() {
 			$('#airLegTimeRow, #airLegClearBtn').remove();
+			$('#globalDRP .drp-col').eq(1).show();
 		});
 	}
 
@@ -986,10 +980,18 @@
 						airPaxGrid.setValue(dindex, 'inDepPort', item.outArrPort || '');
 						syncedReturnPort = true;
 					}
+					if (this.key === 'outDepDtm') {
+						var normOutDt = formatDate8(item.outDepDtm);
+						airPaxGrid.setValue(dindex, 'outArrDtm', normOutDt);
+						renderAirPassportCrossCheckBanner();
+					} else if (this.key === 'inDepDtm') {
+						var normInDt = formatDate8(item.inDepDtm);
+						airPaxGrid.setValue(dindex, 'inArrDtm', normInDt);
+					}
 					if (['outDepPort', 'outViaPort', 'outArrPort', 'outDepDtm', 'outArrDtm'].indexOf(this.key) > -1) {
 						var outTxt = window.pm51FormatAirItinerary({
 							depPort: item.outDepPort, viaPort: item.outViaPort, arrPort: item.outArrPort,
-							depDtm: item.outDepDtm, arrDtm: item.outArrDtm
+							depDtm: formatDate8(item.outDepDtm), arrDtm: ''
 						});
 						if (outTxt) airPaxGrid.setValue(dindex, 'outItineraryTxt', outTxt);
 					}
@@ -997,7 +999,7 @@
 						var updatedItem = (airPaxGrid.getList() || [])[dindex] || item;
 						var inTxt = window.pm51FormatAirItinerary({
 							depPort: updatedItem.inDepPort, viaPort: updatedItem.inViaPort, arrPort: updatedItem.inArrPort,
-							depDtm: updatedItem.inDepDtm, arrDtm: updatedItem.inArrDtm
+							depDtm: formatDate8(updatedItem.inDepDtm), arrDtm: ''
 						});
 						if (inTxt) airPaxGrid.setValue(dindex, 'inItineraryTxt', inTxt);
 					}
@@ -1030,8 +1032,8 @@
 					{ key: 'outDepPort', label: '출발지', width: 60, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } },
 					{ key: 'outViaPort', label: '경유지', width: 70, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } },
 					{ key: 'outArrPort', label: '도착지', width: 85, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } },
-					{ key: 'outDepDtm', label: '출발일시', width: 110, align: 'center', formatter: function() { return formatDtm12(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
-					{ key: 'outArrDtm', label: '도착일시', width: 110, align: 'center', formatter: function() { return formatDtm12(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
+					{ key: 'outDepDtm', label: '출발일자', width: 90, align: 'center', formatter: function() { return formatDate8(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
+					{ key: 'outArrDtm', label: '도착일시', width: 110, align: 'center', hidden: true, formatter: function() { return formatDate8(this.value); } },
 					{ key: 'outItineraryTxt', label: '출발 일정표기', width: 230, align: 'left', editor: { type: 'text', disabled: isAirItineraryLocked } }
 				]},
 				{ label: '복귀(귀국) 구간', columns: [
@@ -1039,8 +1041,8 @@
 					{ key: 'inDepPort', label: '출발지', width: 80, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } },
 					{ key: 'inViaPort', label: '경유지', width: 70, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } },
 					{ key: 'inArrPort', label: '도착지', width: 60, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } },
-					{ key: 'inDepDtm', label: '출발일시', width: 110, align: 'center', formatter: function() { return formatDtm12(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
-					{ key: 'inArrDtm', label: '도착일시', width: 110, align: 'center', formatter: function() { return formatDtm12(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
+					{ key: 'inDepDtm', label: '출발일자', width: 90, align: 'center', formatter: function() { return formatDate8(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
+					{ key: 'inArrDtm', label: '도착일시', width: 110, align: 'center', hidden: true, formatter: function() { return formatDate8(this.value); } },
 					{ key: 'inItineraryTxt', label: '복귀 일정표기', width: 230, align: 'left', editor: { type: 'text', disabled: isAirItineraryLocked } }
 				]}
 			]
@@ -1297,7 +1299,7 @@
 					if (hasOutKey && keys.indexOf('outItineraryTxt') === -1) {
 						var outTxt = window.pm51FormatAirItinerary({
 							depPort: item.outDepPort, viaPort: item.outViaPort, arrPort: item.outArrPort,
-							depDtm: item.outDepDtm, arrDtm: item.outArrDtm
+							depDtm: formatDate8(item.outDepDtm), arrDtm: ''
 						});
 						if (outTxt) grid.setValue(dindex, 'outItineraryTxt', outTxt);
 					}
@@ -1306,7 +1308,7 @@
 						var updatedItem = (grid.getList() || [])[dindex] || item;
 						var inTxt = window.pm51FormatAirItinerary({
 							depPort: updatedItem.inDepPort, viaPort: updatedItem.inViaPort, arrPort: updatedItem.inArrPort,
-							depDtm: updatedItem.inDepDtm, arrDtm: updatedItem.inArrDtm
+							depDtm: formatDate8(updatedItem.inDepDtm), arrDtm: ''
 						});
 						if (inTxt) grid.setValue(dindex, 'inItineraryTxt', inTxt);
 					}
@@ -1409,7 +1411,7 @@
 			}
 			if (key === 'outSrcYn') return val === 'Y' ? '외주' : '직원';
 			if (['outDepDtm', 'outArrDtm', 'inDepDtm', 'inArrDtm'].indexOf(key) > -1) {
-				return formatDtm12(val);
+				return formatDate8(val);
 			}
 			return String(val);
 		}
@@ -1866,8 +1868,8 @@
 
 		var paxRows = $.map(tripD01 || [], function(t, idx) {
 			var isOutSrc = (t.outSrcYn === 'Y' || t.outSrcYn === '외주' || t.deptNm === '외주' || String(t.userId || '').indexOf('OUTSRC') === 0);
-			var stDt = formatDtm12(t.tripStDtm);
-			var edDt = formatDtm12(t.tripEdDtm);
+			var stDt = formatDate8(t.tripStDtm);
+			var edDt = formatDate8(t.tripEdDtm);
 			return {
 				paxSeq: idx + 1,
 				travelerSeq: t.seq || (idx + 1),
@@ -1884,14 +1886,14 @@
 				outArrPort: nationNm,
 				outDepDtm: stDt,
 				outArrDtm: stDt,
-				outItineraryTxt: window.pm51FormatAirItinerary({ depPort: '부산', arrPort: nationNm, depDtm: stDt, arrDtm: stDt }),
+				outItineraryTxt: window.pm51FormatAirItinerary({ depPort: '부산', arrPort: nationNm, depDtm: stDt, arrDtm: '' }),
 				inAirlineCd: '',
 				inDepPort: nationNm,
 				inViaPort: '',
 				inArrPort: '부산',
 				inDepDtm: edDt,
 				inArrDtm: edDt,
-				inItineraryTxt: window.pm51FormatAirItinerary({ depPort: nationNm, arrPort: '부산', depDtm: edDt, arrDtm: edDt }),
+				inItineraryTxt: window.pm51FormatAirItinerary({ depPort: nationNm, arrPort: '부산', depDtm: edDt, arrDtm: '' }),
 				ticketNo: ''
 			};
 		});

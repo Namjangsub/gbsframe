@@ -170,8 +170,9 @@ public class Kakao10009MessageBuilder {
             webUrl = host + "/static/mobile/index.html?go=" + go + "&reqNo=" + todoNo;
             appGo = go + "&reqNo=" + todoNo;
         } else if ("PM5104".equals(todoDiv2CodeId)) {
-            // 항공권 관리대장은 모바일 화면이 없으므로 모바일/PC 모두 웹 화면으로 연결
-            webUrl = host + "/static/html/user/pm/pm51/PM5104M01.html";
+            // 항공권 관리대장은 모바일 화면이 없으므로 모바일/PC 모두 웹 화면으로 연결 (해당 요청건 모달 자동 실행용 airReqNo 포함)
+            webUrl = host + "/static/html/user/pm/pm51/PM5104M01.html"
+                    + (todoNo != null && NO_PATTERN.matcher(todoNo).matches() ? "?airReqNo=" + todoNo : "");
             appGo = "HOME";
         } else {
             webUrl = host + "/static/mobile/index.html";

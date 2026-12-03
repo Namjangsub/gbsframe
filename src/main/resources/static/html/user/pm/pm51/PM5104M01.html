@@ -601,6 +601,39 @@
 		});
 	}
 
+	function getAirDeepLinkParams() {
+		var result = { airReqNo: '', tripReqNo: '' };
+		try {
+			var params = new URLSearchParams(window.location.search || '');
+			result.airReqNo = $.trim(params.get('airReqNo') || params.get('reqNo') || '');
+			result.tripReqNo = $.trim(params.get('tripReqNo') || '');
+		} catch (e) {
+			var q = String(window.location.search || '').replace(/^\?/, '').split('&');
+			$.each(q, function(_, pair) {
+				var idx = pair.indexOf('=');
+				if (idx < 0) return;
+				var k = decodeURIComponent(pair.substring(0, idx));
+				var v = $.trim(decodeURIComponent(pair.substring(idx + 1)));
+				if ((k === 'airReqNo' || k === 'reqNo') && !result.airReqNo) result.airReqNo = v;
+				if (k === 'tripReqNo' && !result.tripReqNo) result.tripReqNo = v;
+			});
+		}
+		return result;
+	}
+
+	function clearAirDeepLinkUrl() {
+		try {
+			if (!window.history || !window.history.replaceState) return;
+			var params = new URLSearchParams(window.location.search || '');
+			params.delete('airReqNo');
+			params.delete('reqNo');
+			params.delete('tripReqNo');
+			var nextSearch = params.toString();
+			var nextUrl = window.location.pathname + (nextSearch ? ('?' + nextSearch) : '') + (window.location.hash || '');
+			window.history.replaceState(null, '', nextUrl);
+		} catch (e) {}
+	}
+
 	$(document).ready(function() {
 		mainDefaultLoad('생산관리', '항공권 관리대장');
 		if (typeof window.pm51CanManageAirTicketIssue === 'function' && window.pm51CanManageAirTicketIssue()) {
@@ -633,5 +666,14 @@
 
 		gridView.initView().setData(0);
 		$(window).on('resize', function() { resizeGrid((gridView.target.getList() || []).length); });
+
+		// 카카오톡 딥링크(?airReqNo=... 또는 ?reqNo=...)로 진입 시 해당 요청건 모달 자동 실행
+		var deepLink = getAirDeepLinkParams();
+		if (deepLink.airReqNo || deepLink.tripReqNo) {
+			clearAirDeepLinkUrl();
+			setTimeout(function() {
+				openAirModal(deepLink.airReqNo, deepLink.tripReqNo);
+			}, 150);
+		}
 	});
 </script>
