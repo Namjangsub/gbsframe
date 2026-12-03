@@ -191,7 +191,7 @@
 						<td>80,000</td>
 						<td>일반 480,000<br>급행 620,000</td>
 						<td>일반 : 121,000<br>급행 : 156,000<br>특급 : 196,000</td>
-						<td>180,000</td>
+						<td>240,000</td>
 						<td>단수 : 87,000<br>복수 : 260,000<br>(현금만가능)</td>
 					</tr>
 					<tr>
@@ -256,43 +256,25 @@
 	var pvAllowUnload = false;
 	var pvPrevExpFilter = '';
 
-	function buildGridSnapshot(list) {
-		var arr = [];
-		$.each(list || [], function(_, r) {
-			var item = {};
-			for (var i = 0; i < PV_EDIT_KEYS.length; i++) {
-				var k = PV_EDIT_KEYS[i];
-				item[k] = $.trim((r && r[k] !== undefined && r[k] !== null) ? String(r[k]) : '');
-			}
-			arr.push(item);
-		});
-		return JSON.stringify(arr);
-	}
-
-	function syncDirtyUi() {
-		var list = (gridView && gridView.target && gridView.target.getList) ? (gridView.target.getList() || []) : [];
-		pvGridDirty = (pvSavedGridSnapshot !== null && buildGridSnapshot(list) !== pvSavedGridSnapshot);
-		var currentMemo = $('#visaHandlerMemo').val() || '';
-		pvMemoDirty = (pvSavedMemo !== null && currentMemo !== pvSavedMemo);
-		$('#btnSavePassportVisa').toggleClass('pv-btn-dirty', pvGridDirty);
-	}
-
-	function hasUnsavedChanges() {
-		if (!pvGridDirty && !pvMemoDirty) {
-			syncDirtyUi();
+	function buildPassportRowSnapshot(r) {
+		var item = {};
+		for (var i = 0; i < PV_EDIT_KEYS.length; i++) {
+			var k = PV_EDIT_KEYS[i];
+			item[k] = $.trim((r && r[k] !== undefined && r[k] !== null) ? String(r[k]) : '');
 		}
-		return pvGridDirty || pvMemoDirty;
+		return JSON.stringify(item);
+	}
+
+	function isPassportRowChanged(r) {
+		if (!r) return false;
+		if (!r._origSnap) return true;
+		return buildPassportRowSnapshot(r) !== r._origSnap;
 	}
 
 	function buildGridSnapshot(list) {
 		var arr = [];
 		$.each(list || [], function(_, r) {
-			var item = {};
-			for (var i = 0; i < PV_EDIT_KEYS.length; i++) {
-				var k = PV_EDIT_KEYS[i];
-				item[k] = $.trim((r && r[k] !== undefined && r[k] !== null) ? String(r[k]) : '');
-			}
-			arr.push(item);
+			arr.push(buildPassportRowSnapshot(r));
 		});
 		return JSON.stringify(arr);
 	}
@@ -612,7 +594,11 @@
 			return na.localeCompare(nb, 'ko');
 		});
 		gridView.target.setData({ list: filtered, page: { totalElements: filtered.length } });
-		pvSavedGridSnapshot = buildGridSnapshot(gridView.target.getList() || []);
+		var renderedList = gridView.target.getList() || [];
+		$.each(renderedList, function(_, r) {
+			if (r) r._origSnap = buildPassportRowSnapshot(r);
+		});
+		pvSavedGridSnapshot = buildGridSnapshot(renderedList);
 		syncDirtyUi();
 		resizeGrid(filtered.length);
 	}
@@ -779,11 +765,15 @@
 	}
 
 	function savePassportVisaRows() {
+		if (document.activeElement && $(document.activeElement).closest('[data-ax5grid="passportVisaGrid"]').length) {
+			document.activeElement.blur();
+		}
 		var list = gridView.target.getList() || [];
 		if (list.length === 0) { alert('저장할 여권/비자 정보가 없습니다.'); return; }
 		var payload = [];
 		for (var i = 0; i < list.length; i++) {
 			var r = list[i];
+			if (!isPassportRowChanged(r)) continue;
 			if (!$.trim(r.userNm || '') && !$.trim(r.engNm || '')) continue;
 			var isOutSrcRow = !r.userId || String(r.userId).indexOf('PV_') === 0;
 			payload.push({
@@ -801,8 +791,8 @@
 				rmk: $.trim(r.rmk || '')
 			});
 		}
-		if (payload.length === 0) { alert('성명 또는 영문명이 입력된 행이 없습니다.'); return; }
-		if (!confirm('여권/비자 정보 ' + payload.length + '건을 저장하시겠습니까?')) return;
+		if (payload.length === 0) { alert('변경된 여권/비자 정보가 없습니다.'); return; }
+		if (!confirm('변경된 여권/비자 정보 ' + payload.length + '건을 저장하시겠습니까?')) return;
 		postAjax('/user/pm/pm51/savePassportVisaList', {
 			userId: jwt.userId,
 			pgmId: 'PM5105M01',
