@@ -53,6 +53,8 @@
 
 <!-- 도움말 팝업 -->
 <script src="/static/js/manualPopup.js"></script>
+<!-- SM11 공용 검색 헬퍼 -->
+<script src="/static/js/common/SM11Common.js"></script>
 
 </head>
 
@@ -286,17 +288,8 @@
 	     setData: function(_pageNo) {
 	    	 	gridView.initView();
 	   	    	var targetObj = this.target;
-				var paramObj = {};
-				$.each($('#main_area [data-search]'), function(idx, elem){
-					if( $(elem).attr("class") == "input_calendar" ) {
-						paramObj[$(elem).data("search")] = deleteHyphenStr($(elem).val());
-					} else {
-						paramObj[$(elem).data("search")] = $(elem).val();
-					}
-				});	
-				paramObj["pageNo"] = _pageNo + 1;
+				var paramObj = buildSm11SearchFormData(_pageNo + 1, { reqDtFrom: '#reqDtFrom_S', reqDtTo: '#reqDtTo_S' });
 				paramObj["userId"] = jwt.userId;
-				paramObj["searchValue"] = $("#searchValue_S").val();
 				postAjax("/user/sm/sm11/selectClntCrtrList", paramObj, null, function(data){
 					try {
 						let list = data.result;
@@ -467,21 +460,17 @@
 			if (inputValidation($('input[required]'))) {
 				let row = clntCtrtGridView.target.getList("selected")[0];
 				if (row == undefined) return;
-				var formData = {};
-				$.each($('[data-search]'), function(idx, elem){
-					formData[$(elem).data("search")] = $(elem).val();
-				});	
-				formData["reqDtFrom"]  = '20200101';  	// 해당건의 모든 계약내용 조회 $("#reqDtFrom_S").val().replace(/\-/g, '');
-				formData["reqDtTo"]   = '20991231';		//$("#reqDtTo_S").val().replace(/\-/g, '');
+				var formData = buildSm11SearchFormData(_pageNo + 1);
+				var ignoreDate = isOrdrsOrSalesCdSearch(formData["searchValue"]);
+				formData["reqDtFrom"]  = ignoreDate ? '' : '20200101';  	// 해당건의 모든 계약내용 조회 $("#reqDtFrom_S").val().replace(/\-/g, '');
+				formData["reqDtTo"]   = ignoreDate ? '' : '20991231';		//$("#reqDtTo_S").val().replace(/\-/g, '');
 				formData["deptId"]   = $("#deptId_S").val();
-				formData["pageNo"] = _pageNo + 1;
 				formData["recordCnt"] = 9999999;
 // 				formData["mngId"] = row.mngId;
 				formData["ordrsNo"] = row.ordrsNo;
 				formData["clntPjt"] = row.clntPjt;
 				
 				formData["ctrtApprovalNo"] = (row.ctrtApprovalNo ?? '').toString().trim() || 'BLANK'; //undefined 또는 null , ''(빈문자열) 이면 'BLANK'
-				formData["searchValue"] = $("#searchValue_S").val();
 				
 				postAjax("/user/sm/sm11/selectContractList", formData, null, function(data){
 					try {
@@ -707,17 +696,13 @@
 
 	// 엑셀다운로드
 	function excelDown() {
-		var formData = {};
-		$.each($('[data-search]'), function(idx, elem){
-			formData[$(elem).data("search")] = $(elem).val();
-		});	
-		formData["reqDtFrom"]  = '20200101';
-		formData["reqDtTo"]   = '20991231';
+		var formData = buildSm11SearchFormData(1);
+		var ignoreDate = isOrdrsOrSalesCdSearch(formData["searchValue"]);
+		formData["reqDtFrom"]  = ignoreDate ? '' : '20200101';
+		formData["reqDtTo"]   = ignoreDate ? '' : '20991231';
 		formData["deptId"]   = $("#deptId_S").val();
-		formData["pageNo"] = 1;
 		formData["userId"] = jwt.userId;
 		formData["recordCnt"] = 9999999;
-		formData["searchValue"] = $("#searchValue_S").val();
 		
 		postAjax("/user/sm/sm11/selectContractList", formData, null, function(data){
 	     	var list = data.result;
