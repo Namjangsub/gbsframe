@@ -232,6 +232,8 @@ public interface PM51Mapper {
 	// 개인별 여권/비자 관리 (PM5105)
 	List<Map<String, String>> selectPassportVisaList(Map<String, String> paramMap);
 
+	List<Map<String, String>> selectPassportVisaFiles(Map<String, String> paramMap);
+
 	int mergePassportVisa(Map<String, String> paramMap);
 
 	int deletePassportVisa(Map<String, String> paramMap);

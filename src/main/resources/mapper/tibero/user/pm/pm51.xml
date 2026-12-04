@@ -2426,6 +2426,9 @@
 		SELECT
 			P.USER_ID,
 			P.USER_NM,
+			SUBSTR(NVL(U.VIEW_DEPT_ID, U.DEPT_ID), 1, 5) AS DEPT_ID,
+			NVL(D.SORT_NO, 9999) AS DEPT_SORT_NO,
+			CASE WHEN U.ID IS NOT NULL THEN 'N' ELSE 'Y' END AS OUT_SRC_YN,
 			NVL(P.COMP_NM, NVL(D.DEPT_NM, '')) AS DEPT_NM,
 			P.COMP_NM,
 			NVL(L.LEVEL_NM, '') AS LEVEL_NM,
@@ -2446,7 +2449,7 @@
 			TO_CHAR(P.UDT_DTTM, 'YYYY-MM-DD HH24:MI') AS UDT_DTTM
 		  FROM TB_PM51P01 P
 		  LEFT OUTER JOIN TB_CM06M01 U ON U.ID = P.USER_ID
-		  LEFT OUTER JOIN TB_CM04M01 D ON D.DEPT_ID = SUBSTR(NVL(U.DEPT_ID, U.VIEW_DEPT_ID), 1, 5)
+		  LEFT OUTER JOIN TB_CM04M01 D ON D.DEPT_ID = SUBSTR(NVL(U.VIEW_DEPT_ID, U.DEPT_ID), 1, 5)
 		  LEFT OUTER JOIN TB_CM07M01 L ON L.LEVEL_CD = U.LEVEL_CD
 		 WHERE NVL(P.USE_YN, 'Y') = 'Y'
 		<if test="searchValue != null and searchValue != ''">
@@ -2462,7 +2465,13 @@
 		<if test="userId != null and userId != ''">
 		   AND P.USER_ID = #{userId}
 		</if>
-		 ORDER BY NVL(NULLIF(TRIM(NVL(P.COMP_NM, D.DEPT_NM)), ''), '힣') ASC, P.USER_NM ASC, P.USER_ID ASC
+		 ORDER BY
+		       CASE WHEN U.ID IS NOT NULL THEN 0 ELSE 1 END ASC,
+		       NVL(D.SORT_NO, 9999) ASC,
+		       NVL(SUBSTR(NVL(U.VIEW_DEPT_ID, U.DEPT_ID), 1, 5), 'ZZZZZ') ASC,
+		       NVL(NULLIF(TRIM(NVL(P.COMP_NM, D.DEPT_NM)), ''), '힣') ASC,
+		       P.USER_NM ASC,
+		       P.USER_ID ASC
 	</select>
 
 	<insert id="mergePassportVisa" parameterType="Map">
@@ -2518,5 +2527,15 @@
 		DELETE FROM TB_PM51P01
 		 WHERE USER_ID = #{userId}
 	</delete>
+
+	<select id="selectPassportVisaFiles" parameterType="Map" resultType="CamelMap">
+		SELECT TO_CHAR(FILE_KEY) AS FILE_KEY, FILE_TRGT_TYP, FILE_TRGT_KEY, FILE_NAME, CO_CD
+		  FROM TB_CM08M01
+		 WHERE FILE_TRGT_TYP IN ('PM5105_PP', 'PM5105_VISA')
+		 <if test="userId != null and userId != ''">
+		   AND FILE_TRGT_KEY = #{userId}
+		 </if>
+		 ORDER BY FILE_TRGT_KEY ASC, FILE_KEY ASC
+	</select>
 
 </mapper>

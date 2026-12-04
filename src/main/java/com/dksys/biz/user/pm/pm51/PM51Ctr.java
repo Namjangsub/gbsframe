@@ -6,6 +6,7 @@ import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.ModelMap;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -597,11 +598,72 @@ public class PM51Ctr {
 			model.addAttribute("resultCode", 200);
 			model.addAttribute("resultMessage", "여권/비자 정보 " + saved + "건이 저장되었습니다.");
 			model.addAttribute("savedCount", saved);
+			if (paramMap != null && paramMap.get("_savedUserIds") != null) {
+				model.addAttribute("savedUserIds", paramMap.get("_savedUserIds"));
+			}
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 500);
 			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
 		}
 		return "jsonView";
+	}
+
+	@PostMapping("/savePassportVisaImages")
+	public String savePassportVisaImages(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) {
+		try {
+			Map<String, Object> res = pm51Svc.savePassportVisaImages(paramMap, mRequest);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "여권/비자 이미지가 저장되었습니다.");
+			model.addAttribute("result", res);
+		} catch (Exception e) {
+			logger.error("여권/비자 이미지 저장 오류", e);
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage() != null ? e.getMessage() : messageUtils.getMessage("fail"));
+		}
+		return "jsonView";
+	}
+
+	@GetMapping("/viewPassportVisaImage")
+	public void viewPassportVisaImage(@RequestParam("fileKey") String fileKey,
+			@RequestParam(value = "userId", required = false) String userId,
+			javax.servlet.http.HttpServletResponse response) throws Exception {
+		try {
+			Map<String, String> info = pm51Svc.selectPassportVisaImageFile(fileKey, userId);
+			if (info == null || info.get("filePath") == null || info.get("fileName") == null) {
+				response.setStatus(javax.servlet.http.HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			String basePath = info.get("filePath");
+			String fName = info.get("fileName");
+			String saveName = fileKey.trim() + "_" + fName;
+			java.io.File target = new java.io.File(basePath, saveName);
+			if (!target.exists() || !target.isFile()) {
+				target = new java.io.File(basePath, fName);
+			}
+			if (!target.exists() || !target.isFile()) {
+				response.setStatus(javax.servlet.http.HttpServletResponse.SC_NOT_FOUND);
+				return;
+			}
+			String lower = fName.toLowerCase();
+			String contentType = "application/octet-stream";
+			if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) contentType = "image/jpeg";
+			else if (lower.endsWith(".png")) contentType = "image/png";
+			else if (lower.endsWith(".gif")) contentType = "image/gif";
+			else if (lower.endsWith(".webp")) contentType = "image/webp";
+			else if (lower.endsWith(".bmp")) contentType = "image/bmp";
+			else if (lower.endsWith(".heic") || lower.endsWith(".heif")) contentType = "image/heic";
+			response.setContentType(contentType);
+			response.setContentLengthLong(target.length());
+			response.setHeader("Cache-Control", "private, max-age=300");
+			try (java.io.InputStream in = new java.io.FileInputStream(target);
+					java.io.OutputStream out = response.getOutputStream()) {
+				org.springframework.util.StreamUtils.copy(in, out);
+				out.flush();
+			}
+		} catch (Exception e) {
+			logger.warn("여권/비자 이미지 조회 오류: fileKey={}, msg={}", fileKey, e.getMessage());
+			response.setStatus(javax.servlet.http.HttpServletResponse.SC_FORBIDDEN);
+		}
 	}
 
 	@PutMapping("/deletePassportVisa")

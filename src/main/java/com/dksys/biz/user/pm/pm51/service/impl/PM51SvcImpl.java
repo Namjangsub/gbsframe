@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 import com.dksys.biz.admin.cm.cm05.service.CM05Svc;
@@ -3705,27 +3706,16 @@ public class PM51SvcImpl implements PM51Svc {
 			throw new RuntimeException("탑승자 일정 정보가 없습니다.");
 		}
 
-		// 발권완료(AIRSTS03) 시 출발/도착 일정 및 발권 행 항공권번호 필수 검증
+		// 발권완료(AIRSTS03) 시 출발 일정 및 발권/항공료 내역 필수 검증
 		if ("AIRSTS03".equals(targetSts)) {
 			for (Map<String, String> pax : paxList) {
 				if (pax == null || !hasText(pax.get("userNm"))) continue;
 				if (!hasText(pax.get("outItineraryTxt")) && !hasText(pax.get("outDepDtm"))) {
-					throw new RuntimeException("[" + pax.get("userNm") + "] 출발 일정(출발일자/시간, 도착일자/시간)을 반드시 기록해 주세요.");
+					throw new RuntimeException("[" + pax.get("userNm") + "] 출발 일정(출발일자)을 반드시 기록해 주세요.");
 				}
 			}
 			if (costList == null || costList.isEmpty()) {
 				throw new RuntimeException("발권완료 처리 시 발권/항공료 내역을 1건 이상 입력해 주세요.");
-			}
-			if (!"AIRSTS03".equals(prevSts)) {
-				int rowNo = 1;
-				for (Map<String, String> cost : costList) {
-					if (cost == null) { rowNo++; continue; }
-					if (!hasText(cost.get("ticketNo"))) {
-						String label = hasText(cost.get("userNm")) ? cost.get("userNm") : (rowNo + "번 행");
-						throw new RuntimeException("[" + label + "] 항공권번호를 반드시 입력해 주세요.");
-					}
-					rowNo++;
-				}
 			}
 		}
 
@@ -3831,7 +3821,11 @@ public class PM51SvcImpl implements PM51Svc {
 		result.put("tripReqNo", existing.get("tripReqNo"));
 		result.put("issueNo", issueNo);
 		result.put("reqStsCd", targetSts);
-		result.put("notifyType", ("AIRSTS03".equals(targetSts) && !"AIRSTS03".equals(prevSts)) ? "ISSUE_DONE" : "NONE");
+		String sendAlertYn = hasText(paramMap.get("sendAlertYn")) ? paramMap.get("sendAlertYn").trim() : "";
+		boolean shouldSendAlert = "AIRSTS03".equals(targetSts)
+				&& ("Y".equalsIgnoreCase(sendAlertYn)
+					|| (!hasText(sendAlertYn) && !"AIRSTS03".equals(prevSts)));
+		result.put("notifyType", shouldSendAlert ? "ISSUE_DONE" : "NONE");
 		result.put("reqUserId", hasText(existing.get("reqUserId")) ? existing.get("reqUserId") : existing.get("creatId"));
 		result.put("handlerId", loginUserId);
 		result.put("reqTitle", hasText(existing.get("tripPurpose")) ? existing.get("tripPurpose") : existing.get("reqTitle"));
@@ -4249,7 +4243,49 @@ public class PM51SvcImpl implements PM51Svc {
 		if (!canManageAirTicketIssue(loginUserId)) {
 			throw new RuntimeException("여권/비자 관리는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 접근할 수 있습니다.");
 		}
-		return pm51Mapper.selectPassportVisaList(paramMap);
+		List<Map<String, String>> list = pm51Mapper.selectPassportVisaList(paramMap);
+		if (list == null || list.isEmpty()) {
+			return list;
+		}
+		List<Map<String, String>> fileRows = pm51Mapper.selectPassportVisaFiles(new HashMap<String, String>());
+		Map<String, Map<String, String>> ppFileMap = new HashMap<>();
+		Map<String, List<Map<String, String>>> visaFileMap = new HashMap<>();
+		if (fileRows != null) {
+			for (Map<String, String> f : fileRows) {
+				if (f == null) continue;
+				String typ = f.get("fileTrgtTyp");
+				String key = f.get("fileTrgtKey");
+				String fKey = f.get("fileKey");
+				if (!hasText(key) || !hasText(fKey)) continue;
+				Map<String, String> item = new HashMap<>();
+				item.put("fileKey", fKey);
+				item.put("fileName", hasText(f.get("fileName")) ? f.get("fileName") : "");
+				item.put("coCd", hasText(f.get("coCd")) ? f.get("coCd") : "GUN");
+				if ("PM5105_PP".equals(typ)) {
+					ppFileMap.put(key, item);
+				} else if ("PM5105_VISA".equals(typ)) {
+					List<Map<String, String>> vList = visaFileMap.get(key);
+					if (vList == null) {
+						vList = new ArrayList<>();
+						visaFileMap.put(key, vList);
+					}
+					vList.add(item);
+				}
+			}
+		}
+		Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+		for (Map<String, String> row : list) {
+			if (row == null) continue;
+			String uid = row.get("userId");
+			Map<String, String> pp = hasText(uid) ? ppFileMap.get(uid) : null;
+			// CamelMap.put은 SNAKE_CASE를 camelCase로 변환하므로 반드시 SNAKE_CASE 키로 put
+			row.put("PASSPORT_FILE_KEY", pp != null ? pp.get("fileKey") : "");
+			row.put("PASSPORT_FILE_NAME", pp != null ? pp.get("fileName") : "");
+			row.put("PASSPORT_FILE_CO_CD", pp != null ? pp.get("coCd") : "GUN");
+			List<Map<String, String>> vList = hasText(uid) ? visaFileMap.get(uid) : null;
+			row.put("VISA_FILES_JSON", vList != null && !vList.isEmpty() ? gson.toJson(vList) : "[]");
+		}
+		return list;
 	}
 
 	@Override
@@ -4273,9 +4309,11 @@ public class PM51SvcImpl implements PM51Svc {
 			throw new RuntimeException("저장할 여권/비자 행이 없습니다.");
 		}
 		int saved = 0;
+		List<Map<String, String>> savedUserIds = new ArrayList<>();
 		for (int i = 0; i < rows.size(); i++) {
 			Map<String, Object> row = rows.get(i);
 			if (row == null) continue;
+			String clientRowKey = row.get("clientRowKey") != null ? String.valueOf(row.get("clientRowKey")).trim() : "";
 			String userId = row.get("userId") != null ? String.valueOf(row.get("userId")).trim() : "";
 			String userNm = row.get("userNm") != null ? String.valueOf(row.get("userNm")).trim() : "";
 			String compNm = row.get("compNm") != null ? String.valueOf(row.get("compNm")).trim() : "";
@@ -4310,12 +4348,122 @@ public class PM51SvcImpl implements PM51Svc {
 			saveParam.put("loginUserId", hasText(loginUserId) ? loginUserId : "SYSTEM");
 			saveParam.put("pgmId", pgmId);
 			pm51Mapper.mergePassportVisa(saveParam);
+			Map<String, String> idMap = new HashMap<>();
+			idMap.put("clientRowKey", clientRowKey);
+			idMap.put("userId", userId);
+			savedUserIds.add(idMap);
 			saved++;
 		}
 		if (saved == 0) {
 			throw new RuntimeException("저장할 유효한 여권/비자 행(성명 또는 영문명 필수)이 없습니다.");
 		}
+		paramMap.put("_savedUserIds", savedUserIds);
 		return saved;
+	}
+
+	@Override
+	@Transactional(rollbackFor = Exception.class)
+	public Map<String, Object> savePassportVisaImages(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
+		String loginUserId = paramMap != null && hasText(paramMap.get("userId")) ? paramMap.get("userId").trim() : "";
+		if (!canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("여권/비자 이미지는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 저장할 수 있습니다.");
+		}
+		String targetUserId = paramMap != null && hasText(paramMap.get("targetUserId")) ? paramMap.get("targetUserId").trim() : "";
+		if (!hasText(targetUserId)) {
+			throw new RuntimeException("이미지를 저장할 대상 사용자 ID가 없습니다.");
+		}
+		String imgKind = paramMap != null && hasText(paramMap.get("imgKind")) ? paramMap.get("imgKind").trim().toUpperCase() : "";
+		if (!"PP".equals(imgKind) && !"VISA".equals(imgKind)) {
+			throw new RuntimeException("유효하지 않은 이미지 구분입니다.");
+		}
+		// Final Pre-Check: 대상 여권/비자 마스터 존재 확인
+		Map<String, String> chkParam = new HashMap<>();
+		chkParam.put("userId", targetUserId);
+		List<Map<String, String>> exists = pm51Mapper.selectPassportVisaList(chkParam);
+		if (exists == null || exists.isEmpty()) {
+			throw new RuntimeException("대상 여권/비자 정보가 존재하지 않습니다. 먼저 인적정보를 저장해 주세요.");
+		}
+
+		String fileTrgtTyp = "PP".equals(imgKind) ? "PM5105_PP" : "PM5105_VISA";
+		String replaceAllYn = paramMap.get("replaceAllYn");
+		boolean replaceAll = "PP".equals(imgKind) || "Y".equalsIgnoreCase(replaceAllYn);
+		String deleteKeysCsv = paramMap.get("deleteFileKeys");
+
+		List<Map<String, String>> existingFiles = pm51Mapper.selectPassportVisaFiles(chkParam);
+		Set<String> validExistingKeys = new HashSet<>();
+		if (existingFiles != null) {
+			for (Map<String, String> f : existingFiles) {
+				if (f == null || !fileTrgtTyp.equals(f.get("fileTrgtTyp"))) continue;
+				if (hasText(f.get("fileKey"))) {
+					validExistingKeys.add(f.get("fileKey").trim());
+				}
+			}
+		}
+
+		int deleted = 0;
+		if (replaceAll) {
+			for (String fk : validExistingKeys) {
+				cm08Svc.deleteFile(fk);
+				deleted++;
+			}
+		} else if (hasText(deleteKeysCsv)) {
+			String[] delArr = deleteKeysCsv.split(",");
+			for (String rawFk : delArr) {
+				String fk = rawFk != null ? rawFk.trim() : "";
+				if (hasText(fk) && validExistingKeys.contains(fk)) {
+					cm08Svc.deleteFile(fk);
+					deleted++;
+				}
+			}
+		}
+
+		int uploaded = 0;
+		List<MultipartFile> files = mRequest != null ? mRequest.getFiles("files") : null;
+		boolean hasFiles = false;
+		if (files != null) {
+			for (MultipartFile mf : files) {
+				if (mf != null && !mf.isEmpty()) {
+					hasFiles = true;
+					break;
+				}
+			}
+		}
+		if (hasFiles) {
+			Map<String, String> fileParam = new HashMap<>();
+			fileParam.put("fileTrgtTyp", fileTrgtTyp);
+			fileParam.put("fileTrgtKey", targetUserId);
+			fileParam.put("coCd", hasText(paramMap.get("coCd")) ? paramMap.get("coCd").trim() : "GUN");
+			fileParam.put("userId", loginUserId);
+			fileParam.put("comonCd", "FILETREE");
+			fileParam.put("pgmId", hasText(paramMap.get("pgmId")) ? paramMap.get("pgmId").trim() : "PM5105M01");
+			uploaded = cm08Svc.uploadFile(fileParam, mRequest);
+		}
+
+		Map<String, Object> res = new HashMap<>();
+		res.put("targetUserId", targetUserId);
+		res.put("imgKind", imgKind);
+		res.put("deleted", deleted);
+		res.put("uploaded", uploaded);
+		return res;
+	}
+
+	@Override
+	public Map<String, String> selectPassportVisaImageFile(String fileKey, String loginUserId) {
+		if (!canManageAirTicketIssue(loginUserId)) {
+			throw new RuntimeException("여권/비자 이미지는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 조회할 수 있습니다.");
+		}
+		if (!hasText(fileKey)) {
+			return null;
+		}
+		Map<String, String> info = cm08Svc.selectFileInfo(fileKey.trim());
+		if (info == null) {
+			return null;
+		}
+		String trgtTyp = info.get("fileTrgtTyp");
+		if (!"PM5105_PP".equals(trgtTyp) && !"PM5105_VISA".equals(trgtTyp)) {
+			throw new RuntimeException("여권/비자 이미지가 아닌 파일에는 접근할 수 없습니다.");
+		}
+		return info;
 	}
 
 	@Override
@@ -4334,6 +4482,15 @@ public class PM51SvcImpl implements PM51Svc {
 		List<Map<String, String>> exists = pm51Mapper.selectPassportVisaList(chkParam);
 		if (exists == null || exists.isEmpty()) {
 			throw new RuntimeException("이미 삭제되었거나 존재하지 않는 여권/비자 정보입니다.");
+		}
+		// 연계 여권/비자 이미지 CASCADE 삭제
+		List<Map<String, String>> existingFiles = pm51Mapper.selectPassportVisaFiles(chkParam);
+		if (existingFiles != null) {
+			for (Map<String, String> f : existingFiles) {
+				if (f != null && hasText(f.get("fileKey"))) {
+					cm08Svc.deleteFile(f.get("fileKey").trim());
+				}
+			}
 		}
 		return pm51Mapper.deletePassportVisa(chkParam);
 	}

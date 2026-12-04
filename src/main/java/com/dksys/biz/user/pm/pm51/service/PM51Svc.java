@@ -99,5 +99,9 @@ public interface PM51Svc {
 
 	int savePassportVisaList(Map<String, Object> paramMap) throws Exception;
 
+	Map<String, Object> savePassportVisaImages(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
+
+	Map<String, String> selectPassportVisaImageFile(String fileKey, String loginUserId);
+
 	int deletePassportVisa(Map<String, String> paramMap) throws Exception;
 }

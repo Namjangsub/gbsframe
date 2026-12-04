@@ -602,19 +602,32 @@ window.pm51EnrichAirCostRowStates = function(list, defaultStsCd) {
 	});
 	$.each(list || [], function(_, r) {
 		if (!r) return;
+		// 저장 전 신규 추가 행(_isDraft)은 임시저장/발권완료 저장 시 확정되므로 상태를 임의로 바꾸지 않음
+		if (r._isDraft) {
+			r._isRowCancelled = false;
+			r._isRowReissued = false;
+			r._displayStsCd = '';
+			r._displayStsNm = '작성중';
+			r.rowCancelPaxNms = '';
+			r.rowCancelRsn = '';
+			return;
+		}
 		var baseSts = r.reqStsCd || defaultStsCd || '';
 		var reqKey = (r.airReqNo || '') + '|' + (r.paxSeq || '');
 		var tNo = $.trim(r.ticketNo || '');
 		var hasSameTicketCancel = tNo ? !!cancelledTicketMap[reqKey + '|' + tNo] : !!cancelledPaxMap[reqKey];
-		var isRowCancelled = (baseSts === 'AIRSTS09')
-			|| (r.ticketDiv === 'CANCEL')
-			|| (r.ticketDiv !== 'CHANGE' && hasSameTicketCancel);
+		var isChangeRow = (r.ticketDiv === 'CHANGE');
+		var isRowCancelled = (r.ticketDiv === 'CANCEL')
+			|| (!isChangeRow && (baseSts === 'AIRSTS09' || hasSameTicketCancel));
 		// 재발행은 해당 탑승자에게 취소(CANCEL) 이력이 존재하고, 취소되지 않은 신규 발권완료 행일 때만 인정
 		var isRowReissued = !isRowCancelled && baseSts === 'AIRSTS03' && !!cancelledPaxMap[reqKey];
+		var displayStsCd = isRowCancelled
+			? 'AIRSTS09'
+			: (isChangeRow && baseSts === 'AIRSTS09' ? 'AIRSTS02' : baseSts);
 		r._isRowCancelled = isRowCancelled;
 		r._isRowReissued = isRowReissued;
-		r._displayStsCd = isRowCancelled ? 'AIRSTS09' : baseSts;
-		r._displayStsNm = isRowCancelled ? '취소' : (isRowReissued ? '재발행' : (r.reqStsNm || ''));
+		r._displayStsCd = displayStsCd;
+		r._displayStsNm = isRowCancelled ? '취소' : (isRowReissued ? '재발행' : (displayStsCd === 'AIRSTS02' && baseSts === 'AIRSTS09' ? '발권진행' : (r.reqStsNm || '')));
 		r.rowCancelPaxNms = isRowCancelled ? (r.cancelPaxNms || '') : '';
 		r.rowCancelRsn = isRowCancelled ? (r.cancelRsn || '') : '';
 	});
@@ -623,6 +636,9 @@ window.pm51EnrichAirCostRowStates = function(list, defaultStsCd) {
 
 window.pm51RenderAirCostRowStsBadge = function(item, allRows, defaultStsCd) {
 	if (!item) return '';
+	if (item._isDraft) {
+		return '<span class="label label-default" style="background:#999;">작성중</span>';
+	}
 	if (item._displayStsCd === undefined && Array.isArray(allRows)) {
 		window.pm51EnrichAirCostRowStates(allRows, defaultStsCd);
 	}
