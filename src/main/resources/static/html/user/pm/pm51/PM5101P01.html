@@ -885,6 +885,12 @@
 	var pm51ApprovalDebugLastSignature = '';
 	var PM51_TRIP_COND_OPTIONS = window.PM51_TRIP_COND_OPTIONS;
 	var activeTimeCallback = null;
+	// 시간 선택 팝업을 클릭 위치에 띄우기 위한 마지막 마우스 좌표(viewport 기준)
+	var pm51TimePopupMouse = { x: null, y: null };
+	$(document).off('mousedown.pm5101TimePos').on('mousedown.pm5101TimePos', function(e) {
+		pm51TimePopupMouse.x = e.clientX;
+		pm51TimePopupMouse.y = e.clientY;
+	});
 	var kakaoCnt = 0;
 	var kakaoErr = [];
 
@@ -3058,7 +3064,8 @@
 			}
 			$popForm.find('#tripDiv').val(master.tripDiv);
 			var $currCdEl = $popForm.find('#currCd');
-			$currCdEl.val(master.currCd || '');
+			// 국내 출장은 원화(CURR01)로 저장되지만 화면의 통화단위(외화1)는 '선택 안 함'으로 표시한다(원화 고정 열 사용)
+			$currCdEl.val((master.tripDiv === 'PM51DIV10' && master.currCd === 'CURR01') ? '' : (master.currCd || ''));
 			if (!$currCdEl.val()) $currCdEl.val(''); // 구 데이터('KRW' 등 옵션 미일치)는 '선택 안 함'으로 폴백
 			$popForm.find('#exrate').val(master.exrate || 1);
 			$popForm.find('#currCd2').val(master.currCd2 || '');
@@ -3588,7 +3595,7 @@
 			formData.append('payAmtUsd', payTotals.usd);
 			formData.append('payAmtUsd2', payTotals.usd2);
 			// 통화단위/통화단위2는 이제 자금집행담당자(지급처리 화면)가 선택하므로 지급 흐름에서도 함께 저장해야 한다.
-			formData.append('currCd', $popForm.find('#currCd').val());
+			formData.append('currCd', getPm51SaveCurrCd());
 			formData.append('exrate', normalizeExchangeNumber($popForm.find('#exrate').val()) || 1);
 			formData.append('currCd2', $popForm.find('#currCd2').val());
 			formData.append('exrate2', normalizeExchangeNumber($popForm.find('#exrate2').val()) || 1);
@@ -3623,7 +3630,7 @@
 			formData.append('clntPjtNm', $popForm.find('#clntPjtNm').val()); //고객사프로젝트명
 			formData.append('pmId', $popForm.find('#pmId').val()); //PM
 			formData.append('pmNm', $popForm.find('#pmNm').val()); //PM
-			formData.append('currCd', $popForm.find('#currCd').val()); //통화코드
+			formData.append('currCd', getPm51SaveCurrCd()); //통화코드(국내 출장 미선택 시 원화 CURR01)
 			formData.append('exrate', normalizeExchangeNumber($popForm.find('#exrate').val()) || 1); //환율
 			formData.append('currCd2', $popForm.find('#currCd2').val()); //통화코드2
 			formData.append('exrate2', normalizeExchangeNumber($popForm.find('#exrate2').val()) || 1); //환율2
@@ -5809,7 +5816,7 @@
 		function addPaymentRow(expItemCd, calcBasis, krwAmt, usdAmt, remark, usdAmt2) {
 			list.push({
 				expItemCd: expItemCd,
-				currCd: $('#currCd').val() || '', // 사용자가 선택한 외화 코드를 기본으로 저장 (미선택 시 빈 값)
+				currCd: getPm51SaveCurrCd(), // 사용자가 선택한 외화 코드 저장 (국내 출장 미선택 시 원화 CURR01)
 				calcBasis: calcBasis,
 				krwAmt: krwAmt,
 				usdAmt: usdAmt,
@@ -6080,6 +6087,14 @@
 	function normalizeExchangeNumber(value) {
 		var num = gPasFloatChk(value);
 		return num ? Number(num) : 0;
+	}
+
+	// 저장용 통화단위: 국내 출장(PM51DIV10)에서 통화단위가 '선택 안 함'이면 NULL 대신 원화(CURR01)로 저장
+	function getPm51SaveCurrCd() {
+		var $popForm = $('#popForm');
+		var currCd = $popForm.find('#currCd').val() || '';
+		if (!currCd && $popForm.find('#tripDiv').val() === 'PM51DIV10') return 'CURR01';
+		return currCd;
 	}
 
 	function applyCurrExrateFromSelect() {
@@ -6452,21 +6467,23 @@
 		activeTimeCallback = callback;
 		var $pop = $('#timeSelectPopup');
 
-		// 화면 정중앙 배치 계산
+		// 클릭한 마우스 위치 기준 배치(화면 밖으로 나가지 않게 보정), 좌표가 없으면 화면 정중앙
 		var winW = $(window).width();
 		var winH = $(window).height();
-		var popW = 280;
-		var popH = 140;
-		var leftPos = (winW - popW) / 2;
-		var topPos = (winH - popH) / 2;
-		if (topPos < 50) topPos = 50;
-
-		$pop.css({
-			position: 'fixed',
-			left: leftPos + 'px',
-			top: topPos + 'px',
-			zIndex: 999999
-		}).show();
+		$pop.css({ position: 'fixed', zIndex: 999999 }).show();
+		var popW = $pop.outerWidth() || 280;
+		var popH = $pop.outerHeight() || 140;
+		var leftPos, topPos;
+		if (pm51TimePopupMouse.x !== null && pm51TimePopupMouse.y !== null) {
+			leftPos = Math.max(10, Math.min(pm51TimePopupMouse.x, winW - popW - 10));
+			topPos = pm51TimePopupMouse.y + 8;
+			if (topPos + popH > winH - 10) topPos = pm51TimePopupMouse.y - popH - 8; // 아래 공간 부족 시 위로
+			topPos = Math.max(10, topPos);
+		} else {
+			leftPos = (winW - popW) / 2;
+			topPos = Math.max(50, (winH - popH) / 2);
+		}
+		$pop.css({ left: leftPos + 'px', top: topPos + 'px' });
 
 		// 모달 외부 클릭 시 자동 닫기 처리
 		$(document).off('mousedown.timeSelectPopup');
@@ -7027,7 +7044,7 @@
 			alert('출장신청서를 먼저 저장한 후 항공권을 신청해 주세요.');
 			return;
 		}
-		openSecondModal('/static/html/user/pm/pm51/PM5104P01.html', 1800, 860, '항공권 발권 신청 / 비용관리', {
+		openSecondModal('/static/html/user/pm/pm51/PM5104P01.html', 1500, 860, '항공권 발권 신청 / 비용관리', {
 			tripReqNo: tripReqNo,
 			pgmId: 'PM5104P01'
 		}, function() {
