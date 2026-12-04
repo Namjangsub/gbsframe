@@ -2435,6 +2435,7 @@
 				}
 				return row;
 			});
+			loadedCostRows = sortAirCostRowsByPaxAndLifecycle(loadedCostRows);
 			// 저장된 추가 비용 항목 중 0이 아닌 값이 있는 열 자동 복원
 			var detectedExtra = [];
 			$.each(AIR_EXTRA_COST_COLS, function(_, meta) {
@@ -2707,6 +2708,7 @@
 			copy.airlineCd = $.trim(c.airlineCd || '');
 			return copy;
 		});
+		costList = sortAirCostRowsByPaxAndLifecycle(costList);
 		fd.set('costArr', JSON.stringify(costList));
 		if (extra) {
 			$.each(extra, function(k, v) { fd.set(k, v); });
@@ -2902,6 +2904,36 @@
 		$root.find('#airCostRowCancelOverlay').hide();
 	};
 
+	function sortAirCostRowsByPaxAndLifecycle(rows) {
+		var list = $.map(rows || [], function(r, idx) {
+			return { row: r, idx: idx };
+		});
+		function getStageRank(r) {
+			if (!r) return 9;
+			var td = String(r.ticketDiv || 'NORMAL').toUpperCase();
+			var amt = parseAmtNum(r.amt);
+			var tAmt = parseAmtNum(r.ticketAmt);
+			if (td === 'CHANGE') return 3; // 재발행/변경
+			if (td === 'CANCEL') {
+				return (amt > 0 || tAmt > 0) ? 1 : 2; // 1: 원본 취소행(양수), 2: 취소 상계행(음수/0)
+			}
+			return 1; // 정상 원본
+		}
+		list.sort(function(a, b) {
+			var pa = Number(a.row && a.row.paxSeq);
+			var pb = Number(b.row && b.row.paxSeq);
+			var hasA = !isNaN(pa) && pa > 0;
+			var hasB = !isNaN(pb) && pb > 0;
+			if (hasA && hasB && pa !== pb) return pa - pb;
+			if (hasA !== hasB) return hasA ? -1 : 1;
+			var sa = getStageRank(a.row);
+			var sb = getStageRank(b.row);
+			if (sa !== sb) return sa - sb;
+			return a.idx - b.idx;
+		});
+		return $.map(list, function(x) { return x.row; });
+	}
+
 	window.submitAirCostRowCancelDialog = function() {
 		if (!airCanManageIssue || !airCostRowCancelTargets.length) return;
 		var cancelDt = $.trim($root.find('#airCostRowCancelDt').val() || '') || moment().format('YYYY-MM-DD');
@@ -2984,6 +3016,7 @@
 			processed = airCostRowCancelTargets.length;
 		}
 
+		newRows = sortAirCostRowsByPaxAndLifecycle(newRows);
 		window.closeAirCostRowCancelDialog();
 		rebuildAirCostGrid(newRows);
 	};

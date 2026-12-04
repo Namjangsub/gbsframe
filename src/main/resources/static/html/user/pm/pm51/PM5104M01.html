@@ -242,7 +242,6 @@
 			}},
 			{ key: 'issueNo', label: '발권번호', width: 80, align: 'center' },
 			{ key: 'userNm', label: '이름', width: 70, align: 'center' },
-			{ key: 'ticketNo', label: '항공권번호', width: 115, align: 'center' },
 			{ key: 'airlineCd', label: '항공사', width: 75, align: 'center' },
 			{ key: 'amt', label: '항공료', width: 90, align: 'right', formatter: 'money' },
 			{ key: 'feeAmt', label: '수수료', width: 80, align: 'right', formatter: 'money' }
@@ -265,18 +264,20 @@
 			{ key: 'itineraryTxt', label: '일정(출발일자,시간,도착일자,시간)', width: 320, align: 'left' },
 			{ key: 'nationNm', label: '지역', width: 70, align: 'center' },
 			{ key: 'clntNm', label: '업체', width: 80, align: 'center' },
+			{ key: 'clntPjtNm', label: '고객사PJT명', width: 120, align: 'left' },
 			{ key: 'tripTypeNm', label: '유형', width: 90, align: 'center' },
 			{ key: 'tripReqNo', label: '출장신청서번호', width: 120, align: 'center' },
 			{ key: 'airReqNo', label: '발권신청서번호', width: 125, align: 'center' },
 			{ key: 'rowCancelPaxNms', label: '취소대상자', width: 100, align: 'center' },
-			{ key: 'rowCancelRsn', label: '취소사유', width: 180, align: 'left' }
+			{ key: 'rowCancelRsn', label: '취소사유', width: 180, align: 'left' },
+			{ key: 'rmk', label: '비고', width: 240, align: 'left' }
 		);
 		return cols;
 	}
 
 	function buildLedgerFootSum(extraKeys) {
 		var foot = [
-			{ label: '합계', colspan: 6, align: 'center' },
+			{ label: '합계', colspan: 5, align: 'center' },
 			{ key: 'amt', collector: 'sum', formatter: 'money', align: 'right' },
 			{ key: 'feeAmt', collector: 'sum', formatter: 'money', align: 'right' }
 		];
@@ -286,7 +287,7 @@
 		});
 		foot.push(
 			{ key: 'totAmt', collector: 'sum', formatter: 'money', align: 'right' },
-			{ label: '', colspan: 16 }
+			{ label: '', colspan: 18 }
 		);
 		return [foot];
 	}
@@ -301,7 +302,7 @@
 				multipleSelect: false,
 				sortable: true,
 				showLineNumber: true,
-				frozenColumnIndex: 5,
+				frozenColumnIndex: 4,
 				header: { align: 'center', selector: false },
 				body: {
 					onClick: function() { this.self.select(this.dindex); },
@@ -562,36 +563,163 @@
 		if (list.length === 0) { alert('다운로드할 데이터가 없습니다.'); return; }
 		var workbook = new ExcelJS.Workbook();
 		var sheet = workbook.addWorksheet('항공권관리대장');
-		var headers = ['번호', '발행날짜', '이름', '항공권번호', '항공사', '항공료', '수수료'];
+
+		var colDefs = [
+			{ header: '요청날짜', align: 'center', minW: 12, maxW: 14 },
+			{ header: '상태', align: 'center', minW: 10, maxW: 14 },
+			{ header: '발권번호', align: 'center', minW: 12, maxW: 16 },
+			{ header: '이름', align: 'center', minW: 10, maxW: 14 },
+			{ header: '항공사', align: 'center', minW: 10, maxW: 16 },
+			{ header: '항공료', align: 'right', isAmt: true, minW: 12, maxW: 18 },
+			{ header: '수수료', align: 'right', isAmt: true, minW: 11, maxW: 16 }
+		];
 		$.each(activeLedgerExtraKeys, function(_, key) {
 			var meta = findLedgerExtraMeta(key);
-			if (meta) headers.push(meta.label);
+			if (meta) colDefs.push({ header: meta.label, align: 'right', isAmt: true, minW: 11, maxW: 16 });
 		});
-		headers.push('합계', '결제방법', 'Sales Code', '출장목적', '정상/변경', '제조/판관', '계정과목', '부문(기계/전기)', '출발/복귀', '일정(출발일자,시간,도착일자,시간)', '지역', '업체', '유형', '출장신청서번호', '발권신청서번호', '취소대상자', '취소사유');
+		colDefs = colDefs.concat([
+			{ header: '합계', align: 'right', isAmt: true, minW: 13, maxW: 18 },
+			{ header: '결제방법', align: 'center', minW: 10, maxW: 14 },
+			{ header: 'Sales Code', align: 'center', minW: 15, maxW: 22 },
+			{ header: '출장목적', align: 'left', wrap: true, minW: 20, maxW: 36 },
+			{ header: '정상/변경', align: 'center', minW: 10, maxW: 14 },
+			{ header: '제조/판관', align: 'center', minW: 10, maxW: 14 },
+			{ header: '계정과목', align: 'center', minW: 14, maxW: 22 },
+			{ header: '기계/전기', align: 'center', minW: 10, maxW: 14 },
+			{ header: '출발/복귀', align: 'center', minW: 10, maxW: 14 },
+			{ header: '일정(출발일자,시간,도착일자,시간)', align: 'left', wrap: true, minW: 28, maxW: 48 },
+			{ header: '지역', align: 'center', minW: 10, maxW: 16 },
+			{ header: '업체', align: 'center', minW: 12, maxW: 24 },
+			{ header: '고객사PJT명', align: 'left', minW: 15, maxW: 28 },
+			{ header: '유형', align: 'center', minW: 12, maxW: 18 },
+			{ header: '출장신청서번호', align: 'center', minW: 16, maxW: 20 },
+			{ header: '발권신청서번호', align: 'center', minW: 16, maxW: 20 },
+			{ header: '취소대상자', align: 'center', minW: 12, maxW: 20 },
+			{ header: '취소사유', align: 'left', wrap: true, minW: 16, maxW: 34 },
+			{ header: '비고', align: 'left', wrap: true, minW: 22, maxW: 48 }
+		]);
+
+		var headers = $.map(colDefs, function(c) { return c.header; });
 		sheet.addRow(headers);
+
+		var sumAmt = 0, sumFee = 0, sumTot = 0;
+		var sumExtra = {};
+		$.each(activeLedgerExtraKeys, function(_, key) { sumExtra[key] = 0; });
+
+		var allRowArrays = [headers];
 		$.each(list, function(_, r) {
-			var rowArr = [r.issueNo || '', r.issueDt || '', r.userNm || '', r.ticketNo || '', r.airlineCd || '', Number(r.amt || 0), Number(r.feeAmt || 0)];
+			var stsTxt = r.reqStsNm || '';
+			if (typeof window.pm51RenderAirCostRowStsBadge === 'function') {
+				var badgeHtml = window.pm51RenderAirCostRowStsBadge(r, null, '');
+				if (badgeHtml) stsTxt = $('<div>').html(badgeHtml).text() || stsTxt;
+			}
+			var amtVal = Number(r.amt || 0);
+			var feeVal = Number(r.feeAmt || 0);
+			sumAmt += amtVal;
+			sumFee += feeVal;
+			var rowArr = [r.issueDt || '', stsTxt, r.issueNo || '', r.userNm || '', r.airlineCd || '', amtVal, feeVal];
 			var extraSum = 0;
 			$.each(activeLedgerExtraKeys, function(_, key) {
 				var v = Number(r[key] || 0);
 				extraSum += v;
+				sumExtra[key] += v;
 				rowArr.push(v);
 			});
+			var totVal = Number(r.totAmt || (amtVal + feeVal + extraSum));
+			sumTot += totVal;
 			rowArr.push(
-				Number(r.totAmt || (Number(r.amt || 0) + Number(r.feeAmt || 0) + extraSum)),
+				totVal,
 				r.payMethodNm || '', r.repSalesCd || '', r.tripPurpose || '',
 				r.ticketDivNm || '', r.costTypeNm || '', r.acctSubjNm || '', r.partDivNm || '',
 				r.tripDirNm || '', r.itineraryTxt || '',
-				r.nationNm || '', r.clntNm || '', r.tripTypeNm || '', r.tripReqNo || '', r.airReqNo || '',
-				r.rowCancelPaxNms || '', r.rowCancelRsn || ''
+				r.nationNm || '', r.clntNm || '', r.clntPjtNm || '', r.tripTypeNm || '', r.tripReqNo || '', r.airReqNo || '',
+				r.rowCancelPaxNms || '', r.rowCancelRsn || '', r.rmk || ''
 			);
+			allRowArrays.push(rowArr);
 			sheet.addRow(rowArr);
 		});
-		sheet.getRow(1).font = { bold: true };
-		var amtColCount = 3 + activeLedgerExtraKeys.length;
-		for (var ci = 6; ci < 6 + amtColCount; ci++) {
-			sheet.getColumn(ci).numFmt = '#,##0';
+
+		var sumRowArr = ['합계', '', '', '', '', sumAmt, sumFee];
+		$.each(activeLedgerExtraKeys, function(_, key) { sumRowArr.push(sumExtra[key] || 0); });
+		sumRowArr.push(sumTot);
+		while (sumRowArr.length < headers.length) sumRowArr.push('');
+		allRowArrays.push(sumRowArr);
+		sheet.addRow(sumRowArr);
+
+		function calcDisplayWidth(val, isAmt) {
+			if (val === null || val === undefined) return 0;
+			var str = isAmt ? Number(val || 0).toLocaleString() : String(val);
+			var lines = str.split(/\r?\n/);
+			var best = 0;
+			for (var li = 0; li < lines.length; li++) {
+				var w = 0;
+				var line = lines[li];
+				for (var ch = 0; ch < line.length; ch++) {
+					w += (line.charCodeAt(ch) > 255) ? 2 : 1;
+				}
+				if (w > best) best = w;
+			}
+			return best;
 		}
+
+		var thinBorder = {
+			top: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+			left: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+			bottom: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+			right: { style: 'thin', color: { argb: 'FFD9D9D9' } }
+		};
+
+		for (var ci = 0; ci < colDefs.length; ci++) {
+			var def = colDefs[ci];
+			var maxW = calcDisplayWidth(def.header, false);
+			for (var ri = 1; ri < allRowArrays.length; ri++) {
+				var cw = calcDisplayWidth(allRowArrays[ri][ci], def.isAmt);
+				if (cw > maxW) maxW = cw;
+			}
+			var col = sheet.getColumn(ci + 1);
+			col.width = Math.min(def.maxW || 40, Math.max(def.minW || 10, maxW + 4));
+			if (def.isAmt) col.numFmt = '#,##0';
+		}
+
+		var lastRowNum = sheet.rowCount;
+		sheet.eachRow({ includeEmpty: true }, function(row, rowNumber) {
+			var isHeader = (rowNumber === 1);
+			var isTotal = (rowNumber === lastRowNum);
+			var maxLines = 1;
+			row.eachCell({ includeEmpty: true }, function(cell, colNumber) {
+				var def = colDefs[colNumber - 1] || {};
+				cell.font = {
+					name: '맑은 고딕',
+					size: 10,
+					bold: isHeader || isTotal,
+					color: { argb: 'FF222222' }
+				};
+				cell.alignment = {
+					horizontal: isHeader ? 'center' : (isTotal && colNumber === 1 ? 'center' : (def.align || 'left')),
+					vertical: 'middle',
+					wrapText: isHeader ? true : !!def.wrap
+				};
+				cell.border = thinBorder;
+				if (isHeader) {
+					cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF5' } };
+				} else if (isTotal) {
+					cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F6F9' } };
+				}
+				if (!isHeader && !isTotal && def.wrap && cell.value) {
+					var s = String(cell.value);
+					var parts = s.split(/\r?\n/);
+					var colW = Math.max(10, (sheet.getColumn(colNumber).width || 20) - 2);
+					var lineCnt = 0;
+					for (var pi = 0; pi < parts.length; pi++) {
+						var pw = calcDisplayWidth(parts[pi], false);
+						lineCnt += Math.max(1, Math.ceil(pw / colW));
+					}
+					if (lineCnt > maxLines) maxLines = lineCnt;
+				}
+			});
+			row.height = isHeader ? 24 : (isTotal ? 22 : Math.max(20, maxLines * 16 + 6));
+		});
+
 		workbook.xlsx.writeBuffer().then(function(buffer) {
 			var blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 			var a = document.createElement('a');
