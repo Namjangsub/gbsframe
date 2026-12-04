@@ -1491,7 +1491,7 @@
 			{ key: 'rmk', label: '비고', width: 460, align: 'left', multiLine: true, formatter: function() {
 				var raw = String(this.value == null ? '' : this.value);
 				var roAttr = airCanManageIssue ? '' : ' readonly';
-				var phAttr = airCanManageIssue ? ' placeholder="여러 줄 입력 가능 (Enter 줄바꿈)"' : '';
+				var phAttr = airCanManageIssue ? ' placeholder=""' : '';
 				return '<textarea class="air-cost-rmk-ta" data-dindex="' + this.dindex + '" rows="1" maxlength="2000"' + roAttr + phAttr + '>' + escPvHtml(raw) + '</textarea>';
 			}}
 		);
@@ -2911,12 +2911,22 @@
 			$root.find('#airCostRowCancelRsn').focus();
 			return;
 		}
+		syncAirCostRmkFromDom();
 		var mode = $root.find('input[name="airCostRowCancelMode"]:checked').val() || 'OFFSET';
 		var allRows = (airCostGrid && airCostGrid.getList) ? (airCostGrid.getList() || []) : [];
 		var targetIndexMap = {};
 		$.each(airCostRowCancelTargets, function(_, t) {
 			if (t && t.__index !== undefined) targetIndexMap[t.__index] = true;
 		});
+
+		function buildCancelRmkTag(srcRow) {
+			var targetNm = findAirPaxNameBySeq(srcRow && srcRow.paxSeq, srcRow && srcRow.userNm) || '미지정';
+			var origAmtVal = parseAmtNum(srcRow && srcRow.amt);
+			var origFeeVal = parseAmtNum(srcRow && srcRow.feeAmt);
+			return '[취소 ' + cancelDt + ', ' + targetNm
+				+ ', 항공료:' + origAmtVal.toLocaleString() + '원'
+				+ ', 수수료:' + origFeeVal.toLocaleString() + '원] ' + cancelRsn;
+		}
 
 		var newRows = $.map(allRows, function(r, idx) {
 			var copy = $.extend({}, r);
@@ -2928,7 +2938,7 @@
 					copy.costDiv = 'AIRCOST04';
 					copy.issueDt = cancelDt;
 					var prevRmk = $.trim(copy.rmk || '');
-					var tag = '[취소 ' + cancelDt + '] ' + cancelRsn;
+					var tag = buildCancelRmkTag(copy);
 					copy.rmk = prevRmk ? (prevRmk + '\n' + tag) : tag;
 				}
 			}
@@ -2963,7 +2973,7 @@
 					costType: src.costType || 'MFG',
 					acctSubjCd: src.acctSubjCd || guessAcctSubjByTripType($form.find('#tripTypeNm').val()),
 					tripDir: src.tripDir || 'RT',
-					rmk: '[취소 ' + cancelDt + '] ' + cancelRsn
+					rmk: buildCancelRmkTag(src)
 				}));
 				processed++;
 			});
