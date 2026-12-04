@@ -755,6 +755,10 @@
 
 		// 팝오버 표출 (PM0810M01과 100% 동일 로직: e 수신 및 positionPopover 적용)
 		show: function($triggerEl, opt, e) {
+			if (typeof isGlobalTooltipEnabled === 'function' && !isGlobalTooltipEnabled()) {
+				PM07Annual.Popover.hideImmediately();
+				return;
+			}
 			if (POPOVER_TIMER) {
 				clearTimeout(POPOVER_TIMER);
 				POPOVER_TIMER = null;

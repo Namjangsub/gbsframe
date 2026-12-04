@@ -5678,6 +5678,7 @@ function initTopFlowBar() {
 	var ctx = getFlowContext();
 	$('#topProcessFlowBar').css('display', 'inline-flex');
 	updateTopFlowBarUI(ctx);
+	initGlobalTooltipToggle();
 
 	$(window).off('storage.topFlowBar').on('storage.topFlowBar', function(e) {
 		var evt = e.originalEvent || e;
@@ -5695,6 +5696,100 @@ function initTopFlowBar() {
 		updateTopFlowBarUI(nextCtx);
 	});
 }
+
+var GBS_TOOLTIP_SELECTORS = [
+	'.issue-row-popover',
+	'.pm07-common-popover', '#pm07CommonVacationPopover',
+	'.bm19-info-popover', '#bm19InfoPopover',
+	'.wb-issue-popover', '#wbIssuePopover', '#cm11IssuePopover',
+	'.wb22-issue-popover', '#wb22IssuePopover',
+	'.wb-schedule-popover', '#wbSchedulePopover',
+	'.bar-tooltip', '#barTooltip',
+	'.gantt-tooltip', '#ganttTooltip',
+	'#tip.tooltip',
+	'.memo-history-popover', '#memoHistoryPopover',
+	'.remark-history-popover', '#remarkHistoryPopover',
+	'.cr0202p01-info-popover', '#cr0202p01InfoPopover',
+	'.cr0202p02-info-popover', '#cr0202p02InfoPopover',
+	'#cr02BadgePopover',
+	'.vacation-info-popover', '#vacationInfoPopover', '#dayInfoPopover',
+	'.cal-tooltip', '#calTooltip',
+	'.pm5104-pv-popover', '#pm5104PvPopover',
+	'#salesCdHoverTip', '#node-tooltip',
+	'.ui-tooltip', '.popover[role="tooltip"]', '.tooltip.in', '.tooltip.show',
+	'.gbs-tooltip-el', '[data-gbs-tooltip="Y"]'
+].join(', ');
+
+function getGlobalTooltipStorageKey() {
+	var userId = (typeof jwt !== 'undefined' && jwt && jwt.userId) ? jwt.userId : 'USER';
+	return 'GBS_TOOLTIP_ENABLED_' + userId;
+}
+
+function isGlobalTooltipEnabled() {
+	try {
+		var saved = localStorage.getItem(getGlobalTooltipStorageKey());
+		return saved === 'Y';
+	} catch (e) {
+		return false;
+	}
+}
+
+function ensureGlobalTooltipToggleStyle() {
+	if (typeof document === 'undefined' || !document.head) return;
+	if (document.getElementById('gbsGlobalTooltipToggleStyle')) return;
+	var scopedSelectors = GBS_TOOLTIP_SELECTORS.split(',').map(function(s) {
+		var trimmed = s.trim();
+		return 'html.gbs-tooltip-disabled ' + trimmed + ', body.gbs-tooltip-disabled ' + trimmed;
+	}).join(', ');
+	var style = document.createElement('style');
+	style.id = 'gbsGlobalTooltipToggleStyle';
+	style.type = 'text/css';
+	style.textContent = scopedSelectors + ' { display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }';
+	document.head.appendChild(style);
+}
+
+function applyGlobalTooltipState(enabled) {
+	var isOn = (enabled !== undefined) ? !!enabled : isGlobalTooltipEnabled();
+	ensureGlobalTooltipToggleStyle();
+	try {
+		if (document.documentElement) {
+			document.documentElement.classList.toggle('gbs-tooltip-disabled', !isOn);
+		}
+		if (document.body) {
+			document.body.classList.toggle('gbs-tooltip-disabled', !isOn);
+		}
+	} catch (e) {}
+	var $chk = $('#topTooltipToggleChk');
+	if ($chk.length && $chk.prop('checked') !== isOn) {
+		$chk.prop('checked', isOn);
+	}
+	if (!isOn) {
+		try {
+			$(GBS_TOOLTIP_SELECTORS).hide();
+		} catch (e) {}
+	}
+}
+
+function setGlobalTooltipEnabled(enabled) {
+	var isOn = !!enabled;
+	try {
+		localStorage.setItem(getGlobalTooltipStorageKey(), isOn ? 'Y' : 'N');
+	} catch (e) {}
+	applyGlobalTooltipState(isOn);
+}
+
+function initGlobalTooltipToggle() {
+	applyGlobalTooltipState(isGlobalTooltipEnabled());
+	$(window).off('storage.gbsTooltipToggle').on('storage.gbsTooltipToggle', function(e) {
+		var evt = e.originalEvent || e;
+		if (!evt || evt.key !== getGlobalTooltipStorageKey()) return;
+		applyGlobalTooltipState(evt.newValue === 'Y');
+	});
+}
+
+$(function() {
+	initGlobalTooltipToggle();
+});
 
 function applyFlowContext(callback, options) {
 	var opts = options || {};

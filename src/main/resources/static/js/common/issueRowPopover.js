@@ -833,6 +833,10 @@
 		}
 
 		function showPopover(e, dindex) {
+			if (typeof isGlobalTooltipEnabled === "function" && !isGlobalTooltipEnabled()) {
+				hidePopover();
+				return;
+			}
 			if (dindex === undefined || dindex === null || dindex === "") return;
 			var gv = (typeof getGridView === "function") ? getGridView() : null;
 			if (!gv || !gv.target || !gv.target.list) return;
