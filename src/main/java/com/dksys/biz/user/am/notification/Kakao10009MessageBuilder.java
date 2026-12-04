@@ -152,6 +152,8 @@ public class Kakao10009MessageBuilder {
             case "TODODIV2060":
             case "TODODIV2090":
                 return "WB24";
+            case "SV01":
+                return "SV01";
             default:
                 return null;
         }
@@ -164,25 +166,41 @@ public class Kakao10009MessageBuilder {
     public List<Map<String, Object>> buildButtons(String todoNo, String todoDiv2CodeId) {
         String host = mobileBaseUrl.replaceFirst("^https?://", "");
         String go = goOf(todoDiv2CodeId);
-        String webUrl;
+        String webUrlMobile;
+        String webUrlPc;
         String appGo;
-        if (go != null && todoNo != null && NO_PATTERN.matcher(todoNo).matches()) {
-            webUrl = host + "/static/mobile/index.html?go=" + go + "&reqNo=" + todoNo;
+        boolean validTodoNo = todoNo != null && NO_PATTERN.matcher(todoNo).matches();
+        if ("SV01".equals(todoDiv2CodeId)) {
+            // 설문처리: PC는 전용 링크 진입 페이지(SV0101Link.html), 모바일 웹·앱은 mobile/index.html -> approvalLink.html -> SV0101M01_M.html 직행
+            String idParam = validTodoNo ? "surveyId=" + todoNo + "&" : "";
+            webUrlPc = host + "/static/html/user/sv/sv01/SV0101Link.html?" + idParam + "ch=PC";
+            if (validTodoNo) {
+                webUrlMobile = host + "/static/mobile/index.html?go=SV01&reqNo=" + todoNo;
+                appGo = "SV01&reqNo=" + todoNo;
+            } else {
+                webUrlMobile = host + "/static/html/user/sv/sv01/SV0101Link.html?ch=MOBILE";
+                appGo = "HOME";
+            }
+        } else if (go != null && validTodoNo) {
+            webUrlMobile = host + "/static/mobile/index.html?go=" + go + "&reqNo=" + todoNo;
+            webUrlPc = webUrlMobile;
             appGo = go + "&reqNo=" + todoNo;
         } else if ("PM5104".equals(todoDiv2CodeId)) {
             // 항공권 관리대장은 모바일 화면이 없으므로 모바일/PC 모두 웹 화면으로 연결 (해당 요청건 모달 자동 실행용 airReqNo 포함)
-            webUrl = host + "/static/html/user/pm/pm51/PM5104M01.html"
-                    + (todoNo != null && NO_PATTERN.matcher(todoNo).matches() ? "?airReqNo=" + todoNo : "");
+            webUrlMobile = host + "/static/html/user/pm/pm51/PM5104M01.html"
+                    + (validTodoNo ? "?airReqNo=" + todoNo : "");
+            webUrlPc = webUrlMobile;
             appGo = "HOME";
         } else {
-            webUrl = host + "/static/mobile/index.html";
+            webUrlMobile = host + "/static/mobile/index.html";
+            webUrlPc = webUrlMobile;
             appGo = "HOME";
         }
         Map<String, Object> wl = new HashMap<>();
         wl.put("name", "통합시스템 바로가기");
         wl.put("type", "WL");
-        wl.put("url_mobile", "https://" + webUrl);
-        wl.put("url_pc", "https://" + webUrl);
+        wl.put("url_mobile", "https://" + webUrlMobile);
+        wl.put("url_pc", "https://" + webUrlPc);
 
         Map<String, Object> al = new HashMap<>();
         al.put("name", "건양ERP 결재하기");

@@ -3962,7 +3962,8 @@ var KAKAO_APPROVAL_GO_BY_DIV2 = {
 	TODODIV2020: "QM0101",
 	TODODIV2030: "QM0102",
 	TODODIV2060: "WB24",
-	TODODIV2090: "WB24"
+	TODODIV2090: "WB24",
+	SV01: "SV01"
 };
 
 function buildKakaoTodoTexts(param, sendObj, userNm) {
@@ -5714,7 +5715,6 @@ var GBS_TOOLTIP_SELECTORS = [
 	'#cr02BadgePopover',
 	'.vacation-info-popover', '#vacationInfoPopover', '#dayInfoPopover',
 	'.cal-tooltip', '#calTooltip',
-	'.pm5104-pv-popover', '#pm5104PvPopover',
 	'#salesCdHoverTip', '#node-tooltip',
 	'.ui-tooltip', '.popover[role="tooltip"]', '.tooltip.in', '.tooltip.show',
 	'.gbs-tooltip-el', '[data-gbs-tooltip="Y"]'
