@@ -47,6 +47,12 @@ public class SV01SvcImpl implements SV01Svc {
     private static final Set<String> VALID_SCALE_SET = new HashSet<>(
             Arrays.asList("1", "2", "3", "4", "5", "NA"));
 
+    private static final Set<String> VALID_WEEKLY_CHG_SET = new HashSet<>(
+            Arrays.asList("SAVE5H", "SAVE2_5H", "SAVE1_2H", "SAVE_LT1H", "SAME", "UP", "NA"));
+
+    private static final Set<String> VALID_FOLLOWUP_SET = new HashSet<>(
+            Arrays.asList("DIRECT", "MSG", "NONE"));
+
     private static final Set<String> EXCLUDED_DEPT_SET = new HashSet<>(
             Arrays.asList(
                     "조리실", "내무", "국내영업", "해외영업",
@@ -113,6 +119,8 @@ public class SV01SvcImpl implements SV01Svc {
             targetModeYn = targetCnt > 0 ? "Y" : "N";
             if (!userId.isEmpty()) {
                 queryParam.put("userId", userId);
+                Map<String, Object> userProfile = sv01Mapper.selectSurveyUserProfile(queryParam);
+                result.put("userProfile", userProfile);
                 int partCnt = sv01Mapper.selectParticipateCount(queryParam);
                 participatedYn = partCnt > 0 ? "Y" : "N";
                 if (targetCnt > 0) {
@@ -200,7 +208,31 @@ public class SV01SvcImpl implements SV01Svc {
         }
 
         // [Final Pre-Check 3] 서버 측 필수 문항 및 분기 로직 검증
-        String q1Dept = defaultIfEmpty(str(paramMap.get("q1Dept")), "NO_RESP");
+        String anonYn = "Y".equals(str(surveyInfo.get("anonYn"))) ? "Y" : "N";
+        String aiSecYn = "Y".equals(str(surveyInfo.get("aiSecYn"))) ? "Y" : "N";
+        boolean isAnon = "Y".equals(anonYn);
+        boolean includeAiSec = "Y".equals(aiSecYn);
+
+        String respUserId = "";
+        String respUserNm = "";
+        String respDeptId = "";
+        String respDeptNm = "";
+        String respLevelNm = "";
+        if (!isAnon) {
+            Map<String, Object> prof = sv01Mapper.selectSurveyUserProfile(checkParam);
+            respUserId = userId;
+            if (prof != null) {
+                respUserNm = str(prof.get("userNm"));
+                respDeptId = str(prof.get("deptId"));
+                respDeptNm = str(prof.get("deptNm"));
+                respLevelNm = str(prof.get("levelNm"));
+            }
+            if (respUserNm.isEmpty()) {
+                respUserNm = userId;
+            }
+        }
+
+        String q1Dept = defaultIfEmpty(str(paramMap.get("q1Dept")), !isAnon && !respDeptNm.isEmpty() ? respDeptNm : "NO_RESP");
         String q1DeptEtc = "ETC".equals(q1Dept) ? str(paramMap.get("q1DeptEtc")) : "";
         if ("ETC".equals(q1Dept) && q1DeptEtc.isEmpty()) {
             throw new IllegalArgumentException("Q1 소속 부서의 [기타] 내용을 입력해 주세요.");
@@ -231,12 +263,15 @@ public class SV01SvcImpl implements SV01Svc {
         String q8ReasonsEtc = needQ8 ? str(paramMap.get("q8ReasonsEtc")) : "";
 
         String q9TimeChg = isNever ? "" : str(paramMap.get("q9TimeChg"));
+        String q9MainTask = isNever ? "" : str(paramMap.get("q9MainTask"));
+        String q9WeeklyChg = isNever ? "" : str(paramMap.get("q9WeeklyChg"));
         String q101 = isNever ? "" : str(paramMap.get("q101"));
         String q102 = isNever ? "" : str(paramMap.get("q102"));
         String q103 = isNever ? "" : str(paramMap.get("q103"));
         String q104 = isNever ? "" : str(paramMap.get("q104"));
         String q105 = isNever ? "" : str(paramMap.get("q105"));
         String q106 = isNever ? "" : str(paramMap.get("q106"));
+        String q11BeforeTxt = isNever ? "" : str(paramMap.get("q11BeforeTxt"));
         String q11ChangeTxt = isNever ? "" : str(paramMap.get("q11ChangeTxt"));
 
         String q121 = isNever ? "" : str(paramMap.get("q121"));
@@ -277,6 +312,9 @@ public class SV01SvcImpl implements SV01Svc {
             }
             if (q9TimeChg.isEmpty()) {
                 throw new IllegalArgumentException("Q9(업무 처리 시간 변화)를 선택해 주세요.");
+            }
+            if (!VALID_WEEKLY_CHG_SET.contains(q9WeeklyChg)) {
+                throw new IllegalArgumentException("Q9-1(대표 업무 주간 소요 시간 변화)을 선택해 주세요.");
             }
             validateScale("Q10-1", q101);
             validateScale("Q10-2", q102);
@@ -352,40 +390,49 @@ public class SV01SvcImpl implements SV01Svc {
             }
         }
 
-        // 생성형 AI · RAG 챗봇 문항 검증 (전 직원 공통 응답)
-        String qAiRagFuncs = str(paramMap.get("qAiRagFuncs"));
-        String qAiRagFuncsEtc = str(paramMap.get("qAiRagFuncsEtc"));
-        String qAiEmbedDocs = str(paramMap.get("qAiEmbedDocs"));
-        String qAiEmbedDocsEtc = str(paramMap.get("qAiEmbedDocsEtc"));
-        String qAiNewSvcTxt = str(paramMap.get("qAiNewSvcTxt"));
-        String qAiConcernTxt = str(paramMap.get("qAiConcernTxt"));
         String q16AddFuncTxt = str(paramMap.get("q16AddFuncTxt"));
+        String q16TargetMenu = str(paramMap.get("q16TargetMenu"));
+        String q16FollowupYn = isAnon ? "" : str(paramMap.get("q16FollowupYn"));
         String q17FreeTxt = str(paramMap.get("q17FreeTxt"));
 
-        if (qAiRagFuncs.isEmpty()) {
-            throw new IllegalArgumentException("Q17(생성형 AI RAG 챗봇에서 바라는 기능)을 선택해 주세요. (최대 3개)");
-        }
-        List<String> aiRagItems = splitPipe(qAiRagFuncs);
-        if (aiRagItems.size() > 3) {
-            throw new IllegalArgumentException("Q17(생성형 AI RAG 챗봇에서 바라는 기능)은 최대 3개까지만 선택할 수 있습니다.");
-        }
-        if (aiRagItems.contains("ETC")) {
-            if (qAiRagFuncsEtc.isEmpty()) {
-                throw new IllegalArgumentException("Q17 [기타] 희망 기능을 입력해 주세요.");
-            }
-        } else {
-            qAiRagFuncsEtc = "";
+        if (!isAnon && !VALID_FOLLOWUP_SET.contains(q16FollowupYn)) {
+            throw new IllegalArgumentException("Q16-1(전산실 후속 협의 의향)을 선택해 주세요.");
         }
 
-        if (qAiEmbedDocs.isEmpty()) {
-            throw new IllegalArgumentException("Q18(RAG 챗봇에 우선 임베딩되었으면 하는 사내 자료)을 선택해 주세요.");
-        }
-        if (splitPipe(qAiEmbedDocs).contains("ETC")) {
-            if (qAiEmbedDocsEtc.isEmpty()) {
-                throw new IllegalArgumentException("Q18 [기타] 희망 사내 자료를 입력해 주세요.");
+        // 생성형 AI · RAG 챗봇 문항 검증 (AI_SEC_YN = 'Y' 인 설문에만 적용)
+        String qAiRagFuncs = includeAiSec ? str(paramMap.get("qAiRagFuncs")) : "";
+        String qAiRagFuncsEtc = includeAiSec ? str(paramMap.get("qAiRagFuncsEtc")) : "";
+        String qAiEmbedDocs = includeAiSec ? str(paramMap.get("qAiEmbedDocs")) : "";
+        String qAiEmbedDocsEtc = includeAiSec ? str(paramMap.get("qAiEmbedDocsEtc")) : "";
+        String qAiNewSvcTxt = includeAiSec ? str(paramMap.get("qAiNewSvcTxt")) : "";
+        String qAiConcernTxt = includeAiSec ? str(paramMap.get("qAiConcernTxt")) : "";
+
+        if (includeAiSec) {
+            if (qAiRagFuncs.isEmpty()) {
+                throw new IllegalArgumentException("Q17(생성형 AI RAG 챗봇에서 바라는 기능)을 선택해 주세요. (최대 3개)");
             }
-        } else {
-            qAiEmbedDocsEtc = "";
+            List<String> aiRagItems = splitPipe(qAiRagFuncs);
+            if (aiRagItems.size() > 3) {
+                throw new IllegalArgumentException("Q17(생성형 AI RAG 챗봇에서 바라는 기능)은 최대 3개까지만 선택할 수 있습니다.");
+            }
+            if (aiRagItems.contains("ETC")) {
+                if (qAiRagFuncsEtc.isEmpty()) {
+                    throw new IllegalArgumentException("Q17 [기타] 희망 기능을 입력해 주세요.");
+                }
+            } else {
+                qAiRagFuncsEtc = "";
+            }
+
+            if (qAiEmbedDocs.isEmpty()) {
+                throw new IllegalArgumentException("Q18(RAG 챗봇에 우선 임베딩되었으면 하는 사내 자료)을 선택해 주세요.");
+            }
+            if (splitPipe(qAiEmbedDocs).contains("ETC")) {
+                if (qAiEmbedDocsEtc.isEmpty()) {
+                    throw new IllegalArgumentException("Q18 [기타] 희망 사내 자료를 입력해 주세요.");
+                }
+            } else {
+                qAiEmbedDocsEtc = "";
+            }
         }
 
         // [Final Pre-Check 4] Tibero VARCHAR2(BYTE) 한도 사전 검증 (한글 3바이트 초과 DB 에러 예방)
@@ -396,19 +443,24 @@ public class SV01SvcImpl implements SV01Svc {
         validateUtf8MaxBytes("Q7 [기타] 사용 환경", q7EnvEtc, 200);
         validateUtf8MaxBytes("Q8 미사용 사유", q8Reasons, 1000);
         validateUtf8MaxBytes("Q8 [기타] 사유", q8ReasonsEtc, 300);
-        validateUtf8MaxBytes("Q11 업무 변화 서술형", q11ChangeTxt, 2000);
+        validateUtf8MaxBytes("Q9-1 대표 변화 업무명", q9MainTask, 300);
+        validateUtf8MaxBytes("Q11 시스템 사용 전 업무 방식", q11BeforeTxt, 2000);
+        validateUtf8MaxBytes("Q11 시스템 사용 후 달라진 점", q11ChangeTxt, 2000);
         validateUtf8MaxBytes("Q12 개선 요청 의견", q12ImproveTxt, 2000);
         validateUtf8MaxBytes("Q14 불편 사항", q14Pains, 500);
         validateUtf8MaxBytes("Q14 [기타] 불편 사항", q14PainsEtc, 300);
         validateUtf8MaxBytes("Q15 [기타] 우선 개선", q15PriorityEtc, 300);
         validateUtf8MaxBytes("Q16 추가 희망 기능", q16AddFuncTxt, 2000);
-        validateUtf8MaxBytes("Q17 RAG 희망 기능", qAiRagFuncs, 1000);
-        validateUtf8MaxBytes("Q17 [기타] RAG 희망 기능", qAiRagFuncsEtc, 300);
-        validateUtf8MaxBytes("Q18 임베딩 희망 자료", qAiEmbedDocs, 1000);
-        validateUtf8MaxBytes("Q18 [기타] 임베딩 자료", qAiEmbedDocsEtc, 300);
-        validateUtf8MaxBytes("Q19 추가 AI 서비스 의견", qAiNewSvcTxt, 2000);
-        validateUtf8MaxBytes("Q20 AI 우려·요청 의견", qAiConcernTxt, 2000);
-        validateUtf8MaxBytes("Q21 자유 의견", q17FreeTxt, 2000);
+        validateUtf8MaxBytes("Q16-1 개선 시급 메뉴/화면명", q16TargetMenu, 300);
+        if (includeAiSec) {
+            validateUtf8MaxBytes("Q17 RAG 희망 기능", qAiRagFuncs, 1000);
+            validateUtf8MaxBytes("Q17 [기타] RAG 희망 기능", qAiRagFuncsEtc, 300);
+            validateUtf8MaxBytes("Q18 임베딩 희망 자료", qAiEmbedDocs, 1000);
+            validateUtf8MaxBytes("Q18 [기타] 임베딩 자료", qAiEmbedDocsEtc, 300);
+            validateUtf8MaxBytes("Q19 추가 AI 서비스 의견", qAiNewSvcTxt, 2000);
+            validateUtf8MaxBytes("Q20 AI 우려·요청 의견", qAiConcernTxt, 2000);
+        }
+        validateUtf8MaxBytes("자유 의견", q17FreeTxt, 2000);
 
         // 1) 참여 이력 등록 (중복 방지 전용 - 동시 제출 시 PK 제약으로 롤백)
         Map<String, Object> partParam = new HashMap<>();
@@ -421,11 +473,17 @@ public class SV01SvcImpl implements SV01Svc {
             throw new IllegalStateException("이미 해당 설문에 참여하셨습니다. 중복 제출할 수 없습니다.");
         }
 
-        // 2) 익명 응답 본문 등록 (USER_ID/개인 식별 정보 일절 미포함, UUID PK)
+        // 2) 응답 본문 등록 (기명 시 응답자 정보·제출일시 저장, 익명 시 NULL)
         Map<String, Object> respParam = new HashMap<>();
         respParam.put("respId", UUID.randomUUID().toString().replace("-", "").toUpperCase());
         respParam.put("surveyId", surveyId);
         respParam.put("channelCd", channelCd);
+        respParam.put("anonYn", anonYn);
+        respParam.put("respUserId", isAnon ? null : respUserId);
+        respParam.put("respUserNm", isAnon ? null : respUserNm);
+        respParam.put("respDeptId", isAnon ? null : respDeptId);
+        respParam.put("respDeptNm", isAnon ? null : respDeptNm);
+        respParam.put("respLevelNm", isAnon ? null : respLevelNm);
         respParam.put("q1Dept", q1Dept);
         respParam.put("q1DeptEtc", q1DeptEtc);
         respParam.put("q2Job", q2Job);
@@ -440,12 +498,15 @@ public class SV01SvcImpl implements SV01Svc {
         respParam.put("q8Reasons", q8Reasons);
         respParam.put("q8ReasonsEtc", q8ReasonsEtc);
         respParam.put("q9TimeChg", q9TimeChg);
+        respParam.put("q9MainTask", q9MainTask);
+        respParam.put("q9WeeklyChg", q9WeeklyChg);
         respParam.put("q101", q101);
         respParam.put("q102", q102);
         respParam.put("q103", q103);
         respParam.put("q104", q104);
         respParam.put("q105", q105);
         respParam.put("q106", q106);
+        respParam.put("q11BeforeTxt", q11BeforeTxt);
         respParam.put("q11ChangeTxt", q11ChangeTxt);
         respParam.put("q121", q121);
         respParam.put("q122", q122);
@@ -458,6 +519,8 @@ public class SV01SvcImpl implements SV01Svc {
         respParam.put("q15Priority", q15Priority);
         respParam.put("q15PriorityEtc", q15PriorityEtc);
         respParam.put("q16AddFuncTxt", q16AddFuncTxt);
+        respParam.put("q16TargetMenu", q16TargetMenu);
+        respParam.put("q16FollowupYn", q16FollowupYn);
         respParam.put("qAiRagFuncs", qAiRagFuncs);
         respParam.put("qAiRagFuncsEtc", qAiRagFuncsEtc);
         respParam.put("qAiEmbedDocs", qAiEmbedDocs);
@@ -487,7 +550,7 @@ public class SV01SvcImpl implements SV01Svc {
         validateUtf8MaxBytes("설문 대상 범위", str(paramMap.get("targetScope")), 200);
         validateUtf8MaxBytes("익명/개인정보 방침", str(paramMap.get("anonPolicy")), 500);
         validateUtf8MaxBytes("문의처", str(paramMap.get("contactInfo")), 200);
-        validateUtf8MaxBytes("도입 전 업무 방식", str(paramMap.get("legacyWorkMethod")), 300);
+        validateUtf8MaxBytes("시스템 사용 전 업무 방식", str(paramMap.get("legacyWorkMethod")), 300);
         validateUtf8MaxBytes("Q9 대상 업무명", str(paramMap.get("targetWorkNm")), 200);
         validateUtf8MaxBytes("Q1 커스텀 부서 목록", str(paramMap.get("deptOptText")), 2000);
         validateUtf8MaxBytes("Q2 주요 직무 목록", str(paramMap.get("jobOptText")), 2000);
@@ -499,6 +562,8 @@ public class SV01SvcImpl implements SV01Svc {
         }
         String useYn = "N".equals(str(paramMap.get("useYn"))) ? "N" : "Y";
         String useOrgDeptYn = "N".equals(str(paramMap.get("useOrgDeptYn"))) ? "N" : "Y";
+        String anonYn = "Y".equals(str(paramMap.get("anonYn"))) ? "Y" : "N";
+        String aiSecYn = "Y".equals(str(paramMap.get("aiSecYn"))) ? "Y" : "N";
 
         Map<String, Object> saveParam = new HashMap<>();
         saveParam.put("surveyTitle", surveyTitle);
@@ -515,6 +580,8 @@ public class SV01SvcImpl implements SV01Svc {
         saveParam.put("deptOptText", str(paramMap.get("deptOptText")));
         saveParam.put("jobOptText", str(paramMap.get("jobOptText")));
         saveParam.put("funcOptText", str(paramMap.get("funcOptText")));
+        saveParam.put("anonYn", anonYn);
+        saveParam.put("aiSecYn", aiSecYn);
         saveParam.put("statusCd", statusCd);
         saveParam.put("useYn", useYn);
         saveParam.put("userId", defaultIfEmpty(str(paramMap.get("userId")), "SYSTEM"));
@@ -618,6 +685,9 @@ public class SV01SvcImpl implements SV01Svc {
         int unrelatedNeverCnt = 0;    // Q8 중 '담당 업무와 무관함'(UNRELATED) 선택자
         int q9ValidCnt = 0;           // Q9 '비교 불가'(NA) 제외 유효 응답자
         int q9ReducedCnt = 0;         // Q9 시간 단축(DOWN50, DOWN20, DOWN1)
+        int q9WeeklyValidCnt = 0;     // Q9-1 주간 소요 시간 '비교 불가'(NA) 제외 유효 응답자
+        int q9WeeklySavedCnt = 0;     // Q9-1 주간 소요 시간 단축(SAVE5H/SAVE2_5H/SAVE1_2H/SAVE_LT1H)
+        int q16FollowupValidDenom = 0;
         List<Double> q13Scores = new ArrayList<>();
         int q13Top2Cnt = 0;           // Q13 4~5점 (Top-2 Box)
 
@@ -636,6 +706,10 @@ public class SV01SvcImpl implements SV01Svc {
                 "UNRELATED", "LEGACY_HABIT", "NO_GUIDE", "FIT_GAP", "ERROR_ACCESS", "ETC");
         Map<String, Integer> q9TimeMap = initOrderedCountMap(
                 "DOWN50", "DOWN20", "DOWN1", "SAME", "UP", "NA");
+        Map<String, Integer> q9WeeklyMap = initOrderedCountMap(
+                "SAVE5H", "SAVE2_5H", "SAVE1_2H", "SAVE_LT1H", "SAME", "UP", "NA");
+        Map<String, Integer> q16FollowupMap = initOrderedCountMap(
+                "DIRECT", "MSG", "NONE");
         Map<String, Integer> q13DistMap = initOrderedCountMap("5", "4", "3", "2", "1");
         Map<String, Integer> q14PainMap = initOrderedCountMap(
                 "PERF_ERR", "COMPLEX_UI", "PROC_GAP", "INTEGRATION", "SEARCH_GAP",
@@ -723,6 +797,13 @@ public class SV01SvcImpl implements SV01Svc {
                 }
             }
 
+            // Q16-1 전산실 후속 협의 의향 (기명 설문 전 응답자 공통)
+            String q16Followup = str(row.get("q16FollowupYn"));
+            if (!q16Followup.isEmpty()) {
+                q16FollowupValidDenom++;
+                inc(q16FollowupMap, q16Followup);
+            }
+
             // Q17 생성형 AI RAG 희망 기능 (전 직원 공통, Q4=NEVER 포함)
             String qAiRagRaw = str(row.get("qAiRagFuncs"));
             if (!qAiRagRaw.isEmpty()) {
@@ -776,6 +857,19 @@ public class SV01SvcImpl implements SV01Svc {
                     q9ValidCnt++;
                     if ("DOWN50".equals(q9) || "DOWN20".equals(q9) || "DOWN1".equals(q9)) {
                         q9ReducedCnt++;
+                    }
+                }
+            }
+
+            // Q9-1 주간 소요 시간 변화
+            String q9Weekly = str(row.get("q9WeeklyChg"));
+            if (!q9Weekly.isEmpty()) {
+                inc(q9WeeklyMap, q9Weekly);
+                if (!"NA".equals(q9Weekly)) {
+                    q9WeeklyValidCnt++;
+                    if ("SAVE5H".equals(q9Weekly) || "SAVE2_5H".equals(q9Weekly)
+                            || "SAVE1_2H".equals(q9Weekly) || "SAVE_LT1H".equals(q9Weekly)) {
+                        q9WeeklySavedCnt++;
                     }
                 }
             }
@@ -848,6 +942,11 @@ public class SV01SvcImpl implements SV01Svc {
         summary.put("q9ValidCnt", q9ValidCnt);
         summary.put("q9ReducedCnt", q9ReducedCnt);
         summary.put("q9ReducedRate", pct(q9ReducedCnt, q9ValidCnt));
+        summary.put("q9WeeklyValidCnt", q9WeeklyValidCnt);
+        summary.put("q9WeeklySavedCnt", q9WeeklySavedCnt);
+        summary.put("q9WeeklySavedRate", pct(q9WeeklySavedCnt, q9WeeklyValidCnt));
+        summary.put("q16FollowupDirectCnt", q16FollowupMap.get("DIRECT"));
+        summary.put("q16FollowupMsgCnt", q16FollowupMap.get("MSG"));
         summary.put("q13ValidCnt", q13Scores.size());
         summary.put("q13Avg", round2(avg(q13Scores)));
         summary.put("q13StdDev", round2(stdDev(q13Scores)));
@@ -892,16 +991,28 @@ public class SV01SvcImpl implements SV01Svc {
         result.put("q7EnvList", toFreqList(q7EnvMap, q7ValidDenom, false));
         result.put("q8ReasonList", toFreqList(q8ReasonMap, q8ValidDenom, false));
         result.put("q9TimeList", buildQ9List(q9TimeMap, totalCount, q9ValidCnt));
+        result.put("q9WeeklyList", buildQ9List(q9WeeklyMap, totalCount, q9WeeklyValidCnt));
         result.put("q10Stats", q10Stats);
         result.put("q12Stats", q12Stats);
         result.put("q13DistList", toFreqList(q13DistMap, q13Scores.size(), false));
         result.put("q14PainList", toFreqList(q14PainMap, q14ValidDenom, false));
         result.put("q15PriorityList", toFreqList(q15PriorityMap, q15ValidDenom, false));
+        result.put("q16FollowupList", toFreqList(q16FollowupMap, q16FollowupValidDenom, false));
         result.put("qAiRagFuncList", toFreqList(qAiRagFuncMap, qAiRagValidDenom, false));
         result.put("qAiEmbedDocList", toFreqList(qAiEmbedDocMap, qAiEmbedValidDenom, false));
         result.put("crossAnalysis", crossAnalysis);
         result.put("deptFilterOptions", deptFilterOptions);
         result.put("jobFilterOptions", jobFilterOptions);
+        if (surveyInfo != null && "Y".equals(str(surveyInfo.get("anonYn")))) {
+            for (Map<String, Object> r : rows) {
+                r.remove("respUserId");
+                r.remove("respUserNm");
+                r.remove("respDeptId");
+                r.remove("respDeptNm");
+                r.remove("respLevelNm");
+                r.remove("submitDttm");
+            }
+        }
         result.put("responseList", rows);
         return result;
     }

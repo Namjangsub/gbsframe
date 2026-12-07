@@ -56,8 +56,37 @@
         { code: 'DOWN1',  label: '1% ~ 19% 단축됨' },
         { code: 'SAME',   label: '변화 없음' },
         { code: 'UP',     label: '오히려 증가함' },
-        { code: 'NA',     label: '비교 불가 (시스템 도입 전 해당 업무 경험 없음)' }
+        { code: 'NA',     label: '비교 불가 (시스템 사용 전 해당 업무 경험 없음)' }
     ];
+
+    SV01Common.WEEKLY_CHG_OPTIONS = [
+        { code: 'SAVE5H',    label: '주당 5시간 이상 단축' },
+        { code: 'SAVE2_5H',  label: '주당 2 ~ 5시간 단축' },
+        { code: 'SAVE1_2H',  label: '주당 1 ~ 2시간 단축' },
+        { code: 'SAVE_LT1H', label: '주당 1시간 미만 단축' },
+        { code: 'SAME',      label: '변화 없음' },
+        { code: 'UP',        label: '오히려 시간 증가' },
+        { code: 'NA',        label: '비교 불가 (시스템 사용 전 해당 업무 경험 없음)' }
+    ];
+
+    SV01Common.FOLLOWUP_OPTIONS = [
+        { code: 'DIRECT', label: '예, 직접 면담·화면 확인 가능합니다 (빠른 개선 희망)' },
+        { code: 'MSG',    label: '메신저·서면 문의 정도는 가능합니다' },
+        { code: 'NONE',   label: '설문 내용으로만 참고해 주세요 (별도 연락 불필요)' }
+    ];
+
+    SV01Common.getTenureOptions = function (isAnon) {
+        if (isAnon) {
+            return SV01Common.TENURE_OPTIONS;
+        }
+        var list = [];
+        for (var i = 0; i < SV01Common.TENURE_OPTIONS.length; i++) {
+            if (SV01Common.TENURE_OPTIONS[i].code !== 'NO_RESP') {
+                list.push(SV01Common.TENURE_OPTIONS[i]);
+            }
+        }
+        return list;
+    };
 
     SV01Common.Q10_ITEMS = [
         { key: 'q101', no: 'Q10-1', label: '단순 반복 작업의 감소 정도' },
@@ -204,9 +233,11 @@
             freq:     SV01Common.FREQ_OPTIONS,
             period:   SV01Common.PERIOD_OPTIONS,
             env:      SV01Common.ENV_OPTIONS,
-            reason:   SV01Common.REASON_OPTIONS,
-            timeChg:  SV01Common.TIME_CHG_OPTIONS,
-            q10:      SV01Common.Q10_ITEMS,
+            reason:    SV01Common.REASON_OPTIONS,
+            timeChg:   SV01Common.TIME_CHG_OPTIONS,
+            weeklyChg: SV01Common.WEEKLY_CHG_OPTIONS,
+            followup:  SV01Common.FOLLOWUP_OPTIONS,
+            q10:       SV01Common.Q10_ITEMS,
             q12:      SV01Common.Q12_ITEMS,
             sat:      SV01Common.Q13_OPTIONS,
             pain:     SV01Common.PAIN_OPTIONS,
@@ -389,7 +420,9 @@
     /**
      * 진행률 계산 (필수 문항 기준 %)
      */
-    SV01Common.calcProgress = function ($root) {
+    SV01Common.calcProgress = function ($root, opts) {
+        var isAnon = !!(opts && opts.anonYn === 'Y');
+        var includeAi = !!(opts && opts.aiSecYn === 'Y');
         var q4Freq = $root.find('input[name="q4Freq"]:checked').val() || '';
         var st = SV01Common.getSkipState(q4Freq);
 
@@ -406,8 +439,8 @@
         }
 
         if (!st.hideUsageAndEval) {
-            // Q5, Q6, Q7, Q9, Q13, Q14, Q15 (7문항) + Q10(6) + Q12(4) = 17문항
-            var singleNames = ['q5Period', 'q7Env', 'q9TimeChg', 'q13Satisfaction', 'q15Priority'];
+            // Q5, Q6, Q7, Q9, Q9-1, Q13, Q14, Q15 (8문항) + Q10(6) + Q12(4) = 18문항
+            var singleNames = ['q5Period', 'q7Env', 'q9TimeChg', 'q9WeeklyChg', 'q13Satisfaction', 'q15Priority'];
             for (var i = 0; i < singleNames.length; i++) {
                 totalReq += 1;
                 if ($root.find('input[name="' + singleNames[i] + '"]:checked').length > 0) doneReq += 1;
@@ -431,10 +464,18 @@
             }
         }
 
-        // 생성형 AI · RAG 챗봇 공통 필수 문항 (Q17, Q18)
-        totalReq += 2;
-        if ($root.find('input[name="qAiRagFuncs"]:checked').length > 0) doneReq += 1;
-        if ($root.find('input[name="qAiEmbedDocs"]:checked').length > 0) doneReq += 1;
+        // 기명 설문 공통 필수 문항 (Q16-1 후속 협의 의향)
+        if (!isAnon) {
+            totalReq += 1;
+            if ($root.find('input[name="q16FollowupYn"]:checked').length > 0) doneReq += 1;
+        }
+
+        // 생성형 AI · RAG 챗봇 공통 필수 문항 (AI 섹션 포함 설문에 한함)
+        if (includeAi) {
+            totalReq += 2;
+            if ($root.find('input[name="qAiRagFuncs"]:checked').length > 0) doneReq += 1;
+            if ($root.find('input[name="qAiEmbedDocs"]:checked').length > 0) doneReq += 1;
+        }
 
         var percent = totalReq > 0 ? Math.round((doneReq / totalReq) * 100) : 0;
         return { done: doneReq, total: totalReq, percent: percent };
@@ -443,7 +484,10 @@
     /**
      * 폼 데이터 수집 및 유효성 검증
      */
-    SV01Common.collectAndValidate = function ($root, surveyId, channelCd) {
+    SV01Common.collectAndValidate = function ($root, surveyId, channelCd, opts) {
+        var isAnon = !!(opts && opts.anonYn === 'Y');
+        var includeAi = !!(opts && opts.aiSecYn === 'Y');
+
         function checkedVal(name) {
             return $root.find('input[name="' + name + '"]:checked').val() || '';
         }
@@ -490,7 +534,10 @@
         var q8Arr = [];
         var q8ReasonsEtc = '';
         var q9TimeChg = '';
+        var q9MainTask = '';
+        var q9WeeklyChg = '';
         var q10Vals = {};
+        var q11BeforeTxt = '';
         var q11ChangeTxt = '';
         var q12Vals = {};
         var q12ImproveTxt = '';
@@ -548,6 +595,12 @@
                 return fail('Q9(업무 처리 시간 변화)를 선택해 주세요.', 'input[name="q9TimeChg"]:first');
             }
 
+            q9MainTask = textVal('#q9MainTask');
+            q9WeeklyChg = checkedVal('q9WeeklyChg');
+            if (!q9WeeklyChg) {
+                return fail('Q9-1(대표 업무 주간 소요 시간 변화)을 선택해 주세요.', 'input[name="q9WeeklyChg"]:first');
+            }
+
             for (var i = 0; i < SV01Common.Q10_ITEMS.length; i++) {
                 var item10 = SV01Common.Q10_ITEMS[i];
                 var v10 = checkedVal(item10.key);
@@ -557,6 +610,7 @@
                 q10Vals[item10.key] = v10;
             }
 
+            q11BeforeTxt = textVal('#q11BeforeTxt');
             q11ChangeTxt = textVal('#q11ChangeTxt');
 
             for (var j = 0; j < SV01Common.Q12_ITEMS.length; j++) {
@@ -611,32 +665,48 @@
             }
         }
 
-        // 생성형 AI · RAG 챗봇 공통 문항 검증 (Q17~Q20)
-        var qAiRagArr = checkedMulti('qAiRagFuncs');
-        var qAiRagFuncsEtc = '';
-        if (qAiRagArr.length === 0) {
-            return fail('Q17(생성형 AI RAG 챗봇에서 바라는 기능)을 선택해 주세요. (최대 3개)', 'input[name="qAiRagFuncs"]:first');
-        }
-        if (qAiRagArr.length > 3) {
-            return fail('Q17(생성형 AI RAG 챗봇에서 바라는 기능)은 최대 3개까지만 선택할 수 있습니다.', 'input[name="qAiRagFuncs"]:first');
-        }
-        if ($.inArray('ETC', qAiRagArr) >= 0) {
-            qAiRagFuncsEtc = textVal('#qAiRagFuncsEtc');
-            if (!qAiRagFuncsEtc) {
-                return fail('Q17 [기타] 희망 기능을 입력해 주세요.', '#qAiRagFuncsEtc');
-            }
+        // Q16-1 기명 설문 후속 협의 의향
+        var q16TargetMenu = textVal('#q16TargetMenu');
+        var q16FollowupYn = isAnon ? '' : checkedVal('q16FollowupYn');
+        if (!isAnon && !q16FollowupYn) {
+            return fail('Q16-1(전산실 후속 협의 의향)을 선택해 주세요.', 'input[name="q16FollowupYn"]:first');
         }
 
-        var qAiEmbedArr = checkedMulti('qAiEmbedDocs');
+        // 생성형 AI · RAG 챗봇 문항 검증 (AI 섹션 포함 설문에만 적용)
+        var qAiRagArr = [];
+        var qAiRagFuncsEtc = '';
+        var qAiEmbedArr = [];
         var qAiEmbedDocsEtc = '';
-        if (qAiEmbedArr.length === 0) {
-            return fail('Q18(RAG 챗봇에 우선 임베딩되었으면 하는 사내 자료)을 선택해 주세요.', 'input[name="qAiEmbedDocs"]:first');
-        }
-        if ($.inArray('ETC', qAiEmbedArr) >= 0) {
-            qAiEmbedDocsEtc = textVal('#qAiEmbedDocsEtc');
-            if (!qAiEmbedDocsEtc) {
-                return fail('Q18 [기타] 희망 사내 자료를 입력해 주세요.', '#qAiEmbedDocsEtc');
+        var qAiNewSvcTxt = '';
+        var qAiConcernTxt = '';
+
+        if (includeAi) {
+            qAiRagArr = checkedMulti('qAiRagFuncs');
+            if (qAiRagArr.length === 0) {
+                return fail('Q17(생성형 AI RAG 챗봇에서 바라는 기능)을 선택해 주세요. (최대 3개)', 'input[name="qAiRagFuncs"]:first');
             }
+            if (qAiRagArr.length > 3) {
+                return fail('Q17(생성형 AI RAG 챗봇에서 바라는 기능)은 최대 3개까지만 선택할 수 있습니다.', 'input[name="qAiRagFuncs"]:first');
+            }
+            if ($.inArray('ETC', qAiRagArr) >= 0) {
+                qAiRagFuncsEtc = textVal('#qAiRagFuncsEtc');
+                if (!qAiRagFuncsEtc) {
+                    return fail('Q17 [기타] 희망 기능을 입력해 주세요.', '#qAiRagFuncsEtc');
+                }
+            }
+
+            qAiEmbedArr = checkedMulti('qAiEmbedDocs');
+            if (qAiEmbedArr.length === 0) {
+                return fail('Q18(RAG 챗봇에 우선 임베딩되었으면 하는 사내 자료)을 선택해 주세요.', 'input[name="qAiEmbedDocs"]:first');
+            }
+            if ($.inArray('ETC', qAiEmbedArr) >= 0) {
+                qAiEmbedDocsEtc = textVal('#qAiEmbedDocsEtc');
+                if (!qAiEmbedDocsEtc) {
+                    return fail('Q18 [기타] 희망 사내 자료를 입력해 주세요.', '#qAiEmbedDocsEtc');
+                }
+            }
+            qAiNewSvcTxt = textVal('#qAiNewSvcTxt');
+            qAiConcernTxt = textVal('#qAiConcernTxt');
         }
 
         var payload = {
@@ -656,12 +726,15 @@
             q8Reasons:       q8Arr.join('|'),
             q8ReasonsEtc:    q8ReasonsEtc,
             q9TimeChg:       q9TimeChg,
+            q9MainTask:      q9MainTask,
+            q9WeeklyChg:     q9WeeklyChg,
             q101:            q10Vals.q101 || '',
             q102:            q10Vals.q102 || '',
             q103:            q10Vals.q103 || '',
             q104:            q10Vals.q104 || '',
             q105:            q10Vals.q105 || '',
             q106:            q10Vals.q106 || '',
+            q11BeforeTxt:    q11BeforeTxt,
             q11ChangeTxt:    q11ChangeTxt,
             q121:            q12Vals.q121 || '',
             q122:            q12Vals.q122 || '',
@@ -674,33 +747,42 @@
             q15Priority:     q15Priority,
             q15PriorityEtc:  q15PriorityEtc,
             q16AddFuncTxt:   textVal('#q16AddFuncTxt'),
+            q16TargetMenu:   q16TargetMenu,
+            q16FollowupYn:   q16FollowupYn,
             qAiRagFuncs:     qAiRagArr.join('|'),
             qAiRagFuncsEtc:  qAiRagFuncsEtc,
             qAiEmbedDocs:    qAiEmbedArr.join('|'),
             qAiEmbedDocsEtc: qAiEmbedDocsEtc,
-            qAiNewSvcTxt:    textVal('#qAiNewSvcTxt'),
-            qAiConcernTxt:   textVal('#qAiConcernTxt'),
+            qAiNewSvcTxt:    qAiNewSvcTxt,
+            qAiConcernTxt:   qAiConcernTxt,
             q17FreeTxt:      textVal('#q17FreeTxt')
         };
 
         // Tibero VARCHAR2(BYTE) 한도 사전 점검 (한글 3바이트 / 이모지 4바이트 기준)
         var byteChecks = [
-            { key: 'q1DeptEtc',       sel: '#q1DeptEtc',       label: 'Q1 [기타] 소속 부서',    max: 200 },
-            { key: 'q2JobEtc',        sel: '#q2JobEtc',        label: 'Q2 [기타] 주요 직무',    max: 200 },
-            { key: 'q6FuncsEtc',      sel: '#q6FuncsEtc',      label: 'Q6 [기타] 활용 기능',    max: 300 },
-            { key: 'q7EnvEtc',        sel: '#q7EnvEtc',        label: 'Q7 [기타] 사용 환경',    max: 200 },
-            { key: 'q8ReasonsEtc',    sel: '#q8ReasonsEtc',    label: 'Q8 [기타] 미사용 사유',  max: 300 },
-            { key: 'q11ChangeTxt',    sel: '#q11ChangeTxt',    label: 'Q11 업무 변화 서술형',   max: 2000 },
-            { key: 'q12ImproveTxt',   sel: '#q12ImproveTxt',   label: 'Q12 개선 요청 의견',     max: 2000 },
-            { key: 'q14PainsEtc',     sel: '#q14PainsEtc',     label: 'Q14 [기타] 불편 사항',   max: 300 },
-            { key: 'q15PriorityEtc',  sel: '#q15PriorityEtc',  label: 'Q15 [기타] 우선 개선',   max: 300 },
-            { key: 'q16AddFuncTxt',   sel: '#q16AddFuncTxt',   label: 'Q16 추가 희망 기능',     max: 2000 },
-            { key: 'qAiRagFuncsEtc',  sel: '#qAiRagFuncsEtc',  label: 'Q17 [기타] RAG 희망 기능', max: 300 },
-            { key: 'qAiEmbedDocsEtc', sel: '#qAiEmbedDocsEtc', label: 'Q18 [기타] 임베딩 자료', max: 300 },
-            { key: 'qAiNewSvcTxt',    sel: '#qAiNewSvcTxt',    label: 'Q19 추가 AI 서비스 의견', max: 2000 },
-            { key: 'qAiConcernTxt',   sel: '#qAiConcernTxt',   label: 'Q20 AI 우려·요청 의견',  max: 2000 },
-            { key: 'q17FreeTxt',      sel: '#q17FreeTxt',      label: 'Q21 자유 의견',          max: 2000 }
+            { key: 'q1DeptEtc',       sel: '#q1DeptEtc',       label: 'Q1 [기타] 소속 부서',         max: 200 },
+            { key: 'q2JobEtc',        sel: '#q2JobEtc',        label: 'Q2 [기타] 주요 직무',         max: 200 },
+            { key: 'q6FuncsEtc',      sel: '#q6FuncsEtc',      label: 'Q6 [기타] 활용 기능',         max: 300 },
+            { key: 'q7EnvEtc',        sel: '#q7EnvEtc',        label: 'Q7 [기타] 사용 환경',         max: 200 },
+            { key: 'q8ReasonsEtc',    sel: '#q8ReasonsEtc',    label: 'Q8 [기타] 미사용 사유',       max: 300 },
+            { key: 'q9MainTask',      sel: '#q9MainTask',      label: 'Q9-1 대표 변화 업무명',       max: 300 },
+            { key: 'q11BeforeTxt',    sel: '#q11BeforeTxt',    label: 'Q11 시스템 사용 전 업무 방식', max: 2000 },
+            { key: 'q11ChangeTxt',    sel: '#q11ChangeTxt',    label: 'Q11 시스템 사용 후 달라진 점', max: 2000 },
+            { key: 'q12ImproveTxt',   sel: '#q12ImproveTxt',   label: 'Q12 개선 요청 의견',          max: 2000 },
+            { key: 'q14PainsEtc',     sel: '#q14PainsEtc',     label: 'Q14 [기타] 불편 사항',        max: 300 },
+            { key: 'q15PriorityEtc',  sel: '#q15PriorityEtc',  label: 'Q15 [기타] 우선 개선',        max: 300 },
+            { key: 'q16AddFuncTxt',   sel: '#q16AddFuncTxt',   label: 'Q16 추가 희망 기능',          max: 2000 },
+            { key: 'q16TargetMenu',   sel: '#q16TargetMenu',   label: 'Q16-1 개선 시급 메뉴/화면명', max: 300 },
+            { key: 'q17FreeTxt',      sel: '#q17FreeTxt',      label: '자유 의견',                   max: 2000 }
         ];
+        if (includeAi) {
+            byteChecks.push(
+                { key: 'qAiRagFuncsEtc',  sel: '#qAiRagFuncsEtc',  label: 'Q17 [기타] RAG 희망 기능', max: 300 },
+                { key: 'qAiEmbedDocsEtc', sel: '#qAiEmbedDocsEtc', label: 'Q18 [기타] 임베딩 자료',   max: 300 },
+                { key: 'qAiNewSvcTxt',    sel: '#qAiNewSvcTxt',    label: 'Q19 추가 AI 서비스 의견',  max: 2000 },
+                { key: 'qAiConcernTxt',   sel: '#qAiConcernTxt',   label: 'Q20 AI 우려·요청 의견',    max: 2000 }
+            );
+        }
         for (var bc = 0; bc < byteChecks.length; bc++) {
             var chk = byteChecks[bc];
             var bLen = SV01Common.getUtf8Bytes(payload[chk.key]);
@@ -740,13 +822,17 @@
             return;
         }
 
+        var isAnon = surveyInfo.anonYn === 'Y';
+        var includeAi = surveyInfo.aiSecYn === 'Y';
         var esc = SV01Common.escHtml;
         var sysNm = surveyInfo.systemNm || 'GBS ERP';
         var title = surveyInfo.surveyTitle || (sysNm + ' 활용 현황 및 업무 개선 효과 설문조사');
         var purpose = surveyInfo.surveyPurpose || '';
         var deptTeam = surveyInfo.deptTeamNm || '담당 부서';
         var scope = surveyInfo.targetScope || '전 임직원';
-        var anonPolicy = surveyInfo.anonPolicy || '익명 분리 저장 방식으로 진행됩니다.';
+        var anonPolicy = surveyInfo.anonPolicy || (isAnon
+            ? '익명 분리 저장 방식으로 진행됩니다.'
+            : '기명(실명) 설문 방식으로 진행됩니다.');
         var estTime = surveyInfo.estTimeTxt || '약 5~10분 내외';
         var contact = surveyInfo.contactInfo || '시스템 담당자';
         var legacyNm = surveyInfo.legacyWorkMethod || '기존 업무 처리 방식';
@@ -802,6 +888,43 @@
             q8List.push({ code: ro.code, label: ro.label.replace('{LEGACY}', legacyNm) });
         }
 
+        var namedInfoBox = isAnon ? '' :
+            '<div class="p-q" style="background:#f8fafd; padding:6px 8px; border:1px solid #cfdbe9; margin-bottom:7px;">' +
+                '<strong>응답자 정보 (기명):</strong> &nbsp; 소속 부서: <span class="p-blank" style="width:120px;"></span>' +
+                ' &nbsp;&nbsp; 성명: <span class="p-blank" style="width:90px;"></span>' +
+                ' &nbsp;&nbsp; 직급: <span class="p-blank" style="width:70px;"></span>' +
+            '</div>';
+
+        var q16FollowupHtml = isAnon ? '' :
+            '<div class="p-q"><div class="p-qt">Q16-1. 개선·확인이 시급한 특정 ERP 메뉴/화면명 및 전산실 후속 협의 의향을 알려주세요. (기명 설문 필수)</div>' +
+                '<div style="font-size:8.6pt; margin-bottom:4px;">• 개선·확인이 시급한 메뉴/화면명(선택): <span class="p-blank" style="width:280px;"></span></div>' +
+                renderOpts(SV01Common.FOLLOWUP_OPTIONS, '○', 1, false, false) + '</div>';
+
+        var aiSecHtml = !includeAi ? '' :
+            '<div class="p-sec">6. 생성형 AI · RAG 챗봇 서비스 수요 조사 <span class="p-sec-sub">(전 직원 공통 응답)</span></div>' +
+            '<div class="p-ai-note">' +
+                '<div>현재 사내 <strong>생성형 AI RAG 챗봇 통합테스트 및 사내 자료 임베딩</strong>을 진행하고 있습니다. 현업에서 바라는 기능과 추가 생성형 AI 서비스 아이디어를 자유롭게 제안해 주세요.</div>' +
+                '<div style="margin-top:4px; padding-top:4px; border-top:1px dotted #c8d4e3; font-size:8.1pt; color:#243b6b;">' +
+                    '<strong>※ 생성형 AI RAG 챗봇이란?</strong> 질문하면 대화하듯 답변하는 인공지능(생성형 AI)에 <strong>우리 회사 사내 문서·규정·매뉴얼·업무 이력을 먼저 찾아 참고한 뒤 답변하는 기술(RAG: 검색 증강 생성)</strong>을 결합한 사내 전용 AI 비서입니다. (<strong>임베딩</strong>: AI가 사내 자료를 빠르게 검색·이해하도록 사내 지식 저장소에 미리 등록하는 작업)' +
+                '</div>' +
+            '</div>' +
+            '<div class="p-q"><div class="p-qt">Q17. 구축 중인 생성형 AI RAG 챗봇에서 가장 기대하거나 우선적으로 바라는 기능은 무엇입니까? (최대 3개 선택)</div>' +
+                renderOpts(SV01Common.AI_RAG_FUNC_OPTIONS, '□', 1, false, false) + '</div>' +
+            '<div class="p-q"><div class="p-qt">Q18. RAG 챗봇에 우선적으로 임베딩(학습·연동)되어 검색·질의가 가능했으면 하는 사내 자료를 모두 선택해 주세요. (복수 선택)</div>' +
+                renderOpts(SV01Common.AI_EMBED_DOC_OPTIONS, '□', 2, false, false) + '</div>' +
+            '<div class="p-q"><div class="p-qt">Q19. RAG 챗봇 외에 향후 생성형 AI로 추가 구현되었으면 하는 업무 서비스나 자동화 아이디어가 있다면 구체적으로 적어 주세요. (선택)</div>' +
+                '<div class="p-write-box"></div></div>' +
+            '<div class="p-q"><div class="p-qt">Q20. 사내 생성형 AI 서비스 운영 시 우려되는 사항이나 반드시 반영해 주었으면 하는 점(정확도·출처 표기·보안·권한 등)이 있다면 적어 주세요. (선택)</div>' +
+                '<div class="p-write-box"></div></div>';
+
+        var freeSecNo = includeAi ? '7' : '6';
+        var freeQNo = includeAi ? 'Q21' : 'Q17';
+        var freeQSubject = includeAi ? (esc(sysNm) + ' 및 생성형 AI 서비스') : esc(sysNm);
+        var noticeExtra = includeAi ? ' 및 생성형 AI 서비스 수요' : '';
+        var privacyTitle = isAnon ? '익명성 및 개인정보:' : '기명(실명) 및 개인정보:';
+        var sec1Sub = isAnon ? '(선택 응답 — 원치 않을 경우 \'응답하지 않음\' 표시)' : '(기명 응답)';
+        var tenureOptsForPrint = SV01Common.getTenureOptions(isAnon);
+
         var bodyHtml =
             '<table class="p-page-wrap">' +
             '<thead><tr><td class="p-page-space">&nbsp;</td></tr></thead>' +
@@ -813,22 +936,23 @@
                     '<div class="p-purpose">' + esc(purpose) + '</div>' +
                 '</div>' +
                 '<div class="p-notice">' +
-                    '<div>안녕하세요. <strong>' + esc(deptTeam) + '</strong>입니다. 본 설문은 <strong>' + esc(SV01Common.formatTargetAudience(scope)) + '</strong>의 실제 사용 경험을 바탕으로 <strong>' + esc(sysNm) + '</strong>의 활용 현황과 개선 필요 사항 및 생성형 AI 서비스 수요를 파악하기 위한 조사입니다.</div>' +
+                    '<div>안녕하세요. <strong>' + esc(deptTeam) + '</strong>입니다. 본 설문은 <strong>' + esc(SV01Common.formatTargetAudience(scope)) + '</strong>의 실제 사용 경험을 바탕으로 <strong>' + esc(sysNm) + '</strong>의 활용 현황과 개선 필요 사항' + noticeExtra + '을 파악하기 위한 조사입니다.</div>' +
                     '<ul>' +
                         '<li><strong>응답 목적:</strong> 개인 성과 평가나 근태·사용량 감시 목적으로 절대 사용되지 않으며, 오직 시스템 개선과 업무 환경 지원 기초 자료로만 활용됩니다.</li>' +
-                        '<li><strong>익명성 및 개인정보:</strong> ' + esc(anonPolicy) + '</li>' +
+                        '<li><strong>' + privacyTitle + '</strong> ' + esc(anonPolicy) + '</li>' +
                         '<li><strong>소요 시간:</strong> ' + esc(estTime) + ' &nbsp;|&nbsp; <strong>문의처:</strong> ' + esc(contact) + '</li>' +
                     '</ul>' +
                     '<div class="p-notice-foot">※ 시스템을 자주 사용하지 않으시는 분의 의견도 개선에 매우 중요합니다. 솔직하게 응답해 주시기 바랍니다.</div>' +
                 '</div>' +
 
-                '<div class="p-sec">1. 응답자 기본 정보 <span class="p-sec-sub">(선택 응답 — 원치 않을 경우 \'응답하지 않음\' 표시)</span></div>' +
+                '<div class="p-sec">1. 응답자 기본 정보 <span class="p-sec-sub">' + sec1Sub + '</span></div>' +
+                namedInfoBox +
                 '<div class="p-q"><div class="p-qt">Q1. 소속 부서(또는 본부)를 선택해 주세요. (단일 선택)</div>' +
                     renderOpts(depts, '○', 3, true, false) + '</div>' +
                 '<div class="p-q"><div class="p-qt">Q2. 현재 담당하고 계신 주요 직무를 선택해 주세요. (단일 선택)</div>' +
                     renderOpts(jobs, '○', 2, true, false) + '</div>' +
                 '<div class="p-q"><div class="p-qt">Q3. 현재 회사(또는 현 직무)에서의 근속 기간을 선택해 주세요. (단일 선택)</div>' +
-                    renderOpts(SV01Common.TENURE_OPTIONS, '○', 3, false, false) + '</div>' +
+                    renderOpts(tenureOptsForPrint, '○', 3, false, false) + '</div>' +
 
                 '<div class="p-sec">2. 시스템 사용 현황</div>' +
                 '<div class="p-q"><div class="p-qt">Q4. 최근 1개월 기준으로 ' + esc(sysNm) + '을(를) 얼마나 자주 사용하십니까? (단일 선택)</div>' +
@@ -843,14 +967,18 @@
                     renderOpts(q8List, '□', 1, false, false) +
                     '<div class="p-skip">※ Q4에서 \'전혀 사용하지 않음\'을 선택하신 분은 Q9~Q15를 건너뛰고 <strong>Q16</strong>으로 이동해 주세요.</div></div>' +
 
-                '<div class="p-sec">3. 업무 변화 및 효과 <span class="p-sec-sub">(도입 전: ' + esc(legacyNm) + '과 비교)</span></div>' +
+                '<div class="p-sec">3. 업무 변화 및 효과 <span class="p-sec-sub">(시스템 사용 전: ' + esc(legacyNm) + '과 비교)</span></div>' +
                 '<div class="p-q"><div class="p-qt">Q9. ' + esc(targetWork) + '을(를) 처리하는 데 걸리는 시간은 시스템 사용 전과 비교해 어떻게 달라졌습니까? (단일 선택)</div>' +
                     renderOpts(SV01Common.TIME_CHG_OPTIONS, '○', 2, false, false) + '</div>' +
-                '<div class="p-q"><div class="p-qt">Q10. 시스템 도입 전과 비교했을 때, 아래 각 항목의 변화 정도를 선택해 주세요.</div>' +
-                    '<div class="p-scale-hint">척도: 1=매우 악화 / 2=다소 악화 / 3=변화 없음 / 4=다소 개선 / 5=매우 개선 / 해당 없음=도입 전 경험 없음·업무 무관</div>' +
+                '<div class="p-q"><div class="p-qt">Q9-1. 시스템 사용 전후로 가장 변화가 컸던 대표 업무 1가지와 주간 소요 시간 변화를 선택해 주세요.</div>' +
+                    '<div style="font-size:8.6pt; margin-bottom:4px;">• 대표 변화 업무명(선택): <span class="p-blank" style="width:280px;"></span></div>' +
+                    renderOpts(SV01Common.WEEKLY_CHG_OPTIONS, '○', 2, false, false) + '</div>' +
+                '<div class="p-q"><div class="p-qt">Q10. 시스템 사용 전과 비교했을 때, 아래 각 항목의 변화 정도를 선택해 주세요.</div>' +
+                    '<div class="p-scale-hint">척도: 1=매우 악화 / 2=다소 악화 / 3=변화 없음 / 4=다소 개선 / 5=매우 개선 / 해당 없음=시스템 사용 전 경험 없음·업무 무관</div>' +
                     renderMatrix(SV01Common.Q10_ITEMS, SV01Common.Q10_SCALES) + '</div>' +
-                '<div class="p-q"><div class="p-qt">Q11. ' + esc(sysNm) + ' 사용 이후 업무 방식이나 소요 시간에서 가장 뚜렷하게 달라진 점이 있다면 구체적으로 적어 주세요. (선택)</div>' +
-                    '<div class="p-write-box"></div></div>' +
+                '<div class="p-q"><div class="p-qt">Q11. ' + esc(sysNm) + ' 사용 전후로 업무 방식이나 소요 시간에서 가장 뚜렷하게 달라진 구체 사례를 적어 주세요. (선택)</div>' +
+                    '<div style="font-size:8.4pt; font-weight:700; color:#334; margin-top:3px;">① 시스템 사용 전 (Before — 기존 업무 처리 방식)</div><div class="p-write-box" style="height:40px;"></div>' +
+                    '<div style="font-size:8.4pt; font-weight:700; color:#1f3366; margin-top:4px;">② 시스템 사용 후 (After — 달라진 점·개선/불편 사항)</div><div class="p-write-box" style="height:40px;"></div></div>' +
 
                 '<div class="p-sec">4. 사용성 및 만족도</div>' +
                 '<div class="p-q"><div class="p-qt">Q12. 현재 ' + esc(sysNm) + '의 사용 환경에 대해 어느 정도 동의하십니까?</div>' +
@@ -870,25 +998,11 @@
                     renderOpts(SV01Common.PRIORITY_OPTIONS, '○', 2, false, false) + '</div>' +
                 '<div class="p-q"><div class="p-qt">Q16. 현재 수작업이나 별도 도구로 처리하고 있어, 향후 ' + esc(sysNm) + '에 추가로 반영되면 좋을 업무나 기능이 있다면 적어 주세요. (선택)</div>' +
                     '<div class="p-write-box"></div></div>' +
+                q16FollowupHtml +
+                aiSecHtml +
 
-                '<div class="p-sec">6. 생성형 AI · RAG 챗봇 서비스 수요 조사 <span class="p-sec-sub">(전 직원 공통 응답)</span></div>' +
-                '<div class="p-ai-note">' +
-                    '<div>현재 사내 <strong>생성형 AI RAG 챗봇 통합테스트 및 사내 자료 임베딩</strong>을 진행하고 있습니다. 현업에서 바라는 기능과 추가 생성형 AI 서비스 아이디어를 자유롭게 제안해 주세요.</div>' +
-                    '<div style="margin-top:4px; padding-top:4px; border-top:1px dotted #c8d4e3; font-size:8.1pt; color:#243b6b;">' +
-                        '<strong>※ 생성형 AI RAG 챗봇이란?</strong> 질문하면 대화하듯 답변하는 인공지능(생성형 AI)에 <strong>우리 회사 사내 문서·규정·매뉴얼·업무 이력을 먼저 찾아 참고한 뒤 답변하는 기술(RAG: 검색 증강 생성)</strong>을 결합한 사내 전용 AI 비서입니다. (<strong>임베딩</strong>: AI가 사내 자료를 빠르게 검색·이해하도록 사내 지식 저장소에 미리 등록하는 작업)' +
-                    '</div>' +
-                '</div>' +
-                '<div class="p-q"><div class="p-qt">Q17. 구축 중인 생성형 AI RAG 챗봇에서 가장 기대하거나 우선적으로 바라는 기능은 무엇입니까? (최대 3개 선택)</div>' +
-                    renderOpts(SV01Common.AI_RAG_FUNC_OPTIONS, '□', 1, false, false) + '</div>' +
-                '<div class="p-q"><div class="p-qt">Q18. RAG 챗봇에 우선적으로 임베딩(학습·연동)되어 검색·질의가 가능했으면 하는 사내 자료를 모두 선택해 주세요. (복수 선택)</div>' +
-                    renderOpts(SV01Common.AI_EMBED_DOC_OPTIONS, '□', 2, false, false) + '</div>' +
-                '<div class="p-q"><div class="p-qt">Q19. RAG 챗봇 외에 향후 생성형 AI로 추가 구현되었으면 하는 업무 서비스나 자동화 아이디어가 있다면 구체적으로 적어 주세요. (선택)</div>' +
-                    '<div class="p-write-box"></div></div>' +
-                '<div class="p-q"><div class="p-qt">Q20. 사내 생성형 AI 서비스 도입·운영 시 우려되는 사항이나 반드시 반영해 주었으면 하는 점(정확도·출처 표기·보안·권한 등)이 있다면 적어 주세요. (선택)</div>' +
-                    '<div class="p-write-box"></div></div>' +
-
-                '<div class="p-sec">7. 자유 의견</div>' +
-                '<div class="p-q"><div class="p-qt">Q21. 위 문항 외에 ' + esc(sysNm) + ' 및 생성형 AI 서비스 운영·개선과 관련하여 제안하거나 공유하고 싶은 의견이 있다면 자유롭게 작성해 주세요. (선택)</div>' +
+                '<div class="p-sec">' + freeSecNo + '. 자유 의견</div>' +
+                '<div class="p-q"><div class="p-qt">' + freeQNo + '. 위 문항 외에 ' + freeQSubject + ' 운영·개선과 관련하여 제안하거나 공유하고 싶은 의견이 있다면 자유롭게 작성해 주세요. (선택)</div>' +
                     '<div class="p-write-box"></div></div>' +
 
                 '<div class="p-footer">소중한 의견에 감사드립니다. (' + esc(surveyInfo.surveyId || '') + ' · ' + esc(sysNm) + ')</div>' +

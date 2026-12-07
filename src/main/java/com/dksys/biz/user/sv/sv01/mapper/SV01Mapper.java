@@ -79,4 +79,7 @@ public interface SV01Mapper {
 
     /** 설문 대상자 설문내용 열람 이력(최초/최근 열람일시, 열람횟수, 열람채널) 갱신 */
     int updateTargetViewInfo(Map<String, Object> paramMap);
+
+    /** 설문 응답자 본인 프로필 조회 (기명 설문 자동 표기 및 저장용) */
+    Map<String, Object> selectSurveyUserProfile(Map<String, Object> paramMap);
 }
