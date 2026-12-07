@@ -3558,16 +3558,20 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Override
 	public Map<String, Object> saveAirTicketReq(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
-		String tripReqNo = paramMap.get("tripReqNo");
-		if (!hasText(tripReqNo)) {
-			throw new RuntimeException("연계할 출장신청서 번호가 없습니다.");
-		}
-		// Final Pre-Check: 원천 출장신청서 존재 확인 (결재 진행 전/중/후 모두 항공권 신청 허용)
-		Map<String, String> reqCheckParam = new HashMap<>();
-		reqCheckParam.put("tripReqNo", tripReqNo);
-		Map<String, String> tripM01 = pm51Mapper.selectTripReqM01(reqCheckParam);
-		if (tripM01 == null) {
-			throw new RuntimeException("원천 출장신청서 정보를 찾을 수 없습니다.");
+		String tripReqNo = hasText(paramMap.get("tripReqNo")) ? paramMap.get("tripReqNo").trim() : "";
+		Map<String, String> tripM01 = null;
+		if (hasText(tripReqNo)) {
+			// Final Pre-Check: 원천 출장신청서 존재 확인 (결재 진행 전/중/후 모두 항공권 신청 허용)
+			Map<String, String> reqCheckParam = new HashMap<>();
+			reqCheckParam.put("tripReqNo", tripReqNo);
+			tripM01 = pm51Mapper.selectTripReqM01(reqCheckParam);
+			if (tripM01 == null) {
+				throw new RuntimeException("원천 출장신청서 정보를 찾을 수 없습니다.");
+			}
+			paramMap.put("tripReqNo", tripReqNo);
+		} else {
+			// 출장신청서 미연계 단독 항공권 신청
+			paramMap.put("tripReqNo", null);
 		}
 
 		String airReqNo = paramMap.get("airReqNo");
@@ -3578,7 +3582,7 @@ public class PM51SvcImpl implements PM51Svc {
 		String pgmId = hasText(paramMap.get("pgmId")) ? paramMap.get("pgmId").trim() : "PM5104P01";
 		paramMap.put("pgmId", pgmId);
 		if (!hasText(paramMap.get("coCd"))) {
-			paramMap.put("coCd", hasText(tripM01.get("coCd")) ? tripM01.get("coCd") : "GUN");
+			paramMap.put("coCd", (tripM01 != null && hasText(tripM01.get("coCd"))) ? tripM01.get("coCd") : "GUN");
 		}
 		if (!hasText(paramMap.get("reqUserId"))) {
 			paramMap.put("reqUserId", loginUserId);
@@ -3818,7 +3822,7 @@ public class PM51SvcImpl implements PM51Svc {
 		Map<String, Object> result = new HashMap<>();
 		result.put("coCd", hasText(existing.get("coCd")) ? existing.get("coCd") : (hasText(paramMap.get("coCd")) ? paramMap.get("coCd") : "GUN"));
 		result.put("airReqNo", airReqNo);
-		result.put("tripReqNo", existing.get("tripReqNo"));
+		result.put("tripReqNo", hasText(existing.get("tripReqNo")) ? existing.get("tripReqNo") : "");
 		result.put("issueNo", issueNo);
 		result.put("reqStsCd", targetSts);
 		String sendAlertYn = hasText(paramMap.get("sendAlertYn")) ? paramMap.get("sendAlertYn").trim() : "";
@@ -3957,7 +3961,7 @@ public class PM51SvcImpl implements PM51Svc {
 		result.put("offsetCount", offsetCount);
 		result.put("coCd", hasText(existing.get("coCd")) ? existing.get("coCd") : "GUN");
 		result.put("airReqNo", airReqNo);
-		result.put("tripReqNo", existing.get("tripReqNo"));
+		result.put("tripReqNo", hasText(existing.get("tripReqNo")) ? existing.get("tripReqNo") : "");
 		result.put("issueNo", existing.get("issueNo"));
 		result.put("reqTitle", hasText(existing.get("tripPurpose")) ? existing.get("tripPurpose") : existing.get("reqTitle"));
 		result.put("reqUserId", hasText(existing.get("reqUserId")) ? existing.get("reqUserId") : existing.get("creatId"));
@@ -4052,9 +4056,9 @@ public class PM51SvcImpl implements PM51Svc {
 			Set<String> dedupTargets = new HashSet<>();
 			String coCd = String.valueOf(notifyContext.getOrDefault("coCd", "GUN")).trim();
 			if (!hasText(coCd)) coCd = "GUN";
-			String airReqNo = String.valueOf(notifyContext.getOrDefault("airReqNo", "")).trim();
-			String tripReqNo = String.valueOf(notifyContext.getOrDefault("tripReqNo", "")).trim();
-			String reqTitle = String.valueOf(notifyContext.getOrDefault("reqTitle", "")).trim();
+			String airReqNo = notifyContext.get("airReqNo") == null ? "" : String.valueOf(notifyContext.get("airReqNo")).trim();
+			String tripReqNo = notifyContext.get("tripReqNo") == null ? "" : String.valueOf(notifyContext.get("tripReqNo")).trim();
+			String reqTitle = notifyContext.get("reqTitle") == null ? "" : String.valueOf(notifyContext.get("reqTitle")).trim();
 			String titleVar;
 			String cnts;
 			String todoCodeNm;
@@ -4073,7 +4077,8 @@ public class PM51SvcImpl implements PM51Svc {
 				String reqUserId = String.valueOf(notifyContext.getOrDefault("reqUserId", "")).trim();
 				ordrgMngNm = resolveAirAlertUserName(reqUserId);
 				titleVar = "항공권 발권";
-				cnts = "[" + tripReqNo + "/" + airReqNo + "] " + reqTitle
+				String reqDocRef = hasText(tripReqNo) ? (tripReqNo + "/" + airReqNo) : airReqNo;
+				cnts = "[" + reqDocRef + "] " + reqTitle
 						+ " (탑승 " + notifyContext.getOrDefault("paxCount", 1) + "명)";
 				todoCodeNm = "항공권 발권요청";
 				sanctnDiv2 = "발권 처리";
@@ -4084,7 +4089,9 @@ public class PM51SvcImpl implements PM51Svc {
 				String issueNo = String.valueOf(notifyContext.getOrDefault("issueNo", "")).trim();
 				ordrgMngNm = resolveAirAlertUserName(handlerId);
 				titleVar = "항공권 발권완료 확인";
-				cnts = "[" + tripReqNo + (hasText(issueNo) ? "/" + issueNo : "/" + airReqNo) + "] " + reqTitle;
+				String doneMainNo = hasText(issueNo) ? issueNo : airReqNo;
+				String doneDocRef = hasText(tripReqNo) ? (tripReqNo + "/" + doneMainNo) : doneMainNo;
+				cnts = "[" + doneDocRef + "] " + reqTitle;
 				todoCodeNm = "항공권 발권완료";
 				sanctnDiv2 = "확정 일정 및 e-티켓 확인";
 			} else if ("CANCEL".equals(notifyType)) {
@@ -4109,7 +4116,9 @@ public class PM51SvcImpl implements PM51Svc {
 				}
 				ordrgMngNm = resolveAirAlertUserName(hasText(actorId) ? actorId : handlerId);
 				titleVar = isPartial ? "항공권 부분취소 확인" : "항공권 발권취소 확인";
-				cnts = "[" + tripReqNo + (hasText(issueNo) ? "/" + issueNo : "/" + airReqNo) + "] " + reqTitle
+				String cancelMainNo = hasText(issueNo) ? issueNo : airReqNo;
+				String cancelDocRef = hasText(tripReqNo) ? (tripReqNo + "/" + cancelMainNo) : cancelMainNo;
+				cnts = "[" + cancelDocRef + "] " + reqTitle
 						+ (hasText(cancelPaxNms) ? " / 취소대상: " + cancelPaxNms : "")
 						+ (hasText(cancelRsn) ? " / 사유: " + cancelRsn : "");
 				todoCodeNm = isPartial ? "항공권 부분취소" : "항공권 발권취소";
