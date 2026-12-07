@@ -273,7 +273,8 @@ public class WB20Ctr {
 	    	}catch(Exception e) {
 		    	 model.addAttribute("resultCode", 500);
 		    	 String errMsg = e.getMessage();
-		    	 if (errMsg != null && (errMsg.contains("결재") || errMsg.contains("승인"))) {
+		    	 if (errMsg != null && (e instanceof IllegalStateException || e instanceof IllegalArgumentException
+		    			 || errMsg.contains("결재") || errMsg.contains("승인"))) {
 		    		 model.addAttribute("resultMessage", errMsg);
 		    	 } else {
 		 		 	 model.addAttribute("resultMessage", messageUtils.getMessage("fail"));

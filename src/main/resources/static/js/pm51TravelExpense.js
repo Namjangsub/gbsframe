@@ -120,6 +120,22 @@ window.pm51BuildTripCondSelectHtml = window.pm51BuildTripCondSelectHtml || funct
 };
 
 /*
+ * PM51 공용: 프로젝트 목록(TB_PM51D03) 중 출장조건(tripCondCd)이 미선택된 첫 행을 찾는다.
+ * 프로젝트가 0건(영업활동·업무협의·기타 등)이면 null을 반환한다.
+ */
+window.pm51FindMissingProjectTripCond = function(projectList) {
+	if (!$.isArray(projectList) || projectList.length === 0) return null;
+	for (var i = 0; i < projectList.length; i++) {
+		var row = projectList[i] || {};
+		if (!$.trim(row.tripCondCd || '')) {
+			var label = $.trim(row.clntPjtNm || row.salesCd || row.ordrsNo || '') || ((i + 1) + '번째 프로젝트');
+			return { index: i, row: row, label: label };
+		}
+	}
+	return null;
+};
+
+/*
  * 파일첨부(#fileList_area / #airFileList_area) 펼침 시 모달 하단 스크롤 자동 이동 (PM5101P01 / PM5102P01 / PM5104P01 공용)
  * sticky footer 위에서 #fileAttachCnts가 펼쳐졌을 때 화면 아래로 밀린 영역이 모두 보이도록 스크롤을 이동한다.
  */
@@ -466,12 +482,13 @@ window.pm51EvalRptFinancePolicy = function(ctx) {
 	var isMyPending = !!ctx.isMyPending;
 	var generalApprovalDone = !!ctx.generalApprovalDone;
 	var sequentialBlocked = !!ctx.sequentialBlocked;
+	var hasAmDoc = !!ctx.hasAmDoc;
 
 	var canFinanceManage = isAccounting && !paid && actionType !== 'C';
 	var canEditArea2 = canFinanceManage;
 	var canShowFinanceSaveBtn = canFinanceManage;
 	var canShowPayBtn = canFinanceManage && generalApprovalDone && !sequentialBlocked;
-	var canShowLineApproveBtn = isMyPending && !sequentialBlocked;
+	var canShowLineApproveBtn = isMyPending && !sequentialBlocked && !hasAmDoc;
 
 	return {
 		actionType: actionType,
@@ -485,6 +502,106 @@ window.pm51EvalRptFinancePolicy = function(ctx) {
 		canShowPayBtn: canShowPayBtn,
 		canShowLineApproveBtn: canShowLineApproveBtn
 	};
+};
+
+/*
+ * PM51 출장신청서/출장복명서 공용: AM 전자결재 문서 ID 조회.
+ * fileTree.js / WB2001M01.html과 동일한 /user/am/am12/selectDocIdByBizKey 기준으로
+ * AM 연동 문서 존재 여부를 판정한다.
+ */
+window.pm51LookupAmDocId = function(opts) {
+	opts = opts || {};
+	var erpBizKey = $.trim(opts.erpBizKey || '');
+	if (!erpBizKey) return '';
+	var docId = '';
+	var searchParam = {
+		erpBizKey: erpBizKey,
+		todoKey: opts.todoKey || '',
+		todoDiv2CodeId: opts.todoDiv2CodeId || '',
+		coCd: opts.coCd || (typeof jwt !== 'undefined' && jwt && jwt.coCd) || 'GUN',
+		histNo: opts.histNo || '',
+		userId: (typeof jwt !== 'undefined' && jwt && jwt.userId) || ''
+	};
+	try {
+		postAjaxSync('/user/am/am12/selectDocIdByBizKey', searchParam, null, function(res) {
+			if (res && String(res.resultCode) === '200' && res.docId) {
+				docId = String(res.docId);
+			}
+		});
+	} catch (e) {
+		console.warn('PM51 AM 전자결재 docId 조회 예외:', e);
+	}
+	return docId;
+};
+
+/*
+ * PM51 공용: DB 기준으로 지정된 결재구분(todoDiv2CodeId)에서 미완료 최소 순번(sanctnSn) 조회.
+ */
+window.pm51GetActivePendingSnFromDb = function(docNo, todoDiv2CodeId) {
+	if (!docNo || !todoDiv2CodeId) return null;
+	var rows = [];
+	postAjaxSync('/user/wb/wb20/selectGetApprovalList', { todoNo: docNo, todoDiv2CodeId: todoDiv2CodeId }, null, function(data) {
+		rows = (data && data.resultList) ? data.resultList : [];
+	});
+	var minPendingSn = null;
+	$.each(rows, function(idx, row) {
+		if (row.gb === '공유' || row.todoDiv1CodeId === 'TODODIV10') return;
+		if (row.sanctnSttus === 'Y' || (row.todoCfDt && $.trim(row.todoCfDt))) return;
+		var sn = Number(row.sanctnSn || 0);
+		if (!sn) return;
+		if (minPendingSn === null || sn < minPendingSn) {
+			minPendingSn = sn;
+		}
+	});
+	return minPendingSn;
+};
+
+/*
+ * PM51 공용: DB 기준으로 지정된 결재구분(todoDiv2CodeId)의 결재행이 모두 완료되었는지 판정.
+ */
+window.pm51IsApprovalFullyCompletedFromDb = function(docNo, todoDiv2CodeId) {
+	if (!docNo || !todoDiv2CodeId) return false;
+	var rows = [];
+	postAjaxSync('/user/wb/wb20/selectGetApprovalList', { todoNo: docNo, todoDiv2CodeId: todoDiv2CodeId }, null, function(data) {
+		rows = (data && data.resultList) ? data.resultList : [];
+	});
+	var approvalRows = $.grep(rows, function(r) { return r.gb === '결재' || r.todoDiv1CodeId === 'TODODIV20'; });
+	if (approvalRows.length === 0) return false;
+	var allDone = true;
+	$.each(approvalRows, function(idx, row) {
+		var isDone = $.trim(row.todoCfDt || '') || row.sanctnSttus === 'Y';
+		if (!isDone) { allDone = false; return false; }
+	});
+	return allDone;
+};
+
+/*
+ * PM51 공용: AM 전자결재 문서가 없는 레거시 건에 한해 다음 차례 결재자에게 결재요청 알림톡 발송.
+ * AM 문서가 존재하는 건은 AM 백엔드 큐가 결재요청·완료 알림을 담당하므로 프론트 중복 발송을 차단한다.
+ * opts: { docNo, coCd, genDiv2, mngDiv2, sendFn: function(todoDiv2CodeId, sanctnSn) }
+ */
+window.pm51SendLegacyNextApprovalKakao = function(opts) {
+	opts = opts || {};
+	if (!opts.docNo || typeof opts.sendFn !== 'function') return false;
+	var amDocId = window.pm51LookupAmDocId({
+		erpBizKey: opts.docNo,
+		coCd: opts.coCd || (typeof jwt !== 'undefined' && jwt && jwt.coCd) || 'GUN'
+	});
+	if (amDocId) return false;
+
+	var nextGenSn = window.pm51GetActivePendingSnFromDb(opts.docNo, opts.genDiv2);
+	if (nextGenSn !== null) {
+		opts.sendFn(opts.genDiv2, nextGenSn);
+		return true;
+	}
+	if (opts.mngDiv2 && window.pm51IsApprovalFullyCompletedFromDb(opts.docNo, opts.genDiv2)) {
+		var nextMngSn = window.pm51GetActivePendingSnFromDb(opts.docNo, opts.mngDiv2);
+		if (nextMngSn !== null) {
+			opts.sendFn(opts.mngDiv2, nextMngSn);
+			return true;
+		}
+	}
+	return false;
 };
 
 /*

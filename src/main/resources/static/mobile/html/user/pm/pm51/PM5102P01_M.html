@@ -19,6 +19,7 @@
 	<script src="/static/js/jquery.blockUI.js"></script>
 	<!-- 공통결재 (CR0202P02_M.html과 동일 패턴으로 결재 처리 위젯 재사용) -->
 	<script src="/static/js/commApprovalMobile.js"></script>
+	<script src="/static/js/pm51TravelExpense.js"></script>
 	<style>
 		.view-section {
 			border: 1px solid #ddd;
@@ -510,10 +511,9 @@
 			initApprovalWidget();
 
 			// commApprovalMobile.js의 전역 approvalConfirm()을 감싸서, 부서장평가 대상자가 결재승인을 누르면
-			// 평가(validateDeptEvalFields의 검증+saveDeptEvalSync의 저장 로직)가 함께 처리되도록 한다.
+			// 평가 내용만 선저장(skipApproval=Y)한 뒤 공용 결재 승인(commApproval.confirmApproval)을 1회만 수행한다.
 			// 원본 함수는 다른 화면(WB2001P01 모달 등)에서 그대로 쓰이므로 여기서는 재할당만 하고
 			// commApprovalMobile.js 자체는 건드리지 않는다.
-			var originalApprovalConfirm = approvalConfirm;
 			approvalConfirm = function() {
 				// 저장된 평가를 조회하는 관리부서 결재자는 평가 저장 없이 본인 결재만 진행한다.
 				if ($('#deptEvalSection').is(':visible') && !$('#deptEvalCd').prop('disabled')) {
@@ -524,7 +524,17 @@
 						return false;
 					}
 				}
-				return originalApprovalConfirm();
+				$('#appConfirmAnchor').hide();
+				if (commApproval && commApproval.confirmApproval()) {
+					try { kakaoShareTodo($('#tripRptNo').val()); } catch (e) {}
+					if (typeof myTodoStatusRtv === 'function') { myTodoStatusRtv(true); }
+					if (typeof backAfterMobileApproval === 'function') {
+						backAfterMobileApproval();
+					}
+					return true;
+				}
+				$('#appConfirmAnchor').show();
+				return false;
 			};
 		});
 
@@ -970,15 +980,16 @@
 			return true;
 		}
 
-		// 부서장평가 동기 저장 — "결재승인" 클릭 시 approvalConfirm()에서만 호출된다(평가 제출 전용 버튼 없음, PC와 동일).
-		// 저장 성공 후의 화면 종료/이동은 뒤이어 실행되는 원래 결재승인 로직(commApprovalMobile.js)이 담당하므로 여기서는 하지 않는다.
+		// 부서장평가 동기 선저장 — "결재승인" 클릭 시 approvalConfirm()에서만 호출된다(평가 제출 전용 버튼 없음, PC와 동일).
+		// skipApproval='Y'로 평가 내용만 저장하고 실제 결재 승인·알림·화면 이동은 이어지는 commApproval.confirmApproval()에서 1회만 수행한다.
 		function saveDeptEvalSync() {
 			var param = {
 				tripRptNo: $('#tripRptNo').val(),
 				deptEvalCd: $('#deptEvalCd').val(),
 				aprvEvalCd: $('input[name="aprvEvalCd"]:checked').val() || '',
 				userId: jwt.userId,
-				pgmId: $('#pgmId').val()
+				pgmId: $('#pgmId').val(),
+				skipApproval: 'Y'
 			};
 
 			var resultFlag = false;
@@ -986,8 +997,6 @@
 			postAjaxSync("/user/pm/pm51/updateTripRptMngEval", param, null, function (data) {
 				openProgress(false);
 				if (data.resultCode === 200) {
-					kakaoShareTodo(param.tripRptNo);
-					if (typeof myTodoStatusRtv === 'function') { myTodoStatusRtv(); }
 					resultFlag = true;
 				} else if (data.resultCode === 900) {
 					alert(data.resultMessage);
@@ -998,7 +1007,7 @@
 			return resultFlag;
 		}
 
-		// 카카오 알림톡 발송 (PC PM5102P01.html의 kakaoShareTodo 패턴, notifyPm51NextApprover 제거)
+		// 카카오 알림톡 발송 (PC PM5102P01.html의 kakaoShareTodo 패턴)
 		function kakaoShareTodo(docNo) {
 			if (!docNo) return;
 
@@ -1009,13 +1018,28 @@
 
 			var clntNm = (jwt.coCd == "GUN") ? "(주)건양ITT" : "트루넷";
 
-			// 결재요청은 AM 백엔드 큐가 담당하며, 이 화면에서는 기존 공유 알림만 처리한다.
+			// AM 연동 문서는 결재요청을 AM 백엔드 큐가 담당하므로 공유 알림만 발송한다.
+			// AM 문서가 없는 레거시 건에 한해 다음 차례 결재자 결재요청 알림톡을 보완 발송한다.
+			if (typeof window.pm51SendLegacyNextApprovalKakao === 'function') {
+				window.pm51SendLegacyNextApprovalKakao({
+					docNo: docNo,
+					coCd: (popParam && popParam.coCd) || jwt.coCd || 'GUN',
+					genDiv2: 'TODODIV2200',
+					mngDiv2: 'TODODIV2201',
+					sendFn: function(div2, sn) {
+						kakaoSendBody(docNo, 'TODODIV20', div2, '결재', clntNm, teleNo, sn);
+					}
+				});
+			}
+
 			// 신청부서 공유 알림톡 발송
 			kakaoSendBody(docNo, 'TODODIV10', 'TODODIV1200', '공유', clntNm, teleNo);
 
-			// 신청부서 결재 완료 후 관리부서 결재 알림톡 발송
-			if (isApprovalFullyCompleted()) {
-				// 관리부서 공유 알림톡 발송
+			// 신청부서 결재 완료 후 관리부서 공유 알림톡 발송 (DB 최신 상태 기준)
+			var isGenDone = (typeof window.pm51IsApprovalFullyCompletedFromDb === 'function')
+				? window.pm51IsApprovalFullyCompletedFromDb(docNo, 'TODODIV2200')
+				: isApprovalFullyCompleted();
+			if (isGenDone) {
 				kakaoSendBody(docNo, 'TODODIV10', 'TODODIV1201', '공유', clntNm, teleNo);
 			}
 		}

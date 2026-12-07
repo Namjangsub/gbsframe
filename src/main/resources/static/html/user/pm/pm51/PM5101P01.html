@@ -1280,7 +1280,7 @@
 						&& $nativeApproveButton.css('display') !== 'none';
 					var $commonApproveButtons = $popBottomBtn.find('.callApprovalWorking');
 
-					if (nativeApproveVisible) {
+					if (pm51SequentialBlocked || nativeApproveVisible) {
 						$commonApproveButtons.each(function() {
 							var $button = $(this);
 							if ($button.attr('data-pm51-hidden-by-native') !== 'Y') {
@@ -1336,6 +1336,9 @@
 						afterPaste: function() {
 							autoFillEmptyTravelerCounts();
 							recalcExpenseFromTravelerGrid();
+							if (!window.pm51TravelerExpenseSyncing) {
+								onPm51FinanceAreaChanged(false);
+							}
 						}
 					},
 					projectGrid: {
@@ -1476,6 +1479,11 @@
 			if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 				renderTripReqChgDiff();
 			}
+		});
+
+		// 자금집행담당자 작성 영역(SPECRTS15) 입력값 변경 감지: 변경 전까지 financeSaveBtn/payBtn을 숨겼다가 변경 시 노출
+		$('#popForm').on('input.pm51FinanceDirty change.pm51FinanceDirty', '#financeExpenseSectionWrap input, #financeExpenseSectionWrap select, #financeExpenseSectionWrap textarea, #payRmk', function () {
+			onPm51FinanceAreaChanged(false);
 		});
 
 		// 보호모드(readonly-check)인 경우 라벨 클릭이나 마우스 클릭으로 상태 변경이 되지 않도록 강제 차단
@@ -1725,6 +1733,9 @@
 					}
 					if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 						renderTripReqChgDiff();
+					}
+					if (!window.pm51TravelerExpenseSyncing) {
+						onPm51FinanceAreaChanged(false);
 					}
 				}
 			},
@@ -3038,6 +3049,10 @@
 			return;
 		}
 		setPm51LegacyPayTableLocked(false);
+		pm5101AmDocCacheKey = '';
+		pm5101AmDocId = '';
+		pm51FinanceAreaDirty = false;
+		pm51FinanceInitialSnapshot = null;
 		postAjax("/user/pm/pm51/selectTripReqDtl", { tripReqNo: tripReqNo, userId: jwt.userId }, null, function (data) {
 			if (!data || !data.result || !data.result.m01) {
 				var msg = (data && data.resultMessage) ||
@@ -3247,6 +3262,9 @@
 			// 편집정책 적용 과정의 자동계산 덮어쓰기 방지: DB 경비값을 최종 반영
 			bindExpenseTableData(expenseList);
 			setPm51LegacyPayTableLocked(isLegacyPayTableDocument());
+			// 초기 로드 완료 시점의 자금집행담당자 작성 영역 스냅샷을 기준으로 변경 감지 시작 (초기에는 financeSaveBtn/payBtn 숨김)
+			resetPm51FinanceDirtyTracking();
+			syncPm51FinanceButtons(master);
 
 			// 신청인 담당팀장 결재 완료 시 출력 버튼 노출
 			if (canPrintTripReq()) {
@@ -4084,22 +4102,27 @@
 		postAjaxSync("/user/wb/wb20/insertApprovalLine", paramMap, null, function(data) {
 			if (data.resultCode === 200) {
 				var todoYn = (data.result && data.result.todoYn) ? data.result.todoYn : '';
+				var notifyHandledByAm = (data.result && data.result.notifyHandledByAm) ? data.result.notifyHandledByAm : '';
 				var isPm51Seq = todoDiv2CodeId === 'TODODIV2190' || todoDiv2CodeId === 'TODODIV2191'
 							 || todoDiv2CodeId === 'TODODIV2200' || todoDiv2CodeId === 'TODODIV2201';
-				// 결재 완료 후 처리
-				if (todoYn === 'Y') {
-					// 모든 결재가 완료됨 — sendTodoFinal (최종결재 알림톡)
-					if (typeof sendTodoFinal === 'function') {
-						sendTodoFinal(paramMap);
-					}
-				} else if (typeof notifyPm51NextApprover === 'function' && isPm51Seq) {
-					// PM51 순차결재: 중간 결재자가 승인하면 다음 차례에 알림톡
-					var pm51HasNext = notifyPm51NextApprover(paramMap.todoNo, paramMap.todoDiv2CodeId, paramMap.pgmId);
-					if (!pm51HasNext && typeof PM51_SEQUENTIAL_DIV_MAP !== 'undefined' && PM51_SEQUENTIAL_DIV_MAP.hasOwnProperty(paramMap.todoDiv2CodeId)) {
-						// 신청부서 결재 완료 → 관리부서 결재 시작
-						notifyPm51NextApprover(paramMap.todoNo, PM51_SEQUENTIAL_DIV_MAP[paramMap.todoDiv2CodeId], paramMap.pgmId);
+				// AM 백엔드 큐가 알림을 이미 처리한 경우(notifyHandledByAm === 'Y')에는 결재 알림 중복 발송을 생략한다.
+				if (notifyHandledByAm !== 'Y') {
+					if (todoYn === 'Y') {
+						// 모든 결재가 완료됨 — sendTodoFinal (최종결재 알림톡)
+						if (typeof sendTodoFinal === 'function') {
+							sendTodoFinal(paramMap);
+						}
+					} else if (typeof notifyPm51NextApprover === 'function' && isPm51Seq) {
+						// PM51 순차결재: 중간 결재자가 승인하면 다음 차례에 알림톡
+						var pm51HasNext = notifyPm51NextApprover(paramMap.todoNo, paramMap.todoDiv2CodeId, paramMap.pgmId);
+						if (!pm51HasNext && typeof PM51_SEQUENTIAL_DIV_MAP !== 'undefined' && PM51_SEQUENTIAL_DIV_MAP.hasOwnProperty(paramMap.todoDiv2CodeId)) {
+							// 신청부서 결재 완료 → 관리부서 결재 시작
+							notifyPm51NextApprover(paramMap.todoNo, PM51_SEQUENTIAL_DIV_MAP[paramMap.todoDiv2CodeId], paramMap.pgmId);
+						}
 					}
 				}
+				// 공유 알림(신청/관리부서) 및 AM 미연동 레거시 건의 다음 차례 결재요청 알림 보완
+				try { kakaoShareTodo(tripReqNo); } catch (e) {}
 				// 결재 상태 갱신
 				if (typeof myTodoStatusRtv === 'function') {
 					myTodoStatusRtv(true);
@@ -4384,6 +4407,9 @@
 			if (targetGrid.target.repaint) {
 				targetGrid.target.repaint();
 			}
+			if (targetGrid === gridViewApprovalMng) {
+				onPm51FinanceAreaChanged(true);
+			}
 		});
 	}
 
@@ -4439,6 +4465,7 @@
 				gridViewApprovalMng.target.removeRow(selRow);
 				$.gridNoSet(gridViewApprovalMng, "sanctnSn");
 				gridResize(gridViewApprovalMng, gridViewApprovalMng.target.getList().length);
+				onPm51FinanceAreaChanged(true);
 			}
 		}
 	}
@@ -4593,11 +4620,13 @@
 		}
 	}
 
-	// 영업PM 본인 전용: 영업확인/출장조건/고객사지원범위 저장 + 본인 결재완료 처리 (본인 결재 미결 상태에서만 호출됨)
-	function saveTripReqSalesInfo() {
+	// 영업PM 본인 전용: 영업확인/출장조건/고객사지원범위 저장 (+ skipApproval !== true 이면 본인 결재완료 처리)
+	// AM 전자결재 연계(skipApproval === true) 시에는 선저장만 동기 수행하고 boolean 결과를 반환해 AM1201P01 오픈 여부를 결정한다.
+	function saveTripReqSalesInfo(skipApproval) {
+		var isPreSaveOnly = (skipApproval === true);
 		if (!validateSalesRequired()) {
 			window.isSavingTripReq = false;
-			return;
+			return false;
 		}
 
 		var trfcSubVals = [];
@@ -4623,8 +4652,38 @@
 			sprtEtcTxt: isSprtNone ? '지원없음' : ($('#sprtEtcTxt').val() || ''),
 			custSprtTxt: $('#custSprtTxt').val() || '',
 			userId: jwt.userId,
-			pgmId: $('#pgmId').val()
+			pgmId: $('#pgmId').val(),
+			skipApproval: isPreSaveOnly ? 'Y' : 'N'
 		};
+
+		if (isPreSaveOnly) {
+			var isSaved = false;
+			postAjaxSync("/user/pm/pm51/updateTripReqSalesInfo", param, null, function (data) {
+				window.isSavingTripReq = false;
+				if (data && data.resultCode === 200) {
+					isSaved = true;
+					if (currentTripReqMaster) {
+						currentTripReqMaster.salesCnfrmYn = param.salesCnfrmYn;
+						currentTripReqMaster.salesCnfrmDt = param.salesCnfrmDt;
+						currentTripReqMaster.tripCondCd = param.tripCondCd;
+						currentTripReqMaster.etc = param.etc;
+						currentTripReqMaster.sprtTrfcYn = param.sprtTrfcYn;
+						currentTripReqMaster.sprtTrfcTxt = param.sprtTrfcTxt;
+						currentTripReqMaster.sprtLdgYn = param.sprtLdgYn;
+						currentTripReqMaster.sprtMealYn = param.sprtMealYn;
+						currentTripReqMaster.sprtMealTxt = param.sprtMealTxt;
+						currentTripReqMaster.sprtEtcYn = param.sprtEtcYn;
+						currentTripReqMaster.sprtEtcTxt = param.sprtEtcTxt;
+						currentTripReqMaster.custSprtTxt = param.custSprtTxt;
+					}
+				} else if (data && data.resultCode === 900) {
+					alert(data.resultMessage);
+				} else {
+					alert("저장 중 오류 발생: " + ((data && data.resultMessage) || ''));
+				}
+			});
+			return isSaved;
+		}
 
 		postAjax("/user/pm/pm51/updateTripReqSalesInfo", param, null, function (data) {
 			window.isSavingTripReq = false;
@@ -4653,7 +4712,17 @@
 				alert("저장 중 오류 발생: " + data.resultMessage);
 			}
 		});
+		return true;
 	}
+
+	// 공통 fileTree.js 확장점: AM 전자결재(AM1201P01) 오픈 직전 영업PM 확인사항만 선저장한다.
+	window.savePm5101SalesInfoBeforeApproval = function(row) {
+		var myTripReqNo = $('#tripReqNo').val() || '';
+		if (!myTripReqNo) return true;														// 이 팝업이 닫힌 뒤
+		if (row && row.todoNo && String(row.todoNo) !== String(myTripReqNo)) return true;	// 다른 문서
+		if (!isSalesPmApprovalPending()) return true;										// 영업PM 미결 차례가 아니면 바로 진행
+		return saveTripReqSalesInfo(true);
+	};
 
 	function validateSalesRequired() {
 		if (!$('#salesCnfrmYn').is(':checked')) {
@@ -4661,6 +4730,26 @@
 			alert("영업팀 확인을 체크해주세요.");
 			$('#salesCnfrmYn').focus();
 			return false;
+		}
+		var projectList = (projectGridView && projectGridView.target && projectGridView.target.getList)
+			? (projectGridView.target.getList() || []) : [];
+		var missingProject = (typeof window.pm51FindMissingProjectTripCond === 'function')
+			? window.pm51FindMissingProjectTripCond(projectList) : null;
+		if (missingProject) {
+			var $projectGridBox = $('[data-ax5grid="projectGrid"]');
+			$projectGridBox.addClass('error-outline');
+			$projectGridBox.one('click change', function() {
+				$projectGridBox.removeClass('error-outline');
+			});
+			alert("프로젝트(" + missingProject.label + ")의 출장조건을 선택해주세요.");
+			var $sel = $projectGridBox.find('.project-trip-cond-sel[data-dindex="' + missingProject.index + '"]');
+			if ($sel.length) {
+				$sel.focus();
+			}
+			return false;
+		}
+		if (projectList.length > 0) {
+			syncSalesTripCondFromProjectGrid(false);
 		}
 		var selectedTripCondCds = getSelectedTripCondCds();
 		if (!selectedTripCondCds) {
@@ -4827,6 +4916,77 @@
 		}
 	}
 
+	var pm51FinanceAreaDirty = false;
+	var pm51FinanceInitialSnapshot = null;
+
+	// 자금집행담당자 작성 영역(SPECRTS15) 및 연동된 출장자 금액·일정의 현재 값 스냅샷 생성
+	function capturePm51FinanceSnapshot() {
+		var $popForm = $('#popForm');
+		var fieldIds = [
+			'tripAreaDiv', 'currCd', 'currCd2', 'payRmk',
+			'payAmt_traffic', 'payAmt_lodging', 'payAmt_meal', 'payAmt_daily', 'payAmt_special',
+			'payAmtUsd_traffic', 'payAmtUsd_lodging', 'payAmtUsd_meal', 'payAmtUsd_daily', 'payAmtUsd_special',
+			'payAmtUsd2_traffic', 'payAmtUsd2_lodging', 'payAmtUsd2_meal', 'payAmtUsd2_daily', 'payAmtUsd2_special',
+			'payAmtTrafficTxt', 'payAmtLodgingTxt', 'payAmtMealTxt', 'payAmtDailyTxt', 'payAmtSpecialTxt', 'payAmtTotalTxt'
+		];
+		var fields = {};
+		$.each(fieldIds, function(_, id) {
+			fields[id] = String($popForm.find('#' + id).val() || '').trim();
+		});
+		var travelerRows = [];
+		var tList = (travelerGridView && travelerGridView.target && travelerGridView.target.getList)
+			? (travelerGridView.target.getList() || []) : [];
+		$.each(tList, function(_, r) {
+			if (!r) return;
+			travelerRows.push([
+				r.tripStDt || '', r.tripStTm || '', r.tripEdDt || '', r.tripEdTm || '',
+				r.nightCnt || '', r.dayCnt || '', r.eatCnt || '',
+				r.trafficAmt || '', r.lodgingAmt || '', r.mealAmt || '', r.dailyAmt || '', r.specialAmt || '',
+				r.trafficAmtUsd || '', r.lodgingAmtUsd || '', r.mealAmtUsd || '', r.dailyAmtUsd || '', r.specialAmtUsd || '',
+				r.trafficAmtUsd2 || '', r.lodgingAmtUsd2 || '', r.mealAmtUsd2 || '', r.dailyAmtUsd2 || '', r.specialAmtUsd2 || ''
+			].join('|'));
+		});
+		return JSON.stringify({ fields: fields, travelers: travelerRows });
+	}
+
+	function resetPm51FinanceDirtyTracking() {
+		pm51FinanceAreaDirty = false;
+		pm51FinanceInitialSnapshot = capturePm51FinanceSnapshot();
+	}
+
+	function hasPm51FinanceAreaChanged() {
+		if (pm51FinanceAreaDirty) return true;
+		if (pm51FinanceInitialSnapshot === null) return false;
+		return capturePm51FinanceSnapshot() !== pm51FinanceInitialSnapshot;
+	}
+
+	// 자금집행담당자 작성 영역이 변경된 경우에만 권한 범위 내에서 financeSaveBtn / payBtn을 노출한다.
+	// 단, 지급완료처리(actionType === 'PAY')로 진입한 경우에는 별도 수정 없이도 지급완료 처리할 수 있도록 payBtn을 즉시 노출한다.
+	function syncPm51FinanceButtons(master) {
+		var $popArea = $('#popForm').closest('.popup_area');
+		var doc = master || currentTripReqMaster || null;
+		var actionType = (popParam && popParam.actionType) || $('#actionType').val() || '';
+		if (!doc || actionType === 'C' || actionType === 'CHG' || (doc.aprvStsCd || doc.APRV_STS_CD) === 'APRVSTS00') {
+			$popArea.find('#financeSaveBtn, #payBtn').hide();
+			return;
+		}
+		var fp = getPm5101FinancePolicy(doc);
+		var isPayMode = actionType === 'PAY';
+		var changed = hasPm51FinanceAreaChanged();
+		var allowFinanceSave = !!fp.canShowFinanceSaveBtn && !(isPayMode && !fp.generalApprovalDone);
+		var allowPay = !!fp.canShowPayBtn && !pm51SequentialBlocked;
+		$popArea.find('#financeSaveBtn').toggle(changed && allowFinanceSave);
+		$popArea.find('#payBtn').toggle((isPayMode || changed) && allowPay);
+	}
+
+	function onPm51FinanceAreaChanged(forceDirty) {
+		if (pm51FinanceInitialSnapshot === null) return;
+		if (forceDirty === true) {
+			pm51FinanceAreaDirty = true;
+		}
+		syncPm51FinanceButtons(currentTripReqMaster);
+	}
+
 	// 통화단위(원화/외화)에 따른 지급금액 외화 항목 입력 가능 여부를 정책 적용 마지막 단계에서 강제하기 위한 래퍼.
 	// applyEditPolicyInner 내부에는 조기 return이 여러 곳에 있어, 그 안에서 직접 호출하면 일부 분기를 놓칠 수 있음.
 	function applyEditPolicy(master) {
@@ -4842,6 +5002,8 @@
 		applyPm51SequentialBlock();
 		// 호출한 부모 화면과 무관하게 팝업 자체의 결재선 상태로 저장/결재 버튼을 최종 정리한다.
 		applySaveApproveButtonPolicy(master);
+		// 자금집행담당자 작성 영역 변경 여부에 따라 financeSaveBtn / payBtn 노출 제어
+		syncPm51FinanceButtons(master);
 		// 일반 출장자 신규 작성 시 ②③ 영역 자동 숨김, 영업PM·자금내역 등록 시 조회 노출 (영업PM/자금담당자는 상시 노출 유지)
 		applySalesFinanceSectionVisibility(master);
 		if (typeof window.syncPm51ApprovalButtons === 'function') {
@@ -4964,7 +5126,12 @@
 
 		if (isPendingApprover) {
 			$popArea.find('#saveBtn').hide();
-			$('#lineApproveBtn').show();
+			// AM 전자결재 문서가 연결된 건은 전용 '결재' 버튼을 숨기고 공통 '결재처리'(AM1201P01)로 일원화한다.
+			if (hasPm5101AmDoc()) {
+				$('#lineApproveBtn').hide();
+			} else {
+				$('#lineApproveBtn').show();
+			}
 		} else {
 			$('#lineApproveBtn').hide();
 		}
@@ -5614,6 +5781,7 @@
 		window.pm51TravelerExpenseSyncing = false;
 
 		syncPaymentTableFromTravelers({ force: true });
+		onPm51FinanceAreaChanged(true);
 	}
 
 	function setPm51LegacyPayTableLocked(locked) {
@@ -5739,6 +5907,9 @@
 			$('#popForm').find(remarkIds[item]).val(remarks[item].join(', '));
 		});
 		calcTableTotal();
+		if (!window.pm51TravelerExpenseSyncing) {
+			onPm51FinanceAreaChanged(false);
+		}
 	}
 
 	// 테이블 금액 총합 연동
@@ -6694,7 +6865,20 @@
 			}
 		});
 
-		// 결재요청은 AM 백엔드 큐가 담당하며, 이 화면에서는 기존 공유 알림만 처리한다.
+		// AM 연동 문서는 결재요청을 AM 백엔드 큐가 담당하므로 공유 알림만 발송한다.
+		// AM 문서가 없는 레거시 건에 한해 다음 차례 결재자 결재요청 알림톡을 보완 발송한다.
+		if (typeof window.pm51SendLegacyNextApprovalKakao === 'function') {
+			window.pm51SendLegacyNextApprovalKakao({
+				docNo: docNo,
+				coCd: (currentTripReqMaster && currentTripReqMaster.coCd) || jwt.coCd || 'GUN',
+				genDiv2: 'TODODIV2190',
+				mngDiv2: 'TODODIV2191',
+				sendFn: function(div2, sn) {
+					kakaoSendBody(docNo, 'TODODIV20', div2, '결재', clntNm, teleNo, sn);
+				}
+			});
+		}
+
 		kakaoSendBody(docNo, 'TODODIV10', 'TODODIV1190', '공유', clntNm, teleNo);	// 개인 공유 (순서 무관, 전체 발송)
 
 		// 관리부서 결재/공유는 신청부서 결재가 모두 완료된 이후에만 시작 (관리부서 내에서도 SPECRTS14 등록순 순차결재)
@@ -6865,7 +7049,7 @@
 
 	function clearAllErrorStyles() {
 		$('#popForm th, #popForm td').removeClass('error-outline');
-		$('[data-ax5grid="travelerGrid"]').removeClass('error-outline');
+		$('[data-ax5grid="travelerGrid"], [data-ax5grid="projectGrid"]').removeClass('error-outline');
 	}
 
 	// 출장유형이 영업활동(PM51TYPE10)/업무협의(PM51TYPE20)/기타(PM51TYPE90)이면 Sales Code·영업PM명·장비명·프로젝트명을 선택(Option) 입력으로 전환
@@ -7024,6 +7208,51 @@
 		var status = String(elem.sanctnSttus || '').trim().toUpperCase();
 		var statusNm = String(elem.sanctnSttusNm || '').trim();
 		return status === 'N' || statusNm === '미승인';
+	}
+
+	var pm5101AmDocCacheKey = '';
+	var pm5101AmDocId = '';
+
+	function findMyPendingApprovalRow() {
+		var pendingRow = null;
+		if (gridViewApproval && gridViewApproval.target && gridViewApproval.target.getList) {
+			$.each(gridViewApproval.target.getList() || [], function(idx, elem) {
+				if (isPm51LoginUserApprovalRow(elem) && isPm51PendingApprovalRow(elem)) {
+					pendingRow = elem;
+					return false;
+				}
+			});
+		}
+		if (!pendingRow && gridViewApprovalMng && gridViewApprovalMng.target && gridViewApprovalMng.target.getList) {
+			$.each(gridViewApprovalMng.target.getList() || [], function(idx, elem) {
+				if (isPm51LoginUserApprovalRow(elem) && isPm51PendingApprovalRow(elem)) {
+					pendingRow = elem;
+					return false;
+				}
+			});
+		}
+		return pendingRow;
+	}
+
+	function hasPm5101AmDoc() {
+		var doc = currentTripReqMaster || null;
+		if (doc && (doc.aprvStsCd || doc.APRV_STS_CD) === 'APRVSTS00') return false;
+		var tripReqNo = $.trim($('#tripReqNo').val() || (doc && (doc.tripReqNo || doc.TRIP_REQ_NO)) || '');
+		if (!tripReqNo) return false;
+		var pendingRow = findMyPendingApprovalRow();
+		var cacheKey = tripReqNo + '|' + (pendingRow ? (pendingRow.todoKey || '') : '') + '|' + (pendingRow ? (pendingRow.todoDiv2CodeId || '') : '');
+		if (pm5101AmDocCacheKey !== cacheKey) {
+			pm5101AmDocCacheKey = cacheKey;
+			pm5101AmDocId = (typeof window.pm51LookupAmDocId === 'function')
+				? window.pm51LookupAmDocId({
+					erpBizKey: tripReqNo,
+					todoKey: pendingRow ? (pendingRow.todoKey || '') : '',
+					todoDiv2CodeId: pendingRow ? (pendingRow.todoDiv2CodeId || '') : '',
+					coCd: (pendingRow && pendingRow.coCd) || (doc && doc.coCd) || jwt.coCd || 'GUN'
+				})
+				: '';
+		}
+		return !!pm5101AmDocId;
 	}
 
 	function isMyApprovalPending() {

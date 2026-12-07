@@ -1650,6 +1650,24 @@ public class AM11SvcImpl implements AM11Svc {
         paramMap.put("lineSeq", lineSeq);
         paramMap.put("pgmId", "AM1201P01");
 
+        // Final Pre-Check: 전결 순번 이후 결재자가 이미 승인/반려 처리한 경우 전결 취소 불가
+        List<Map<String, Object>> currentLines = am11Mapper.selectApprovalLineList(paramMap);
+        if (currentLines != null) {
+            for (Map<String, Object> line : currentLines) {
+                if (line == null || line.get("lineSeq") == null) continue;
+                int seq = Integer.parseInt(String.valueOf(line.get("lineSeq")));
+                if (seq <= lineSeq) continue;
+                String lType = lineTypeOf(line);
+                if ("COOP".equals(lType) || "REF".equals(lType) || "REFERENCE".equals(lType) || "NOTIFY".equals(lType)) {
+                    continue;
+                }
+                String lStatus = valueOf(line.get("lineStatus"));
+                if ("APPROVED".equals(lStatus) || "REJECTED".equals(lStatus)) {
+                    throw new IllegalStateException("이후 결재자가 이미 결재 처리하여 전결을 취소할 수 없습니다.");
+                }
+            }
+        }
+
         if (valueOf(paramMap.get("userNm")).isEmpty()
                 || valueOf(paramMap.get("deptNm")).isEmpty()
                 || valueOf(paramMap.get("levelNm")).isEmpty()) {
@@ -1662,12 +1680,30 @@ public class AM11SvcImpl implements AM11Svc {
 
         Map<String, Object> info = am11Mapper.selectApprovalDocInfo(paramMap);
         String erpKey = valueOf(info == null ? null : info.get("erpBizKey"));
+        String wb20Div2CodeId = valueOf(arbitLine.get("wb20Div2CodeId"));
+        Object wb20SanctnSnObj = arbitLine.get("wb20SanctnSn");
         if (!erpKey.isEmpty()) {
             Map<String, Object> wb = new HashMap<>(paramMap);
             wb.put("coCd", valueOf(doc.get("coCd")));
             wb.put("erpBizKey", erpKey);
-            wb.put("wb20SanctnSn", lineSeq);
+            wb.put("todoDiv2CodeId", wb20Div2CodeId);
+            wb.put("wb20SanctnSn", wb20SanctnSnObj != null ? wb20SanctnSnObj : lineSeq);
             am11Mapper.resetWb20ArbitRemainingLines(wb);
+
+            // 출장신청서(TODODIV2190) / 출장복명서(TODODIV2200) 신청부서 전결 취소 시 결재상태를 진행중(APRVSTS02)으로 복구
+            if ("TODODIV2190".equals(wb20Div2CodeId)) {
+                Map<String, Object> pm51StsParam = new HashMap<>();
+                pm51StsParam.put("tripReqNo", erpKey);
+                pm51StsParam.put("aprvStsCd", "APRVSTS02");
+                pm51StsParam.put("userId", userId);
+                am11Mapper.updatePm51TripReqAprvSts(pm51StsParam);
+            } else if ("TODODIV2200".equals(wb20Div2CodeId)) {
+                Map<String, Object> pm52StsParam = new HashMap<>();
+                pm52StsParam.put("tripRptNo", erpKey);
+                pm52StsParam.put("aprvStsCd", "APRVSTS02");
+                pm52StsParam.put("userId", userId);
+                am11Mapper.updatePm52TripRptAprvSts(pm52StsParam);
+            }
         }
 
         Map<String, Object> status = new HashMap<>(paramMap);

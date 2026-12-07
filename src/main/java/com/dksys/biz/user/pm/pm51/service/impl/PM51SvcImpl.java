@@ -1799,11 +1799,17 @@ public class PM51SvcImpl implements PM51Svc {
 		userInfoParam.put("userId", applicantId);
 		Map<String, String> applicantInfo = cm06Mapper.selectUserInfo(userInfoParam);
 
-		boolean isApplicantTeamManager = applicantInfo != null && "Y".equals(applicantInfo.get("teamManager"));
+		boolean isApplicantTeamManager = applicantInfo != null
+				&& ("TEAM01".equals(applicantInfo.get("teamManager")) || "Y".equals(applicantInfo.get("teamManager")));
 		boolean isSelfTeamManagerEdit = isApplicantTeamManager && hasText(applicantId) && applicantId.equals(callerId);
-		boolean isApproverTeamManager = applicantInfo != null
+		boolean isProdTeamManager = applicantInfo != null
+				&& hasText(applicantInfo.get("deptId"))
+				&& applicantInfo.get("deptId").startsWith("GUN60")
+				&& "sms".equals(callerId);
+		boolean isApproverTeamManager = (applicantInfo != null
 				&& hasText(applicantInfo.get("mngId"))
-				&& applicantInfo.get("mngId").equals(callerId);
+				&& applicantInfo.get("mngId").equals(callerId))
+				|| isProdTeamManager;
 
 		if (!isSelfTeamManagerEdit && !isApproverTeamManager) {
 			throw new RuntimeException("담당 팀장만 부서장평가를 수정할 수 있습니다.");
@@ -1811,14 +1817,23 @@ public class PM51SvcImpl implements PM51Svc {
 
 		int result = pm51Mapper.updateTripRptMngEval(paramMap);
 
-		// 부서장평가 저장과 동시에, 호출자 본인의 미결 결재선(TODODIV2200) 결재처리(승인완료) 진행
-		// AM 전자결재 연동 문서(PM52)가 존재하는 경우 AM 승인을 우선 호출하면,
-		// AM11SvcImpl.executeLinkedWb20Approval을 통해 WB20 결재선도 함께 자동 승인 연계된다.
+		// AM 전자결재 연동 문서(PM52)가 존재하는 경우 최신 복명서 내용으로 본문 HTML/JSON 동기화
 		String tripRptNo = paramMap.get("tripRptNo");
 		Map<String, String> docParam = new HashMap<>();
 		docParam.put("tripReqNo", tripRptNo);
 		Map<String, String> amDoc = pm51Mapper.selectAmDocInfoByTripReqNo(docParam);
+		if (amDoc != null && hasText(amDoc.get("docId"))) {
+			refreshTripRptAmDocContent(amDoc.get("docId"), tripRptNo, callerId, paramMap.get("pgmId"));
+		}
 
+		// AM 결재화면(AM1201P01) 연계 전 선저장 전용 호출인 경우 결재 승인은 AM 화면에서 진행하도록 생략
+		if ("Y".equals(paramMap.get("skipApproval"))) {
+			return result;
+		}
+
+		// 부서장평가 저장과 동시에, 호출자 본인의 미결 결재선(TODODIV2200) 결재처리(승인완료) 진행
+		// AM 전자결재 연동 문서(PM52)가 존재하는 경우 AM 승인을 우선 호출하면,
+		// AM11SvcImpl.executeLinkedWb20Approval을 통해 WB20 결재선도 함께 자동 승인 연계된다.
 		boolean amApproved = false;
 		if (amDoc != null && hasText(amDoc.get("docId"))) {
 			String docId = amDoc.get("docId");
@@ -1920,26 +1935,73 @@ public class PM51SvcImpl implements PM51Svc {
 			}
 		}
 
-		int result = pm51Mapper.updateTripReqSalesInfo(paramMap);
-
-		// 영업PM 결재 시 프로젝트별 출장조건 수정 내용 저장 (TB_PM51D03.TRIP_COND_CD)
+		// 영업PM 결재 시 프로젝트 그리드(TB_PM51D03) 출장조건 필수 선택 검증 (프로젝트가 1건 이상인 경우)
+		List<Map<String, String>> projectArr = null;
+		Map<String, String> submittedProjectTripCond = new HashMap<>();
 		if (hasText(paramMap.get("projectArr"))) {
 			Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
 			Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>() {
 			}.getType();
-			List<Map<String, String>> projectArr = gsonDtl.fromJson(paramMap.get("projectArr"), dtlMap);
-			if (projectArr != null && !projectArr.isEmpty()) {
+			projectArr = gsonDtl.fromJson(paramMap.get("projectArr"), dtlMap);
+			if (projectArr != null) {
 				for (Map<String, String> projectMap : projectArr) {
 					if (projectMap == null || !hasText(projectMap.get("seq"))) {
 						continue;
 					}
-					Map<String, String> updParam = new HashMap<>();
-					updParam.put("tripReqNo", paramMap.get("tripReqNo"));
-					updParam.put("seq", projectMap.get("seq"));
-					updParam.put("tripCondCd", projectMap.get("tripCondCd"));
-					pm51Mapper.updateTripReqD03TripCond(updParam);
+					String seqKey = projectMap.get("seq").trim();
+					String condVal = projectMap.get("tripCondCd") == null ? "" : projectMap.get("tripCondCd").trim();
+					submittedProjectTripCond.put(seqKey, condVal);
 				}
 			}
+		}
+		List<Map<String, String>> dbProjects = pm51Mapper.selectTripReqD03(paramMap);
+		if (dbProjects != null && !dbProjects.isEmpty()) {
+			int idx = 0;
+			for (Map<String, String> dbRow : dbProjects) {
+				idx++;
+				if (dbRow == null) continue;
+				Map<?, ?> rawRow = (Map<?, ?>) dbRow;
+				String seqKey = rawRow.get("seq") == null ? "" : String.valueOf(rawRow.get("seq")).trim();
+				String effectiveCond = submittedProjectTripCond.containsKey(seqKey)
+						? submittedProjectTripCond.get(seqKey)
+						: (rawRow.get("tripCondCd") == null ? "" : String.valueOf(rawRow.get("tripCondCd")).trim());
+				if (!hasText(effectiveCond)) {
+					String pjtLabel = rawRow.get("clntPjtNm") != null ? String.valueOf(rawRow.get("clntPjtNm")).trim() : "";
+					if (!hasText(pjtLabel) && rawRow.get("salesCd") != null) pjtLabel = String.valueOf(rawRow.get("salesCd")).trim();
+					if (!hasText(pjtLabel) && rawRow.get("ordrsNo") != null) pjtLabel = String.valueOf(rawRow.get("ordrsNo")).trim();
+					if (!hasText(pjtLabel)) pjtLabel = idx + "번째 프로젝트";
+					throw new IllegalStateException("프로젝트(" + pjtLabel + ")의 출장조건을 선택해주세요.");
+				}
+			}
+		}
+
+		int result = pm51Mapper.updateTripReqSalesInfo(paramMap);
+
+		// 영업PM 결재 시 프로젝트별 출장조건 수정 내용 저장 (TB_PM51D03.TRIP_COND_CD)
+		if (projectArr != null && !projectArr.isEmpty()) {
+			for (Map<String, String> projectMap : projectArr) {
+				if (projectMap == null || !hasText(projectMap.get("seq"))) {
+					continue;
+				}
+				Map<String, String> updParam = new HashMap<>();
+				updParam.put("tripReqNo", paramMap.get("tripReqNo"));
+				updParam.put("seq", projectMap.get("seq"));
+				updParam.put("tripCondCd", projectMap.get("tripCondCd"));
+				pm51Mapper.updateTripReqD03TripCond(updParam);
+			}
+		}
+
+		// AM 전자결재 연동 문서(PM51)가 존재하는 경우 영업확인/출장조건/고객지원사항 변경 내용을 본문 HTML/JSON에 동기화
+		Map<String, String> salesDocParam = new HashMap<>();
+		salesDocParam.put("tripReqNo", paramMap.get("tripReqNo"));
+		Map<String, String> salesAmDoc = pm51Mapper.selectAmDocInfoByTripReqNo(salesDocParam);
+		if (salesAmDoc != null && hasText(salesAmDoc.get("docId"))) {
+			refreshTripReqAmDocContent(salesAmDoc.get("docId"), paramMap.get("tripReqNo"), callerId, paramMap.get("pgmId"));
+		}
+
+		// AM 결재화면(AM1201P01) 연계 전 선저장 전용 호출인 경우 결재 승인은 AM 화면에서 진행하도록 생략
+		if ("Y".equals(paramMap.get("skipApproval"))) {
+			return result;
 		}
 
 		Map<String, String> approveParam = new HashMap<>(myPendingLine);
@@ -1949,6 +2011,74 @@ public class PM51SvcImpl implements PM51Svc {
 		wb20Svc.insertApprovalLine(approveParam);
 
 		return result;
+	}
+
+	private void refreshTripReqAmDocContent(String docId, String tripReqNo, String userId, String pgmId) {
+		if (!hasText(docId) || !hasText(tripReqNo)) {
+			return;
+		}
+		Map<String, String> qMap = new HashMap<>();
+		qMap.put("tripReqNo", tripReqNo);
+		Map<String, String> latestM01 = pm51Mapper.selectTripReqM01(qMap);
+		if (latestM01 == null) {
+			return;
+		}
+		Map<String, String> renderMap = new HashMap<>();
+		for (Map.Entry<?, ?> entry : ((Map<?, ?>) latestM01).entrySet()) {
+			if (entry.getKey() != null && entry.getValue() != null) {
+				renderMap.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+			}
+		}
+		Map<String, Object> amParam = new HashMap<>();
+		amParam.put("docId", docId);
+		amParam.put("docTitle", buildTripReqApprovalTitle(renderMap));
+		amParam.put("docDataJson", new GsonBuilder().disableHtmlEscaping().create().toJson(renderMap));
+		amParam.put("docRenderHtml", buildTripReqApprovalHtml(renderMap));
+		amParam.put("userId", userId);
+		amParam.put("pgmId", hasText(pgmId) ? pgmId : "PM5101P01");
+		am11Svc.updateApprovalDocContent(amParam);
+	}
+
+	private void refreshTripRptAmDocContent(String docId, String tripRptNo, String userId, String pgmId) {
+		if (!hasText(docId) || !hasText(tripRptNo)) {
+			return;
+		}
+		Map<String, String> rptParam = new HashMap<>();
+		rptParam.put("tripRptNo", tripRptNo);
+		Map<String, String> latestM02 = pm51Mapper.selectTripRptM01(rptParam);
+		if (latestM02 == null) {
+			return;
+		}
+		Map<String, String> renderMap = new HashMap<>();
+		for (Map.Entry<?, ?> entry : ((Map<?, ?>) latestM02).entrySet()) {
+			if (entry.getKey() != null && entry.getValue() != null) {
+				renderMap.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+			}
+		}
+		if (hasText(renderMap.get("tripReqNo"))) {
+			Map<String, String> reqParam = new HashMap<>();
+			reqParam.put("tripReqNo", renderMap.get("tripReqNo"));
+			Map<String, String> reqM01 = pm51Mapper.selectTripReqM01(reqParam);
+			if (reqM01 != null) {
+				for (Map.Entry<?, ?> entry : ((Map<?, ?>) reqM01).entrySet()) {
+					if (entry.getKey() == null || entry.getValue() == null) {
+						continue;
+					}
+					String key = String.valueOf(entry.getKey());
+					if (!hasText(renderMap.get(key))) {
+						renderMap.put(key, String.valueOf(entry.getValue()));
+					}
+				}
+			}
+		}
+		Map<String, Object> amParam = new HashMap<>();
+		amParam.put("docId", docId);
+		amParam.put("docTitle", buildTripRptApprovalTitle(renderMap));
+		amParam.put("docDataJson", new GsonBuilder().disableHtmlEscaping().create().toJson(renderMap));
+		amParam.put("docRenderHtml", buildTripRptApprovalHtml(renderMap));
+		amParam.put("userId", userId);
+		amParam.put("pgmId", hasText(pgmId) ? pgmId : "PM5102P01");
+		am11Svc.updateApprovalDocContent(amParam);
 	}
 
 	@Override

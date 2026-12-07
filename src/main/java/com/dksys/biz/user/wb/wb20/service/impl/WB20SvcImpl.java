@@ -262,15 +262,13 @@ public class WB20SvcImpl implements WB20Svc {
 
 				Map<String, Object> amResult = am11Svc.approveDocument(amParam);
 
-				// AM 엔진 결과 판정: 200 아니면 실패 반환
-				if (amResult == null || !"200".equals(amResult.get("resultCode"))) {
-					Map<String, String> response = new HashMap<>();
-					response.put("resultCount", "0");
-					response.put("RESULT_COUNT", "0");
-					if (amResult != null && amResult.get("resultMessage") != null) {
-						response.put("resultMessage", String.valueOf(amResult.get("resultMessage")));
-					}
-					return response;
+				// AM 엔진 결과 판정: 200 아니면 예외 전파로 트랜잭션 롤백 및 프론트 alert 표출 보장 (AGENTS.md §6·§7)
+				if (amResult == null || !"200".equals(String.valueOf(amResult.get("resultCode")))) {
+					String amFailMsg = (amResult != null && amResult.get("resultMessage") != null
+							&& !String.valueOf(amResult.get("resultMessage")).trim().isEmpty())
+							? String.valueOf(amResult.get("resultMessage")).trim()
+							: "전자결재 승인 처리에 실패했습니다.";
+					throw new IllegalStateException(amFailMsg);
 				}
 
 				// 위임 경로: WB20 재조회 후 응답계약 구성
@@ -655,31 +653,60 @@ public class WB20SvcImpl implements WB20Svc {
 		tripParam.put("tripReqNo", paramMap.get("todoNo"));
 		Map<String, String> tripReq = pm51Mapper.selectTripReqM01(tripParam);
 		if (tripReq == null) {
-			throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
+			throw new IllegalStateException("출장신청서 정보를 찾을 수 없습니다.");
 		}
 		// 신청인의 본인 결재는 영업부서 소속이어도 영업 확인 결재와 구분한다.
 		if (hasText(tripReq.get("reqId")) && tripReq.get("reqId").equals(paramMap.get("todoId"))) {
 			return;
 		}
+		// 영업PM 미지정(영업정보 선택입력 출장유형 등) 문서는 영업PM 확인사항 검증을 모두 건너뛴다. PM_ID는 M01 원본 컬럼(NVL 보완 없음).
+		if (!hasText(tripReq.get("pmId"))) {
+			return;
+		}
 
 		if (!checked(tripReq.get("salesCnfrmYn"))) {
-			throw new RuntimeException("영업팀 확인을 체크해주세요.");
+			throw new IllegalStateException("영업팀 확인을 체크해주세요.");
+		}
+		// 프로젝트 그리드(TB_PM51D03)에 등록된 프로젝트가 있으면 각 행의 출장조건도 필수 선택 검증
+		List<Map<String, String>> tripProjects = pm51Mapper.selectTripReqD03(tripParam);
+		if (tripProjects != null && !tripProjects.isEmpty()) {
+			int pjtIdx = 0;
+			for (Map<String, String> project : tripProjects) {
+				pjtIdx++;
+				if (project == null) continue;
+				Map<?, ?> rawPjt = (Map<?, ?>) project;
+				String pjtCond = rawPjt.get("tripCondCd") == null ? "" : String.valueOf(rawPjt.get("tripCondCd")).trim();
+				if (!hasText(pjtCond)) {
+					String pjtLabel = rawPjt.get("clntPjtNm") != null ? String.valueOf(rawPjt.get("clntPjtNm")).trim() : "";
+					if (!hasText(pjtLabel) && rawPjt.get("salesCd") != null) pjtLabel = String.valueOf(rawPjt.get("salesCd")).trim();
+					if (!hasText(pjtLabel) && rawPjt.get("ordrsNo") != null) pjtLabel = String.valueOf(rawPjt.get("ordrsNo")).trim();
+					if (!hasText(pjtLabel)) pjtLabel = pjtIdx + "번째 프로젝트";
+					throw new IllegalStateException("프로젝트(" + pjtLabel + ")의 출장조건을 선택해주세요.");
+				}
+			}
 		}
 		if (!hasText(tripReq.get("tripCondCd"))) {
-			throw new RuntimeException("출장조건을 선택해주세요.");
+			throw new IllegalStateException("출장조건을 선택해주세요.");
 		}
-		if ("TRIPCOND99".equals(tripReq.get("tripCondCd")) && !hasText(tripReq.get("etc")) && !hasText(tripReq.get("tripCondEtc"))) {
-			throw new RuntimeException("출장조건 기타 내용을 입력해주세요.");
+		boolean hasTripCondEtc = false;
+		for (String condToken : String.valueOf(tripReq.get("tripCondCd")).split(",")) {
+			if ("TRIPCOND99".equals(condToken.trim())) {
+				hasTripCondEtc = true;
+				break;
+			}
+		}
+		if (hasTripCondEtc && !hasText(tripReq.get("etc")) && !hasText(tripReq.get("tripCondEtc"))) {
+			throw new IllegalStateException("출장조건 기타 내용을 입력해주세요.");
 		}
 		boolean supportChecked = checked(tripReq.get("sprtTrfcYn"))
 				|| checked(tripReq.get("sprtLdgYn"))
 				|| checked(tripReq.get("sprtMealYn"))
 				|| checked(tripReq.get("sprtEtcYn"));
 		if (!supportChecked) {
-			throw new RuntimeException("고객사지원범위를 선택해주세요.");
+			throw new IllegalStateException("고객사지원범위를 선택해주세요.");
 		}
 		if (checked(tripReq.get("sprtEtcYn")) && !hasText(tripReq.get("sprtEtcTxt"))) {
-			throw new RuntimeException("고객사지원범위 기타 내용을 입력해주세요.");
+			throw new IllegalStateException("고객사지원범위 기타 내용을 입력해주세요.");
 		}
 	}
 

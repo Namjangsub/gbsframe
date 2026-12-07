@@ -78,10 +78,15 @@ public class AM12Ctr {
     @PostMapping(value = "/cancelArbitDocument")
     public String cancelArbitDocument(@RequestBody Map<String, Object> paramMap, HttpServletRequest request, ModelMap model) {
         enrichRequestInfo(paramMap, request);
-        Map<String, Object> result = am11Svc.cancelArbitDocument(paramMap);
-        model.addAttribute("resultCode", result.get("resultCode"));
-        model.addAttribute("resultMessage", result.get("resultMessage"));
-        model.addAttribute("docId", result.get("docId"));
+        try {
+            Map<String, Object> result = am11Svc.cancelArbitDocument(paramMap);
+            model.addAttribute("resultCode", result.get("resultCode"));
+            model.addAttribute("resultMessage", result.get("resultMessage"));
+            model.addAttribute("docId", result.get("docId"));
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            model.addAttribute("resultCode", "500");
+            model.addAttribute("resultMessage", e.getMessage());
+        }
         return "jsonView";
     }
 

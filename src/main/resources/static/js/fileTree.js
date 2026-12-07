@@ -839,7 +839,7 @@ var approvalWorkingGrid; //팝업화면에서 결재정보 저장용
 		
 		//코칭수정 버튼이 활성화 상태이면 결과 Update 처리 선행
 		//필요시 프로그램 에 따라 분기 처리
-		if ((row.teamManager == '평가' && (row.todoDiv2CodeId !== "TODODIV2020" || $('#popFormQ01 #sameTimeResult').val() === 'Y')) || (callPgm == 'PM5102P01' && row.todoDiv2CodeId == 'TODODIV2200')) { // 팀장 결재시
+		if (row.teamManager == '평가' && (row.todoDiv2CodeId !== "TODODIV2020" || $('#popFormQ01 #sameTimeResult').val() === 'Y')) { // 팀장 결재시
 			let chkFlag = false;
 			if (callPgm =='QM0101P01') {
 				chkFlag = ModalApp.updateQualityResultComment('결과수정');
@@ -847,11 +847,6 @@ var approvalWorkingGrid; //팝업화면에서 결재정보 저장용
 				chkFlag = updateQualityResultComment('결과수정');
 			} else  if (callPgm == 'WB2401P01' || callPgm == 'WB2401P11') {
 				chkFlag = updateIssueComment('결과수정');
-			} else if (callPgm == 'PM5102P01' && row.todoDiv2CodeId == 'TODODIV2200') {
-				if (typeof saveTripRptMngEval === 'function') {
-					saveTripRptMngEval(true);
-				}
-				return false; // saveTripRptMngEval 내부에서 부서장평가 저장 및 결재 승인이 완결 처리되므로 추가 진행 차단
 			}
 			if (!chkFlag) {return false;}
 		}
@@ -901,6 +896,26 @@ var approvalWorkingGrid; //팝업화면에서 결재정보 저장용
 				});
 			} catch (e) {
 				console.warn("AM 전자결재 docId 조회 예외:", e);
+			}
+
+			// PM51 출장신청서(영업PM 확인) / 출장복명서(담당팀장 부서장평가):
+			// AM 전자결재 문서가 연결된 건은 원천화면 입력 내용만 선저장한 뒤 AM1201P01 결재화면을 오픈한다.
+			if (callPgm == 'PM5101P01' && row.todoDiv2CodeId == 'TODODIV2190') {
+				if (typeof window.savePm5101SalesInfoBeforeApproval === 'function') {
+					if (!window.savePm5101SalesInfoBeforeApproval(row)) {
+						return false;
+					}
+				}
+			} else if (callPgm == 'PM5102P01' && row.todoDiv2CodeId == 'TODODIV2200') {
+				if (typeof window.savePm5102MngEvalBeforeApproval === 'function') {
+					var mngEvalRes = window.savePm5102MngEvalBeforeApproval(row, !!amDocId);
+					if (mngEvalRes === 'FAILED' || mngEvalRes === 'COMPLETED') {
+						return false;
+					}
+				} else if (typeof saveTripRptMngEval === 'function') {
+					saveTripRptMngEval(true);
+					return false;
+				}
 			}
 
 			if (amDocId) {

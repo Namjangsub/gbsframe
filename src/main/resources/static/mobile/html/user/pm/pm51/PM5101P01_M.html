@@ -17,6 +17,7 @@
     <script src="/static/js/global.js"></script>
     <!-- 공통결재 (CR0202P02_M.html과 동일 패턴으로 결재 처리 위젯 재사용) -->
     <script src="/static/js/commApprovalMobile.js"></script>
+    <script src="/static/js/pm51TravelExpense.js"></script>
 
     <style type="text/css">
         body {
@@ -543,6 +544,23 @@
     // ==================== 초기화 ====================
     $(document).ready(function() {
         initPage();
+        // commApprovalMobile.js의 전역 approvalConfirm()을 감싸서 결재 완료 직후 공유 알림 및
+        // AM 미연동 레거시 건의 다음 결재자 알림톡을 보완한다 (AM 연동 건은 중복 발송 차단).
+        if (typeof approvalConfirm === 'function') {
+            approvalConfirm = function() {
+                $('#appConfirmAnchor').hide();
+                if (commApproval && commApproval.confirmApproval()) {
+                    try { kakaoShareTodo($('#tripReqNo').val()); } catch (e) {}
+                    if (typeof myTodoStatusRtv === 'function') { myTodoStatusRtv(true); }
+                    if (typeof backAfterMobileApproval === 'function') {
+                        backAfterMobileApproval();
+                    }
+                    return true;
+                }
+                $('#appConfirmAnchor').show();
+                return false;
+            };
+        }
     });
 
     function initPage() {
@@ -844,28 +862,46 @@
         }
         $('#travelerInfo').html(travelerHtml);
 
-        // 프로젝트 전용 테이블 렌더링
+        // 프로젝트 전용 테이블 렌더링 (출장조건 포함 - 영업PM 결재 시 필수 선택)
         if (projectList && projectList.length > 0) {
             var pHtml = '<table class="project_table">';
-            pHtml += '<colgroup><col width="17%"><col width="22%"><col width="31%"><col width="22%"><col width="8%"></colgroup>';
+            pHtml += '<colgroup><col width="15%"><col width="20%"><col width="24%"><col width="19%"><col width="7%"><col width="15%"></colgroup>';
             pHtml += '<thead><tr>';
             pHtml += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">수주번호</th>';
             pHtml += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">프로젝트명</th>';
             pHtml += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">고객사</th>';
             pHtml += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">기간</th>';
             pHtml += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">M/D</th>';
+            pHtml += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">출장조건</th>';
             pHtml += '</tr></thead><tbody>';
 
-            projectList.forEach(function(p) {
+            var condOpts = window.PM51_TRIP_COND_OPTIONS || [
+                { CD: '', NM: '선택' },
+                { CD: 'TRIPCOND01', NM: '유상' },
+                { CD: 'TRIPCOND02', NM: '무상' },
+                { CD: 'TRIPCOND99', NM: '기타' }
+            ];
+            var canEditProjectCond = isSalesPmTurn();
+            projectList.forEach(function(p, idx) {
                 var st = p.stDt ? formatToDotDate(p.stDt) : '';
                 var ed = p.edDt ? formatToDotDate(p.edDt) : '';
                 var pPeriod = (st && ed) ? (st + '<br>~' + ed) : (st || ed || '-');
+                var curCond = $.trim(p.tripCondCd || '');
+                var selHtml = '<select class="mobile-project-trip-cond-sel" data-idx="' + idx + '" data-seq="' + (p.seq || '') + '"'
+                    + (canEditProjectCond ? '' : ' disabled')
+                    + ' onchange="onMobileProjectTripCondChange(this);"'
+                    + ' style="width:100%; height:24px; font-size:11px; padding:0 2px; border:1px solid #ccc; border-radius:3px;">';
+                condOpts.forEach(function(opt) {
+                    selHtml += '<option value="' + opt.CD + '"' + (opt.CD === curCond ? ' selected' : '') + '>' + opt.NM + '</option>';
+                });
+                selHtml += '</select>';
                 pHtml += '<tr>';
                 pHtml += '<td style="text-align: center; font-weight: bold; font-size: 11px; padding: 5px 2px;">' + (p.ordrsNo || p.salesCd || '-') + '</td>';
                 pHtml += '<td style="font-size: 11px; padding: 5px 3px;">' + (p.clntPjtNm || '-') + '</td>';
                 pHtml += '<td style="font-size: 11px; padding: 5px 3px;">' + (p.clntNm || '-') + '</td>';
                 pHtml += '<td style="text-align: center; font-size: 10px; line-height: 1.2; padding: 5px 2px;">' + pPeriod + '</td>';
                 pHtml += '<td style="text-align: right; font-size: 11px; padding: 5px 2px;">' + (p.md || '0') + '</td>';
+                pHtml += '<td style="text-align: center; font-size: 11px; padding: 3px 2px;">' + selHtml + '</td>';
                 pHtml += '</tr>';
             });
             pHtml += '</tbody></table>';
@@ -1025,9 +1061,39 @@
         }
     }
 
+    function onMobileProjectTripCondChange(selEl) {
+        if (!selEl || !tripReqData || !tripReqData.d03) return;
+        var idx = Number($(selEl).attr('data-idx'));
+        var newVal = $(selEl).val() || '';
+        if (!isNaN(idx) && tripReqData.d03[idx]) {
+            tripReqData.d03[idx].tripCondCd = newVal;
+        }
+        syncMobileSalesTripCondFromProjects(true);
+    }
+
+    function syncMobileSalesTripCondFromProjects(forceClearWhenEmpty) {
+        var list = (tripReqData && tripReqData.d03) ? tripReqData.d03 : [];
+        var validCodes = ['TRIPCOND01', 'TRIPCOND02', 'TRIPCOND99'];
+        var condSet = {};
+        $.each(list, function(_, row) {
+            var cd = $.trim((row && row.tripCondCd) || '');
+            if (cd && validCodes.indexOf(cd) > -1) condSet[cd] = true;
+        });
+        if (Object.keys(condSet).length === 0 && !forceClearWhenEmpty) return;
+        $('input[name="tripCondCd"]').each(function() {
+            $(this).prop('checked', !!condSet[this.value]);
+        });
+        if (condSet['TRIPCOND99']) {
+            $('#tripCondEtc').show();
+        } else {
+            $('#tripCondEtc').hide().val('');
+        }
+    }
+
     // ==================== 영업PM 확인 처리 ====================
     function updateSalesConfirmButton() {
         var $btn = $('#salesConfirmBtn');
+        $('.mobile-project-trip-cond-sel').prop('disabled', true);
 
         // 1. 영업담당자가 아닌 경우: 영업확인 버튼 및 섹션 숨김
         if (!isSalesPmUser()) {
@@ -1050,9 +1116,10 @@
             return;
         }
 
-        // 3. 영업담당자 본인이고 현재 본인 결재순서인 경우: 섹션 활성화 및 영업확인 버튼 표출
+        // 3. 영업담당자 본인이고 현재 본인 결재순서인 경우: 섹션 및 프로젝트 출장조건 활성화 + 영업확인 버튼 표출
         $('#salesPmSection').show();
         $('#salesPmSection input, #salesPmSection textarea').prop('disabled', false);
+        $('.mobile-project-trip-cond-sel').prop('disabled', false);
         applySupportNoneStateMobile();
         $('#approvalActionSection').hide();
         $btn.show().prop('disabled', false);
@@ -1142,6 +1209,20 @@
             $('#salesCnfrmYn').focus();
             return false;
         }
+        var projectList = (tripReqData && tripReqData.d03) ? tripReqData.d03 : [];
+        var missingProject = (typeof window.pm51FindMissingProjectTripCond === 'function')
+            ? window.pm51FindMissingProjectTripCond(projectList) : null;
+        if (missingProject) {
+            alert("프로젝트(" + missingProject.label + ")의 출장조건을 선택해주세요.");
+            var $sel = $('.mobile-project-trip-cond-sel[data-idx="' + missingProject.index + '"]');
+            if ($sel.length) {
+                $sel.focus();
+            }
+            return false;
+        }
+        if (projectList.length > 0) {
+            syncMobileSalesTripCondFromProjects(false);
+        }
         if ($('input[name="tripCondCd"]:checked').length === 0) {
             alert("출장조건을 선택해주세요.");
             $('input[name="tripCondCd"]').eq(0).focus();
@@ -1213,6 +1294,7 @@
             salesCnfrmDt: moment().format('YYYYMMDD'),
             tripCondCd: tripCondCdVal,
             etc: etcVal,
+            projectArr: JSON.stringify((tripReqData && tripReqData.d03) ? tripReqData.d03 : []),
             sprtTrfcYn: trfcSubVals.length > 0 ? 'Y' : 'N',
             sprtTrfcTxt: trfcSubVals.join(','),
             sprtLdgYn: sprtLdgYnVal,
@@ -1305,10 +1387,26 @@
             }
         });
 
-        // 결재요청은 AM 백엔드 큐가 담당하며, 이 화면에서는 기존 공유 알림만 처리한다.
+        // AM 연동 문서는 결재요청을 AM 백엔드 큐가 담당하므로 공유 알림만 발송한다.
+        // AM 문서가 없는 레거시 건에 한해 다음 차례 결재자 결재요청 알림톡을 보완 발송한다.
+        if (typeof window.pm51SendLegacyNextApprovalKakao === 'function') {
+            window.pm51SendLegacyNextApprovalKakao({
+                docNo: docNo,
+                coCd: (tripReqData && tripReqData.m01 && tripReqData.m01.coCd) || jwt.coCd || 'GUN',
+                genDiv2: 'TODODIV2190',
+                mngDiv2: 'TODODIV2191',
+                sendFn: function(div2, sn) {
+                    kakaoSendBody(docNo, 'TODODIV20', div2, '결재', clntNm, teleNo, sn);
+                }
+            });
+        }
+
         kakaoSendBody(docNo, 'TODODIV10', 'TODODIV1190', '공유', clntNm, teleNo);
 
-        if (isApprovalFullyCompleted(approvalLineReq)) {
+        var isGenDone = (typeof window.pm51IsApprovalFullyCompletedFromDb === 'function')
+            ? window.pm51IsApprovalFullyCompletedFromDb(docNo, 'TODODIV2190')
+            : isApprovalFullyCompleted(approvalLineReq);
+        if (isGenDone) {
             kakaoSendBody(docNo, 'TODODIV10', 'TODODIV1191', '공유', clntNm, teleNo);
         }
 

@@ -988,7 +988,8 @@
 			isAccounting: isAccountingUser(),
 			isMyPending: isMyApprovalPending(),
 			generalApprovalDone: isRptGeneralApprovalFullyDone(),
-			sequentialBlocked: !!pm51SequentialBlocked
+			sequentialBlocked: !!pm51SequentialBlocked,
+			hasAmDoc: hasPm5102AmDoc()
 		};
 		if (typeof window.pm51EvalRptFinancePolicy === 'function') {
 			return window.pm51EvalRptFinancePolicy(ctx);
@@ -1004,7 +1005,7 @@
 			canEditArea2: canFinanceManage,
 			canShowFinanceSaveBtn: canFinanceManage,
 			canShowPayBtn: canFinanceManage && ctx.generalApprovalDone && !ctx.sequentialBlocked,
-			canShowLineApproveBtn: ctx.isMyPending && !ctx.sequentialBlocked
+			canShowLineApproveBtn: ctx.isMyPending && !ctx.sequentialBlocked && !ctx.hasAmDoc
 		};
 	}
 
@@ -1050,7 +1051,8 @@
 						&& $nativeApproveButton.css('display') !== 'none';
 					var $commonApproveButtons = $popBottomBtn.find('.callApprovalWorking');
 
-					if (pm51SequentialBlocked || nativeApproveVisible || (isAccountingUser() && !isRptPaid())) {
+					var hideForUnpaidAccountingLegacy = !hasPm5102AmDoc() && isAccountingUser() && !isRptPaid();
+					if (pm51SequentialBlocked || nativeApproveVisible || hideForUnpaidAccountingLegacy) {
 						$commonApproveButtons.each(function() {
 							var $button = $(this);
 							if ($button.attr('data-pm51-hidden-by-native') !== 'Y') {
@@ -4129,6 +4131,8 @@
 
 	// 복명서 상세 정보 로드
 	function loadTripRptDetail(tripRptNo, callback) {
+		pm5102AmDocCacheKey = '';
+		pm5102AmDocId = '';
 		postAjax("/user/pm/pm51/selectTripRptDtl", { tripRptNo: tripRptNo }, null, function (data) {
 			if (!data.result) return;
 
@@ -5461,7 +5465,9 @@
 	}
 
 	// 부서장평가/결재자판단만 저장 (결재 진행중인 문서에 대한 팀장 전용 경량 저장)
-	function saveTripRptMngEval(isCalledBeforeApproval) {
+	// skipApproval === true 이면 AM 결재화면(AM1201P01) 오픈 직전 선저장 전용으로 평가 내용만 저장한다.
+	function saveTripRptMngEval(isCalledBeforeApproval, skipApproval) {
+		var isPreSaveOnly = (skipApproval === true);
 		if (!$('#deptEvalCd').val()) {
 			setErrorStyle($('#deptEvalCd'));
 			alert('부서장평가를 선택해주세요.');
@@ -5481,12 +5487,20 @@
 			userId: jwt.userId,
 			userNm: jwt.userNm,
 			coCd: jwt.coCd,
-			pgmId: $('#pgmId').val()
+			pgmId: $('#pgmId').val(),
+			skipApproval: isPreSaveOnly ? 'Y' : 'N'
 		};
 		var isSuccess = false;
 		postAjaxSync("/user/pm/pm51/updateTripRptMngEval", param, null, function (data) {
-			if (data.resultCode === 200) {
+			if (data && data.resultCode === 200) {
 				isSuccess = true;
+				if (currentTripRptMaster) {
+					currentTripRptMaster.deptEvalCd = param.deptEvalCd;
+					currentTripRptMaster.aprvEvalCd = param.aprvEvalCd;
+				}
+				if (isPreSaveOnly) {
+					return;
+				}
 				// 결재처리(승인완료)와 1 set: 남은 결재자에게 결재요청 알림톡 재발송(기발송자는 자동 제외됨)
 				try { kakaoShareTodo(param.tripRptNo); } catch(e) {}
 				if (typeof myTodoStatusRtv === 'function') { myTodoStatusRtv(); }
@@ -5495,14 +5509,30 @@
 					modalStack.last().callback(data);
 				}
 				modalStack.close();
-			} else if (data.resultCode === 900) {
+			} else if (data && data.resultCode === 900) {
 				alert(data.resultMessage);
 			} else {
-				alert("저장 중 오류 발생: " + data.resultMessage);
+				alert("저장 중 오류 발생: " + ((data && data.resultMessage) || ''));
 			}
 		});
 		return isSuccess;
 	}
+
+	// 공통 fileTree.js 확장점: TODODIV2200 결재처리 직전 담당팀장 평가 저장 처리.
+	// - 담당팀장(부서장평가 편집 가능)이 아니거나 다른 문서이면 'SKIP' 반환 -> 즉시 결재화면 오픈
+	// - AM 문서 연동 건(hasAmDoc === true): 선저장만 수행 후 'SAVED'(성공) 또는 'FAILED'(실패) 반환
+	// - AM 미연동 레거시 건: 기존대로 평가 저장 + 결재 일괄 완료 후 'COMPLETED' 반환
+	window.savePm5102MngEvalBeforeApproval = function(row, hasAmDoc) {
+		var myTripRptNo = $('#tripRptNo').val() || '';
+		if (!myTripRptNo) return 'SKIP';														// 이 팝업이 닫힌 뒤
+		if (row && row.todoNo && String(row.todoNo) !== String(myTripRptNo)) return 'SKIP';		// 다른 문서
+		if ($('#deptEvalCd').prop('disabled')) return 'SKIP';									// 담당팀장 평가 대상 아님
+		if (hasAmDoc) {
+			return saveTripRptMngEval(true, true) ? 'SAVED' : 'FAILED';
+		}
+		saveTripRptMngEval(true, false);
+		return 'COMPLETED';
+	};
 
 	// 외화2 사용 여부 판정: 사용 시 통화코드2, 미사용 시 '' 반환
 	// (refreshSettlementSummaryGrids의 useCurr2 판정 기준과 동일 - 신청서 마스터 CURR_CD2가 있고, 원화가 아니며, 외화1과 다른 코드)
@@ -5615,6 +5645,12 @@
 		}
 		if (!isMyApprovalPending()) {
 			alert("결재할 차례가 아니거나 이미 결재하셨습니다.");
+			return;
+		}
+		// 담당팀장 부서장평가 차례(레거시 결재 경로): 부서장평가/결재자판단 검증·저장 + 본인 결재처리 일괄 수행
+		if (!$('#deptEvalCd').prop('disabled') && !hasOwnGeneralApprovalCompleted()) {
+			if (!confirm("결재 처리하시겠습니까?")) return;
+			saveTripRptMngEval(true, false);
 			return;
 		}
 		if (!confirm("결재 처리하시겠습니까?")) return;
@@ -5997,6 +6033,56 @@
 		return inCnt;
 	}
 
+	var pm5102AmDocCacheKey = '';
+	var pm5102AmDocId = '';
+
+	function findMyPendingRptApprovalRow() {
+		var pendingRow = null;
+		var loginUserId = String(jwt.userId || '').trim().toLowerCase();
+		if (!loginUserId) return null;
+		if (gridViewApproval && gridViewApproval.target && gridViewApproval.target.getList) {
+			$.each(gridViewApproval.target.getList() || [], function(idx, elem) {
+				var targetId = String(elem.todoId || elem.usrNm || '').trim().toLowerCase();
+				if (targetId && targetId === loginUserId && (elem.sanctnSttus === 'N' || !elem.sanctnSttus || elem.sanctnSttus === '') && elem.gb === '결재') {
+					pendingRow = elem;
+					return false;
+				}
+			});
+		}
+		if (!pendingRow && gridViewApprovalMng && gridViewApprovalMng.target && gridViewApprovalMng.target.getList) {
+			$.each(gridViewApprovalMng.target.getList() || [], function(idx, elem) {
+				var targetId = String(elem.todoId || elem.usrNm || '').trim().toLowerCase();
+				if (targetId && targetId === loginUserId && (elem.sanctnSttus === 'N' || !elem.sanctnSttus || elem.sanctnSttus === '') && elem.gb === '결재') {
+					pendingRow = elem;
+					return false;
+				}
+			});
+		}
+		return pendingRow;
+	}
+
+	function hasPm5102AmDoc() {
+		var tripRptNo = $.trim($('#tripRptNo').val() || (currentTripRptMaster && currentTripRptMaster.tripRptNo) || '');
+		if (!tripRptNo) return false;
+		var pendingRow = findMyPendingRptApprovalRow();
+		var cacheKey = tripRptNo + '|' + (pendingRow ? (pendingRow.todoKey || '') : '') + '|' + (pendingRow ? (pendingRow.todoDiv2CodeId || '') : '');
+		if (pm5102AmDocCacheKey !== cacheKey) {
+			pm5102AmDocCacheKey = cacheKey;
+			pm5102AmDocId = (typeof window.pm51LookupAmDocId === 'function')
+				? window.pm51LookupAmDocId({
+					erpBizKey: tripRptNo,
+					todoKey: pendingRow ? (pendingRow.todoKey || '') : '',
+					todoDiv2CodeId: pendingRow ? (pendingRow.todoDiv2CodeId || '') : '',
+					coCd: (pendingRow && pendingRow.coCd)
+						|| (currentTripRptMaster && currentTripRptMaster.coCd)
+						|| (currentTripReqMaster && currentTripReqMaster.coCd)
+						|| jwt.coCd || 'GUN'
+				})
+				: '';
+		}
+		return !!pm5102AmDocId;
+	}
+
 	// 일반/관리 결재선에서 로그인 사용자가 미결(대기) 결재자인지
 	function isMyApprovalPending() {
 		var pending = false;
@@ -6324,11 +6410,9 @@
 			$('#popTitle').text(canEditAnything ? '출장복명서 수정' : '출장복명서 [조회]');
 		}
 
-		// [특별 권한 정책] 신청인이 팀장이거나 현재 로그인한 사용자가 신청인의 팀장(결재자)인 경우
-		// 이 블록은 반드시 마지막에 실행되어 다른 로직에 덮이지 않도록 함
-		// 단, 신청인 본인이 곧 그 팀장/결재자로 조직데이터상 잡히는 경우(자기 자신 결재)는 제외한다 —
-		// 그 경우 저장 버튼을 숨기고 결재처리로 일원화하면 신청인 본인이 편집할 방법이 없어진다.
-		if ((isTeamManager || isApproverTeamManager) && !isAccounting && !applicant) {
+		// [특별 권한 정책] 현재 로그인한 사용자가 신청인의 담당팀장(결재자)인 경우에만 부서장평가/결재자판단 활성화
+		// (신청인이 팀장 본인이더라도 담당팀장이 아닌 상위 결재자/임원에게 평가란이 열리지 않도록 isApproverTeamManager로 한정)
+		if (isApproverTeamManager && !isAccounting && !applicant) {
 			// 팀장이 수정 가능한 조건: 회계 지급 전이면서, 담당팀장 본인의 일반결재가 아직 완료되지 않은 경우에만.
 			// 본인 결재가 이미 완료된 상태면 재조회해도 저장버튼/부서장평가영역을 다시 열어주지 않는다.
 			var isCompleted = isRptPaid() || hasOwnGeneralApprovalCompleted();
@@ -6783,7 +6867,20 @@
 			}
 		});
 
-		// 결재요청은 AM 백엔드 큐가 담당하며, 이 화면에서는 기존 공유 알림만 처리한다.
+		// AM 연동 문서는 결재요청을 AM 백엔드 큐가 담당하므로 공유 알림만 발송한다.
+		// AM 문서가 없는 레거시 건에 한해 다음 차례 결재자 결재요청 알림톡을 보완 발송한다.
+		if (typeof window.pm51SendLegacyNextApprovalKakao === 'function') {
+			window.pm51SendLegacyNextApprovalKakao({
+				docNo: docNo,
+				coCd: (currentTripRptMaster && currentTripRptMaster.coCd) || (currentTripReqMaster && currentTripReqMaster.coCd) || jwt.coCd || 'GUN',
+				genDiv2: 'TODODIV2200',
+				mngDiv2: 'TODODIV2201',
+				sendFn: function(div2, sn) {
+					kakaoSendBody(docNo, 'TODODIV20', div2, '결재', clntNm, teleNo, sn);
+				}
+			});
+		}
+
 		kakaoSendBody(docNo, 'TODODIV10', 'TODODIV1200', '공유', clntNm, teleNo);	// 복명서 공유
 
 		// 관리부서 결재/공유는 신청부서 결재가 모두 완료된 이후에만 시작 (관리부서 내에서도 순차결재)
