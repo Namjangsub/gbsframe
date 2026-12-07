@@ -1096,12 +1096,29 @@ public class PM51SvcImpl implements PM51Svc {
 		if (!hasText(paramMap.get("reqId"))) {
 			throw new RuntimeException("신청인을 선택해주세요.");
 		}
+		if (isSalesInfoOptionalTripType(paramMap.get("tripTypeCds"))) {
+			// Sales Code 미선택 시 출장지(고객사)는 고객사 검색으로 선택 필수
+			if (!hasText(paramMap.get("salesCd")) && !hasText(paramMap.get("clntCd"))) {
+				throw new RuntimeException("Sales Code가 없는 경우 출장지(고객사)를 검색하여 선택해주세요.");
+			}
+			return;
+		}
 		if (!hasText(paramMap.get("salesCd"))) {
 			throw new RuntimeException("Sales Code를 선택해주세요.");
 		}
 		if (!hasText(paramMap.get("clntPjt"))) {
 			throw new RuntimeException("프로젝트를 선택해주세요.");
 		}
+	}
+
+	// 영업정보(Sales Code·영업PM·장비명·프로젝트) 선택입력 출장유형 - PM5101P01.html SALES_INFO_OPTIONAL_TRIP_TYPES 와 반드시 동기화
+	private static final Set<String> SALES_INFO_OPTIONAL_TRIP_TYPES = new HashSet<>(java.util.Arrays.asList("PM51TYPE10", "PM51TYPE20", "PM51TYPE90"));
+
+	private boolean isSalesInfoOptionalTripType(String tripTypeCds) {
+		if (!hasText(tripTypeCds)) {
+			return false;
+		}
+		return SALES_INFO_OPTIONAL_TRIP_TYPES.contains(tripTypeCds.split(",")[0].trim());
 	}
 
 	private void validateTravelerDateOverlap(Map<String, String> paramMap, List<Map<String, String>> travelerArr) {
@@ -1604,7 +1621,7 @@ public class PM51SvcImpl implements PM51Svc {
 		Map<String, String> delParam = new HashMap<>();
 		delParam.put("tripRptNo", paramMap.get("tripRptNo"));
 		delParam.put("reqNo", paramMap.get("tripRptNo"));
-		delParam.put("salesCd", paramMap.get("salesCd"));
+		delParam.put("salesCd", approvalSalesCd(paramMap));
 		if (!hasCompletedApproval(paramMap, false)) {
 			pm51Mapper.deleteTripReqApprovalLines(delParam);
 		}
@@ -1960,7 +1977,8 @@ public class PM51SvcImpl implements PM51Svc {
 		Map<String, String> delParam = new HashMap<>();
 		delParam.put("tripRptNo", paramMap.get("tripRptNo"));
 		delParam.put("reqNo", paramMap.get("tripRptNo"));
-		delParam.put("salesCd", pm51Mapper.selectTripRptSalesCd(paramMap));
+		String rptDelSalesCd = pm51Mapper.selectTripRptSalesCd(paramMap);
+		delParam.put("salesCd", hasText(rptDelSalesCd) ? rptDelSalesCd : paramMap.get("tripRptNo"));
 
 		pm51Mapper.deleteTripReqApprovalLines(delParam);
 		pm51Mapper.deleteTripReqMngApprovalLines(delParam);
@@ -2028,9 +2046,8 @@ public class PM51SvcImpl implements PM51Svc {
 		return value != null && value.trim().length() > 0;
 	}
 
-	//영업코드 조회
 	// 결재행(TB_WB20M03)에 저장할 Sales Code.
-	// 지급처리 흐름처럼 화면이 salesCd를 전달하지 않는 저장 경로에서도 값이 비지 않도록 마스터에서 보완한다.
+	// 화면 전달값 → 마스터 보완 조회 → 문서번호(tripRptNo/tripReqNo) 순으로 채운다(PM07 reqNo 선례와 동일).
 	// SALES_CD가 NULL이면 결재함의 '이전 미결자 존재여부' 판정 조인(S.SALES_CD = T.SALES_CD)이
 	// NULL 비교로 항상 어긋나서, 순차결재 대상인데도 이전 미결이 없는 것으로 취급된다.
 	private String approvalSalesCd(Map<String, String> paramMap) {
@@ -2052,7 +2069,10 @@ public class PM51SvcImpl implements PM51Svc {
 				}
 			}
 		} catch (Exception e) {
-			// 보완 조회 실패 시에는 기존과 동일하게 전달값(null)을 사용한다.
+			// 보완 조회 실패 시 아래 문서번호 대체로 진행한다.
+		}
+		if (!hasText(salesCd)) {
+			salesCd = hasText(paramMap.get("tripRptNo")) ? paramMap.get("tripRptNo") : paramMap.get("tripReqNo");
 		}
 		return salesCd;
 	}
