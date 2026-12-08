@@ -564,6 +564,17 @@
 							<td><input type="text" id="cfgEstTimeTxt" class="form-control input-sm" maxlength="100" placeholder="예: 약 5~10분 내외"></td>
 						</tr>
 						<tr>
+							<th>설문 기간 (시작일 ~ 종료일)</th>
+							<td colspan="3">
+								<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+									<input type="date" id="cfgStartDt" class="form-control input-sm" style="max-width:165px;" onchange="refreshChecklist();">
+									<span style="font-weight:700; color:#555;">~</span>
+									<input type="date" id="cfgEndDt" class="form-control input-sm" style="max-width:165px;" onchange="refreshChecklist();">
+									<span style="font-size:11.5px; color:#555;">※ 설정된 기간·마감일은 설문 안내문, A4 출력물, 카카오톡 알림톡 메시지에 자동 포함됩니다.</span>
+								</div>
+							</td>
+						</tr>
+						<tr>
 							<th>[익명/기명 방침 문구]</th>
 							<td colspan="3"><input type="text" id="cfgAnonPolicy" class="form-control input-sm" maxlength="500" oninput="refreshChecklist();"></td>
 						</tr>
@@ -1034,7 +1045,8 @@
 		$('#respTabTitle').text(tabTitle);
 
 		if (info.statusCd === 'OPEN') {
-			$('#searchStatusBadge').html('<span class="sv-badge-ok">진행중</span>');
+			var pTxt = SV01Common.formatPeriodText(info.startDt, info.endDt);
+			$('#searchStatusBadge').html('<span class="sv-badge-ok">진행중</span>' + (pTxt ? (' <span style="font-size:11px; color:#243b6b; font-weight:600; margin-left:4px;">(' + SV01Common.escHtml(pTxt) + ')</span>') : ''));
 		} else if (info.statusCd === 'CLOSED') {
 			$('#searchStatusBadge').html('<span class="sv-badge-err">마감</span>');
 		} else {
@@ -1451,6 +1463,8 @@
 		$('#cfgSurveyPurpose').val(info.surveyPurpose || '');
 		$('#cfgTargetScope').val(info.targetScope || '');
 		$('#cfgEstTimeTxt').val(info.estTimeTxt || '');
+		$('#cfgStartDt').val(info.startDt || '');
+		$('#cfgEndDt').val(info.endDt || '');
 		$('#cfgAnonPolicy').val(info.anonPolicy || '');
 		$('#cfgAnonYn').val(info.anonYn === 'Y' ? 'Y' : 'N');
 		$('#cfgAiSecYn').val(info.aiSecYn === 'Y' ? 'Y' : 'N');
@@ -1477,6 +1491,8 @@
 		$('#cfgSurveyPurpose').val('본 설문은 현재 운영 중인 GBS ERP가 실제 업무 현장에서 어떻게 활용되고 있는지 파악하고, 시스템 사용 전후의 업무 변화와 사용 과정의 불편 사항을 확인하여 향후 시스템 개선 방향을 수립하기 위해 실시합니다.');
 		$('#cfgTargetScope').val('전 임직원');
 		$('#cfgEstTimeTxt').val('약 5~10분 내외');
+		$('#cfgStartDt').val('');
+		$('#cfgEndDt').val('');
 		$('#cfgAnonPolicy').val('기명(실명) 설문(부서·직무별 구체적인 업무 변화 파악 및 개선 요청 후속 확인 용도로만 활용하며, 개인의 인사 평가나 근태·사용량 감시 목적으로는 절대 사용하지 않음 / 설문 종료 후 분석 완료 시 1년 보관 후 파기)');
 		$('#cfgAnonYn').val('N');
 		$('#cfgAiSecYn').val('N');
@@ -1504,6 +1520,13 @@
 			$('#cfgSurveyTitle').focus();
 			return;
 		}
+		var startDt = $.trim($('#cfgStartDt').val());
+		var endDt = $.trim($('#cfgEndDt').val());
+		if (startDt && endDt && startDt > endDt) {
+			alert('설문 종료일은 시작일보다 빠를 수 없습니다.');
+			$('#cfgEndDt').focus();
+			return;
+		}
 
 		var paramObj = {
 			actionType:       $('#cfgActionType').val() || 'U',
@@ -1516,6 +1539,8 @@
 			surveyPurpose:    $.trim($('#cfgSurveyPurpose').val()),
 			targetScope:      $.trim($('#cfgTargetScope').val()),
 			estTimeTxt:       $.trim($('#cfgEstTimeTxt').val()),
+			startDt:          startDt,
+			endDt:            endDt,
 			anonPolicy:       $.trim($('#cfgAnonPolicy').val()),
 			anonYn:           $('#cfgAnonYn').val() || 'N',
 			aiSecYn:          $('#cfgAiSecYn').val() || 'N',
@@ -1597,6 +1622,10 @@
 			{
 				label: '[익명/기명 여부 및 개인정보 처리 방침] 보관 기간·파기 시점 기재 여부',
 				ok: !hasUnreplaced($.trim($('#cfgAnonPolicy').val()))
+			},
+			{
+				label: '[설문 기간] 시작일·종료일 설정 여부 (카카오톡 안내 포함)',
+				ok: !!$.trim($('#cfgStartDt').val()) && !!$.trim($('#cfgEndDt').val()) && $.trim($('#cfgStartDt').val()) <= $.trim($('#cfgEndDt').val())
 			},
 			{
 				label: '[담당자/부서 및 연락처] 문의처 기재 여부',
@@ -2079,7 +2108,11 @@
 			alert('카카오톡을 발송할 대상자 행을 체크박스로 선택해 주세요.');
 			return;
 		}
-		var confirmMsg = '선택한 대상자 ' + userIds.length + '명에게 설문 참여 카카오톡 알림을 발송하시겠습니까?\n(카카오톡 버튼 클릭 시 PC·모바일 설문 화면으로 바로 연결됩니다.)';
+		var info = (analyticsCache && analyticsCache.surveyInfo) ? analyticsCache.surveyInfo : {};
+		var periodTxt = SV01Common.formatPeriodText(info.startDt, info.endDt);
+		var confirmMsg = '선택한 대상자 ' + userIds.length + '명에게 설문 참여 카카오톡 알림을 발송하시겠습니까?\n' +
+			(periodTxt ? ('- 발송 설문기간: ' + periodTxt + '\n') : '※ 주의: 설문 기간(마감일)이 설정되지 않았습니다. [3. 설문 설정 관리]에서 기간을 먼저 설정하시면 알림톡에 마감일이 함께 표시됩니다.\n') +
+			'(카카오톡 버튼 클릭 시 PC·모바일 설문 화면으로 바로 연결됩니다.)';
 		if (doneCnt > 0) {
 			confirmMsg += '\n※ 이미 설문에 참여한 대상자 ' + doneCnt + '명이 포함되어 있습니다.';
 		}

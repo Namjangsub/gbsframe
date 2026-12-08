@@ -1,6 +1,7 @@
 package com.dksys.biz.user.sv.sv01.service.impl;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -145,6 +146,7 @@ public class SV01SvcImpl implements SV01Svc {
         result.put("targetCnt", targetCnt);
         result.put("targetModeYn", targetModeYn);
         result.put("targetAllowedYn", targetAllowedYn);
+        result.put("periodState", resolvePeriodState(surveyInfo));
 
         if (surveyInfo != null) {
             List<String> deptOptions = resolveDeptOptions(surveyInfo, str(paramMap.get("coCd")));
@@ -189,6 +191,13 @@ public class SV01SvcImpl implements SV01Svc {
         }
         if (!STATUS_OPEN.equals(str(surveyInfo.get("statusCd")))) {
             throw new IllegalStateException("이미 마감된 설문입니다. 더 이상 응답을 제출할 수 없습니다.");
+        }
+        String periodState = resolvePeriodState(surveyInfo);
+        if ("BEFORE".equals(periodState)) {
+            throw new IllegalStateException("설문 참여 시작일(" + str(surveyInfo.get("startDt")) + ") 이전에는 제출할 수 없습니다.");
+        }
+        if ("EXPIRED".equals(periodState)) {
+            throw new IllegalStateException("설문 기간(" + str(surveyInfo.get("endDt")) + " 마감)이 종료되어 제출할 수 없습니다.");
         }
 
         // [Final Pre-Check 1-2] 사전 지정 대상자 여부 재조회 (대상자가 1명 이상 지정된 설문인 경우)
@@ -564,6 +573,11 @@ public class SV01SvcImpl implements SV01Svc {
         String useOrgDeptYn = "N".equals(str(paramMap.get("useOrgDeptYn"))) ? "N" : "Y";
         String anonYn = "Y".equals(str(paramMap.get("anonYn"))) ? "Y" : "N";
         String aiSecYn = "Y".equals(str(paramMap.get("aiSecYn"))) ? "Y" : "N";
+        String startDt = normalizeDateYmd(str(paramMap.get("startDt")), "설문 시작일");
+        String endDt = normalizeDateYmd(str(paramMap.get("endDt")), "설문 종료일");
+        if (!startDt.isEmpty() && !endDt.isEmpty() && startDt.compareTo(endDt) > 0) {
+            throw new IllegalArgumentException("설문 종료일은 시작일보다 빠를 수 없습니다.");
+        }
 
         Map<String, Object> saveParam = new HashMap<>();
         saveParam.put("surveyTitle", surveyTitle);
@@ -582,6 +596,8 @@ public class SV01SvcImpl implements SV01Svc {
         saveParam.put("funcOptText", str(paramMap.get("funcOptText")));
         saveParam.put("anonYn", anonYn);
         saveParam.put("aiSecYn", aiSecYn);
+        saveParam.put("startDt", startDt);
+        saveParam.put("endDt", endDt);
         saveParam.put("statusCd", statusCd);
         saveParam.put("useYn", useYn);
         saveParam.put("userId", defaultIfEmpty(str(paramMap.get("userId")), "SYSTEM"));
@@ -1269,6 +1285,9 @@ public class SV01SvcImpl implements SV01Svc {
         if (!STATUS_OPEN.equals(str(surveyInfo.get("statusCd")))) {
             throw new IllegalStateException("마감된 설문에는 카카오톡 알림을 발송할 수 없습니다.");
         }
+        if ("EXPIRED".equals(resolvePeriodState(surveyInfo))) {
+            throw new IllegalStateException("설문 기간(" + str(surveyInfo.get("endDt")) + " 마감)이 종료되어 카카오톡 알림을 발송할 수 없습니다.");
+        }
 
         if (kakao10009Sender == null || kakao10009MessageBuilder == null) {
             throw new IllegalStateException("카카오톡 알림톡 발송 모듈이 구성되어 있지 않습니다.");
@@ -1289,13 +1308,19 @@ public class SV01SvcImpl implements SV01Svc {
             throw new IllegalArgumentException("카카오톡을 발송할 대상자를 1명 이상 선택해 주세요.");
         }
 
-        // 템플릿 10009(TMPLATDIV06) 메시지 조립
+        // 템플릿 10009(TMPLATDIV06) 메시지 조립 (설문 기간·마감일 포함)
         String surveyTitle = defaultIfEmpty(str(surveyInfo.get("surveyTitle")), "설문조사");
         String systemNm = defaultIfEmpty(str(surveyInfo.get("systemNm")), "GBS ERP");
         String deptTeamNm = defaultIfEmpty(str(surveyInfo.get("deptTeamNm")), "담당부서");
         String estTimeTxt = defaultIfEmpty(str(surveyInfo.get("estTimeTxt")), "약 5~10분");
+        String startDt = str(surveyInfo.get("startDt"));
+        String endDt = str(surveyInfo.get("endDt"));
+        String modeTxt = "Y".equals(str(surveyInfo.get("anonYn"))) ? "익명 보장" : "기명 설문";
+        String periodTxt = formatKakaoPeriodText(startDt, endDt);
 
-        String cnts = surveyTitle + " (소요: " + estTimeTxt + ", 익명 보장)";
+        String cnts = surveyTitle
+                + (periodTxt.isEmpty() ? "" : (" | " + periodTxt))
+                + " (소요: " + estTimeTxt + ", " + modeTxt + ")";
         Map<String, String> vars = kakao10009MessageBuilder.vars(
                 "설문 참여",
                 cnts,
@@ -1434,6 +1459,54 @@ public class SV01SvcImpl implements SV01Svc {
         if (!VALID_SCALE_SET.contains(val)) {
             throw new IllegalArgumentException(label + " 항목의 척도를 선택해 주세요.");
         }
+    }
+
+    private String normalizeDateYmd(String raw, String fieldLabel) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return "";
+        }
+        String v = raw.trim();
+        if (v.matches("\\d{8}")) {
+            v = v.substring(0, 4) + "-" + v.substring(4, 6) + "-" + v.substring(6, 8);
+        }
+        if (!v.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            throw new IllegalArgumentException(fieldLabel + " 형식이 올바르지 않습니다. (YYYY-MM-DD)");
+        }
+        try {
+            LocalDate.parse(v);
+        } catch (Exception e) {
+            throw new IllegalArgumentException(fieldLabel + "에 유효한 날짜를 입력해 주세요.");
+        }
+        return v;
+    }
+
+    private String resolvePeriodState(Map<String, Object> surveyInfo) {
+        if (surveyInfo == null) {
+            return "ACTIVE";
+        }
+        String today = LocalDate.now().toString();
+        String startDt = str(surveyInfo.get("startDt"));
+        String endDt = str(surveyInfo.get("endDt"));
+        if (!startDt.isEmpty() && today.compareTo(startDt) < 0) {
+            return "BEFORE";
+        }
+        if (!endDt.isEmpty() && today.compareTo(endDt) > 0) {
+            return "EXPIRED";
+        }
+        return "ACTIVE";
+    }
+
+    private String formatKakaoPeriodText(String startDt, String endDt) {
+        if (!startDt.isEmpty() && !endDt.isEmpty()) {
+            return "설문기간: " + startDt + " ~ " + endDt + " 까지";
+        }
+        if (!endDt.isEmpty()) {
+            return "마감일: " + endDt + " 까지";
+        }
+        if (!startDt.isEmpty()) {
+            return "설문시작: " + startDt + " ~";
+        }
+        return "";
     }
 
     private boolean isNegativeScale(String val) {

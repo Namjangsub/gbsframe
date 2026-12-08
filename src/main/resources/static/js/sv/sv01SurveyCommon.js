@@ -199,6 +199,24 @@
     };
 
     /**
+     * 설문 기간 표시 포맷터 (PC/모바일/관리자/출력 공용)
+     */
+    SV01Common.formatPeriodText = function (startDt, endDt) {
+        var s = $.trim(startDt || '');
+        var e = $.trim(endDt || '');
+        if (s && e) {
+            return s + ' ~ ' + e + ' 까지';
+        }
+        if (e) {
+            return e + ' 까지';
+        }
+        if (s) {
+            return s + ' ~ (종료일 미지정)';
+        }
+        return '';
+    };
+
+    /**
      * UTF-8 실제 바이트 길이 계산 (Tibero VARCHAR2 BYTE 한도 사전 점검용)
      */
     SV01Common.getUtf8Bytes = function (str) {
@@ -924,6 +942,8 @@
         var privacyTitle = isAnon ? '익명성 및 개인정보:' : '기명(실명) 및 개인정보:';
         var sec1Sub = isAnon ? '(선택 응답 — 원치 않을 경우 \'응답하지 않음\' 표시)' : '(기명 응답)';
         var tenureOptsForPrint = SV01Common.getTenureOptions(isAnon);
+        var periodTxt = SV01Common.formatPeriodText(surveyInfo.startDt, surveyInfo.endDt);
+        var periodLiHtml = periodTxt ? ('<li><strong>설문 기간:</strong> ' + esc(periodTxt) + '</li>') : '';
 
         var bodyHtml =
             '<table class="p-page-wrap">' +
@@ -938,6 +958,7 @@
                 '<div class="p-notice">' +
                     '<div>안녕하세요. <strong>' + esc(deptTeam) + '</strong>입니다. 본 설문은 <strong>' + esc(SV01Common.formatTargetAudience(scope)) + '</strong>의 실제 사용 경험을 바탕으로 <strong>' + esc(sysNm) + '</strong>의 활용 현황과 개선 필요 사항' + noticeExtra + '을 파악하기 위한 조사입니다.</div>' +
                     '<ul>' +
+                        periodLiHtml +
                         '<li><strong>응답 목적:</strong> 개인 성과 평가나 근태·사용량 감시 목적으로 절대 사용되지 않으며, 오직 시스템 개선과 업무 환경 지원 기초 자료로만 활용됩니다.</li>' +
                         '<li><strong>' + privacyTitle + '</strong> ' + esc(anonPolicy) + '</li>' +
                         '<li><strong>소요 시간:</strong> ' + esc(estTime) + ' &nbsp;|&nbsp; <strong>문의처:</strong> ' + esc(contact) + '</li>' +
