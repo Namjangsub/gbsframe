@@ -5,6 +5,7 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+    <link rel="stylesheet" href="/static/fontawesome/css/all.css">
     <link rel="stylesheet" href="/static/css/gnb.css" />
     <link rel="stylesheet" href="/static/css/main.css" />
     <link rel="stylesheet" href="/static/css/sub.css" />
@@ -114,6 +115,17 @@
         .approval_name {
             flex: 1;
             color: #333;
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 2px;
+        }
+
+        #approval_area #appLine .gbs-teams-chat-btn,
+        #approval_area #appLine .gbs-phone-call-btn,
+        #approval_area #appLine .gbs-teams-chat-slot,
+        #approval_area #appLine .gbs-phone-call-slot {
+            display: none !important;
         }
 
         .approval_status {
@@ -812,54 +824,16 @@
         applySupportNoneStateMobile();
         $('#custSprtTxt').val(master.custSprtTxt || '');
 
-        // 출장자 목록 상세 표기 (출장자명 : 2026.01.01~2026.01.31 고객사명 (프로젝트명, 장비명))
-        var travelerHtml = '-';
-        if (travelerList && travelerList.length > 0) {
-            var clntNm = master.tripPlace || master.clntNm || '';
-            var pjtNm = master.clntPjtNm || '';
-            var equipNm = master.equipNm || '';
-
-            travelerHtml = travelerList.map(function(t) {
-                var nameStr = t.userNm || t.userId || '';
-                var stDt = formatToDotDate(t.tripStDtm || master.tripStDtm || master.tripStDt);
-                var edDt = formatToDotDate(t.tripEdDtm || master.tripEdDtm || master.tripEdDt);
-                var periodStr = (stDt && edDt) ? (stDt + '~' + edDt) : (stDt || edDt || '');
-
-                if (projectList && projectList.length > 1) {
-                    // 프로젝트가 여러 개인 경우 각 프로젝트별 상세 라인 생성
-                    var lines = [];
-                    lines.push('<b>' + nameStr + '</b>' + (periodStr ? ' : ' + periodStr : ''));
-                    projectList.forEach(function(p) {
-                        var pStDt = formatToDotDate(p.stDt);
-                        var pEdDt = formatToDotDate(p.edDt);
-                        var pPeriod = (pStDt && pEdDt) ? (pStDt + '~' + pEdDt) : (pStDt || pEdDt || '');
-                        var pClnt = p.clntNm || '';
-                        var pPjt = p.clntPjtNm || '';
-                        var pEq = p.equipNm || '';
-                        var subEquip = '';
-                        if (pPjt && pEq) subEquip = ' (' + pPjt + ', ' + pEq + ')';
-                        else if (pPjt || pEq) subEquip = ' (' + (pPjt || pEq) + ')';
-
-                        var pLine = '&nbsp;· ' + (pPeriod ? pPeriod + ' ' : '') + pClnt + subEquip;
-                        lines.push(pLine);
-                    });
-                    return lines.join('<br>');
-                } else {
-                    var targetClnt = (projectList.length === 1 && projectList[0].clntNm) ? projectList[0].clntNm : (t.clntNm || t.tripPlace || clntNm);
-                    var targetPjt = (projectList.length === 1 && projectList[0].clntPjtNm) ? projectList[0].clntPjtNm : (t.clntPjtNm || pjtNm);
-                    var targetEquip = (projectList.length === 1 && projectList[0].equipNm) ? projectList[0].equipNm : (t.equipNm || equipNm);
-                    var curPjtEquipStr = '';
-                    if (targetPjt && targetEquip) curPjtEquipStr = ' (' + targetPjt + ', ' + targetEquip + ')';
-                    else if (targetPjt || targetEquip) curPjtEquipStr = ' (' + (targetPjt || targetEquip) + ')';
-
-                    var line = nameStr;
-                    if (periodStr) line += ' : ' + periodStr;
-                    if (targetClnt) line += ' ' + targetClnt;
-                    if (curPjtEquipStr) line += curPjtEquipStr;
-                    return line;
-                }
-            }).join('<br>');
-        }
+        // 출장자 목록 테이블 표기 (프로젝트 테이블과 동일 형식: 구분(직원/외주) · 소속 · 성명 · 출장기간)
+        var travelerHtml = (typeof pm51RenderMobileTravelerTable === 'function')
+            ? pm51RenderMobileTravelerTable(travelerList, {
+                formatDate: formatToDotDate,
+                periodSeparator: '~',
+                periodHeader: '출장기간',
+                fallbackStDtm: master.tripStDtm || master.tripStDt,
+                fallbackEdDtm: master.tripEdDtm || master.tripEdDt
+            })
+            : '-';
         $('#travelerInfo').html(travelerHtml);
 
         // 프로젝트 전용 테이블 렌더링 (출장조건 포함 - 영업PM 결재 시 필수 선택)
@@ -982,7 +956,11 @@
             if (row.sanctnSn) {
                 html += '<div class="approval_sn">' + row.sanctnSn + '</div>';
             }
-            html += '<div class="approval_name">' + (row.name || row.usrNm || '-') + '</div>';
+            var apprId = row.usrNm || row.todoId || '';
+            var apprNm = row.name || row.usrNm || '-';
+            var contactIcons = (typeof pm51BuildApprovalContactIcons === 'function')
+                ? pm51BuildApprovalContactIcons(apprId, apprNm) : '';
+            html += '<div class="approval_name"><span>' + (typeof pm51EscapeHtml === 'function' ? pm51EscapeHtml(apprNm) : apprNm) + '</span>' + contactIcons + '</div>';
             html += '<div class="approval_status ' + statusClass + '">' + statusText + '</div>';
             if (todoCfDtTrim) {
                 html += '<div class="approval_date">' + todoCfDtTrim + '</div>';
@@ -1033,6 +1011,9 @@
         $('#approvalActionSection').show();
         commApproval = new Approval(htmlParam, approvalParam, popParam);
         commApproval.makeHtml();
+        if (typeof pm51StripApprovalWidgetContactIcons === 'function') {
+            pm51StripApprovalWidgetContactIcons('#approval_area');
+        }
 
         // 이전 결재자가 미결인 경우 commApproval.applyBtn이 false로 차단되므로,
         // 결재승인 및 보완요청 버튼을 강제 숨김 처리한다.

@@ -1411,6 +1411,11 @@ public class PM51SvcImpl implements PM51Svc {
 				String amDocId = pm51Mapper.selectAmDocIdByTripReqNo(docIdParam);
 				if (!hasText(amDocId)) {
 					syncTripRptToAm(m02);
+				} else {
+					String refreshUserId = hasText(paramMap.get("userId")) ? paramMap.get("userId")
+							: (hasText(m02.get("udtId")) ? m02.get("udtId") : m02.get("creatId"));
+					refreshTripRptAmDocContent(amDocId, m02.get("tripRptNo"),
+							hasText(refreshUserId) ? refreshUserId : "SYSTEM", "PM5102P01");
 				}
 			} catch (Exception e) {
 				logger.warn("출장복명서 AM 전자결재 자동 동기화 예외 (상세 조회 계속 진행): tripRptNo={}, error={}", m02.get("tripRptNo"), e.getMessage());
@@ -2045,31 +2050,9 @@ public class PM51SvcImpl implements PM51Svc {
 		}
 		Map<String, String> rptParam = new HashMap<>();
 		rptParam.put("tripRptNo", tripRptNo);
-		Map<String, String> latestM02 = pm51Mapper.selectTripRptM01(rptParam);
-		if (latestM02 == null) {
+		Map<String, String> renderMap = enrichTripRptAmMap(rptParam);
+		if (renderMap.isEmpty()) {
 			return;
-		}
-		Map<String, String> renderMap = new HashMap<>();
-		for (Map.Entry<?, ?> entry : ((Map<?, ?>) latestM02).entrySet()) {
-			if (entry.getKey() != null && entry.getValue() != null) {
-				renderMap.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
-			}
-		}
-		if (hasText(renderMap.get("tripReqNo"))) {
-			Map<String, String> reqParam = new HashMap<>();
-			reqParam.put("tripReqNo", renderMap.get("tripReqNo"));
-			Map<String, String> reqM01 = pm51Mapper.selectTripReqM01(reqParam);
-			if (reqM01 != null) {
-				for (Map.Entry<?, ?> entry : ((Map<?, ?>) reqM01).entrySet()) {
-					if (entry.getKey() == null || entry.getValue() == null) {
-						continue;
-					}
-					String key = String.valueOf(entry.getKey());
-					if (!hasText(renderMap.get(key))) {
-						renderMap.put(key, String.valueOf(entry.getValue()));
-					}
-				}
-			}
 		}
 		Map<String, Object> amParam = new HashMap<>();
 		amParam.put("docId", docId);
@@ -2864,16 +2847,10 @@ public class PM51SvcImpl implements PM51Svc {
 
 			String coCd = hasText(paramMap.get("coCd")) ? paramMap.get("coCd") : "GUN";
 
-			if (!hasText(paramMap.get("rptDt")) || !hasText(paramMap.get("creatDttm"))) {
-				Map<String, String> qMap = new HashMap<>();
-				qMap.put("tripRptNo", tripRptNo);
-				Map<String, String> dbM02 = pm51Mapper.selectTripRptM01(qMap);
-				if (dbM02 != null) {
-					for (Map.Entry<String, String> entry : dbM02.entrySet()) {
-						if (!hasText(paramMap.get(entry.getKey())) && entry.getValue() != null) {
-							paramMap.put(entry.getKey(), String.valueOf(entry.getValue()));
-						}
-					}
+			Map<String, String> enrichedMap = enrichTripRptAmMap(paramMap);
+			for (Map.Entry<String, String> entry : enrichedMap.entrySet()) {
+				if (!hasText(paramMap.get(entry.getKey())) && hasText(entry.getValue())) {
+					paramMap.put(entry.getKey(), entry.getValue());
 				}
 			}
 
@@ -3054,71 +3031,239 @@ public class PM51SvcImpl implements PM51Svc {
 		return applicant.trim() + " 출장복명서";
 	}
 
+	private String strVal(Map<?, ?> map, String key) {
+		if (map == null || key == null) return "";
+		Object val = map.get(key);
+		return val != null ? String.valueOf(val) : "";
+	}
+
+	private void mergeIfBlank(Map<String, String> target, Map<?, ?> source) {
+		if (target == null || source == null) return;
+		for (Map.Entry<?, ?> entry : source.entrySet()) {
+			if (entry.getKey() == null || entry.getValue() == null) continue;
+			String key = String.valueOf(entry.getKey());
+			if (!hasText(target.get(key))) {
+				String val = String.valueOf(entry.getValue());
+				if (hasText(val)) {
+					target.put(key, val);
+				}
+			}
+		}
+	}
+
+	private boolean isOutSrcTraveler(Map<?, ?> traveler) {
+		if (traveler == null) return false;
+		String outSrcYn = strVal(traveler, "outSrcYn").trim();
+		String deptNm = strVal(traveler, "deptNm").trim();
+		String userId = strVal(traveler, "userId").trim();
+		return "외주".equals(outSrcYn) || "Y".equalsIgnoreCase(outSrcYn)
+				|| "외주".equals(deptNm) || userId.startsWith("OUTSRC");
+	}
+
+	// 출장복명서 AM 문서 생성/갱신용 마스터 정보 보강:
+	// TB_PM52M01(복명서 출장목적 등 우선) -> TB_PM51M01(영업PM/프로젝트/출장구분/국가명/출장지 등) 순으로 병합한다.
+	private Map<String, String> enrichTripRptAmMap(Map<String, String> sourceMap) {
+		Map<String, String> enriched = new HashMap<>();
+		if (sourceMap != null) {
+			for (Map.Entry<?, ?> entry : ((Map<?, ?>) sourceMap).entrySet()) {
+				if (entry.getKey() != null && entry.getValue() != null) {
+					enriched.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+				}
+			}
+		}
+		String tripRptNo = hasText(enriched.get("tripRptNo")) ? enriched.get("tripRptNo") : enriched.get("reqNo");
+		if (hasText(tripRptNo)) {
+			enriched.put("tripRptNo", tripRptNo);
+			try {
+				Map<String, String> qMap = new HashMap<>();
+				qMap.put("tripRptNo", tripRptNo);
+				Map<String, String> m02 = pm51Mapper.selectTripRptM01(qMap);
+				if (m02 != null) {
+					mergeIfBlank(enriched, (Map<?, ?>) m02);
+				}
+			} catch (Exception e) {
+				logger.warn("출장복명서 마스터 정보 백필 실패: tripRptNo={}, error={}", tripRptNo, e.getMessage());
+			}
+		}
+		// 복명내용은 출장복명서의 출장목적(TB_PM52M01.TRIP_PURPOSE)을 우선 보존한다.
+		String rptTripPurpose = enriched.get("tripPurpose");
+		if (hasText(rptTripPurpose)) {
+			enriched.put("rptContent", rptTripPurpose);
+		}
+		String tripReqNo = enriched.get("tripReqNo");
+		if (hasText(tripReqNo)) {
+			try {
+				Map<String, String> reqParam = new HashMap<>();
+				reqParam.put("tripReqNo", tripReqNo);
+				Map<String, String> reqM01 = pm51Mapper.selectTripReqM01(reqParam);
+				if (reqM01 != null) {
+					mergeIfBlank(enriched, (Map<?, ?>) reqM01);
+				}
+			} catch (Exception e) {
+				logger.warn("출장복명서 원천 출장신청서 조회 실패: tripRptNo={}, tripReqNo={}, error={}", tripRptNo, tripReqNo, e.getMessage());
+			}
+		}
+		if (!hasText(enriched.get("rptContent")) && hasText(enriched.get("tripPurpose"))) {
+			enriched.put("rptContent", enriched.get("tripPurpose"));
+		}
+		return enriched;
+	}
+
 	private String buildTripRptApprovalHtml(Map<String, String> paramMap) {
-		String rptDt = formatDateDisplay(paramMap.get("rptDt"));
+		Map<String, String> data = enrichTripRptAmMap(paramMap);
+		String tripRptNo = data.get("tripRptNo");
+		String tripReqNo = data.get("tripReqNo");
+
+		String rptDt = formatDateDisplay(data.get("rptDt"));
 		if (!hasText(rptDt)) {
-			rptDt = formatDateDisplay(paramMap.get("creatDttm"));
+			rptDt = formatDateDisplay(data.get("creatDttm"));
 		}
 		if (!hasText(rptDt)) {
 			rptDt = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new java.util.Date());
 		}
-		String reqNm = hasText(paramMap.get("reqNm")) ? paramMap.get("reqNm") : paramMap.get("userNm");
-		String pmNm = paramMap.get("pmNm");
-		String salesCd = paramMap.get("salesCd");
-		String clntPjtNm = hasText(paramMap.get("clntPjtNm")) ? paramMap.get("clntPjtNm") : paramMap.get("clntPjt");
-		String tripPlace = paramMap.get("tripPlace");
-		String actStDtm = formatDateDisplay(paramMap.get("actStDtm"));
-		String actEdDtm = formatDateDisplay(paramMap.get("actEdDtm"));
-		String rptContent = paramMap.get("rptContent");
-		String tripResult = paramMap.get("tripResult");
-		String specialNote = paramMap.get("specialNote");
-		String extendRsn = paramMap.get("extendRsn");
 
-		// 복명서 M01 백필: tripResult/specialNote/extendRsn/actStDtm/actEdDtm 중 누락분 조회
-		if ((!hasText(tripResult) || !hasText(specialNote) || !hasText(extendRsn) || !hasText(actStDtm) || !hasText(actEdDtm))) {
-			try {
-				String tripRptNo = paramMap.get("tripRptNo");
-				if (hasText(tripRptNo)) {
-					Map<String, String> qMap = new HashMap<>();
-					qMap.put("tripRptNo", tripRptNo);
-					Map<String, String> m01 = pm51Mapper.selectTripRptM01(qMap);
-					if (m01 != null) {
-						if (!hasText(tripResult)) tripResult = m01.get("tripResult");
-						if (!hasText(specialNote)) specialNote = m01.get("specialNote");
-						if (!hasText(extendRsn)) extendRsn = m01.get("extendRsn");
-						if (!hasText(actStDtm)) actStDtm = formatDateDisplay(m01.get("actStDtm"));
-						if (!hasText(actEdDtm)) actEdDtm = formatDateDisplay(m01.get("actEdDtm"));
-					}
-				}
-			} catch (Exception e) {
-				logger.warn("출장복명서 마스터 정보 백필 실패: tripRptNo={}, error={}", paramMap.get("tripRptNo"), e.getMessage());
+		// 참여 프로젝트 목록 조회 (복명서 D03 우선, 없으면 신청서 D03 폴백)
+		List<Map<String, String>> projectList = null;
+		try {
+			if (hasText(tripRptNo)) {
+				Map<String, String> qMap = new HashMap<>();
+				qMap.put("tripRptNo", tripRptNo);
+				projectList = pm51Mapper.selectTripRptD03(qMap);
+			}
+			if ((projectList == null || projectList.isEmpty()) && hasText(tripReqNo)) {
+				Map<String, String> qMap = new HashMap<>();
+				qMap.put("tripReqNo", tripReqNo);
+				projectList = pm51Mapper.selectTripReqD03(qMap);
+			}
+		} catch (Exception e) {
+			logger.warn("출장복명서 참여 프로젝트 조회 실패: tripRptNo={}, error={}", tripRptNo, e.getMessage());
+		}
+
+		// 출장자 목록 조회 (복명서 D02 우선, 없으면 신청서 D01 폴백)
+		List<Map<String, String>> travelerList = null;
+		try {
+			if (hasText(tripRptNo)) {
+				Map<String, String> qMap = new HashMap<>();
+				qMap.put("tripRptNo", tripRptNo);
+				travelerList = pm51Mapper.selectTripRptD02(qMap);
+			}
+			if ((travelerList == null || travelerList.isEmpty()) && hasText(tripReqNo)) {
+				Map<String, String> qMap = new HashMap<>();
+				qMap.put("tripReqNo", tripReqNo);
+				travelerList = pm51Mapper.selectTripReqD01(qMap);
+			}
+		} catch (Exception e) {
+			logger.warn("출장복명서 출장자 조회 실패: tripRptNo={}, error={}", tripRptNo, e.getMessage());
+		}
+
+		// 출장자 요약(다수인 경우 전체 성명 표기)
+		String reqNm = hasText(data.get("reqNm")) ? data.get("reqNm") : data.get("userNm");
+		String travelerSummary = reqNm;
+		if (travelerList != null && !travelerList.isEmpty()) {
+			Set<String> nameSet = new java.util.LinkedHashSet<>();
+			for (Map<?, ?> t : travelerList) {
+				String nm = strVal(t, "userNm").trim();
+				if (!hasText(nm)) nm = strVal(t, "userId").trim();
+				if (hasText(nm)) nameSet.add(nm);
+			}
+			if (!nameSet.isEmpty()) {
+				travelerSummary = String.join(", ", nameSet);
 			}
 		}
+
+		// 영업PM / Sales Code / 프로젝트명: 마스터 누락 시 참여 프로젝트 목록에서 보강
+		String pmNm = data.get("pmNm");
+		String salesCd = data.get("salesCd");
+		String clntPjtNm = data.get("clntPjtNm");
+		if (projectList != null && !projectList.isEmpty()) {
+			if (!hasText(pmNm)) {
+				Set<String> pmSet = new java.util.LinkedHashSet<>();
+				for (Map<?, ?> p : projectList) {
+					String v = strVal(p, "pmNm").trim();
+					if (hasText(v)) pmSet.add(v);
+				}
+				if (!pmSet.isEmpty()) pmNm = String.join(", ", pmSet);
+			}
+			if (!hasText(salesCd)) {
+				Set<String> scSet = new java.util.LinkedHashSet<>();
+				for (Map<?, ?> p : projectList) {
+					String v = strVal(p, "salesCd").trim();
+					if (hasText(v)) scSet.add(v);
+				}
+				if (!scSet.isEmpty()) salesCd = String.join(", ", scSet);
+			}
+			if (!hasText(clntPjtNm)) {
+				Set<String> pjtSet = new java.util.LinkedHashSet<>();
+				for (Map<?, ?> p : projectList) {
+					String v = strVal(p, "clntPjtNm").trim();
+					if (!hasText(v)) v = resolveCodeNm(strVal(p, "clntPjt").trim());
+					if (hasText(v)) pjtSet.add(v);
+				}
+				if (!pjtSet.isEmpty()) clntPjtNm = String.join(", ", pjtSet);
+			}
+		}
+		if (!hasText(clntPjtNm) && hasText(data.get("clntPjt"))) {
+			clntPjtNm = resolveCodeNm(data.get("clntPjt"));
+		}
+
+		// 실제출장기간 (마스터 누락 시 출장자 일정 최소/최대값으로 보강)
+		String actStDtm = formatDateDisplay(data.get("actStDtm"));
+		String actEdDtm = formatDateDisplay(data.get("actEdDtm"));
+		if ((!hasText(actStDtm) || !hasText(actEdDtm)) && travelerList != null && !travelerList.isEmpty()) {
+			String minSt = "";
+			String maxEd = "";
+			for (Map<?, ?> t : travelerList) {
+				String s = formatDateDisplay(strVal(t, "tripStDtm"));
+				String e = formatDateDisplay(strVal(t, "tripEdDtm"));
+				if (hasText(s) && (!hasText(minSt) || s.compareTo(minSt) < 0)) minSt = s;
+				if (hasText(e) && (!hasText(maxEd) || e.compareTo(maxEd) > 0)) maxEd = e;
+			}
+			if (!hasText(actStDtm)) actStDtm = minSt;
+			if (!hasText(actEdDtm)) actEdDtm = maxEd;
+		}
+
+		// 출장지: 국내/해외 구분(+해외 국가명)과 함께 표기
+		String tripDiv = data.get("tripDiv");
+		String tripDivNm = resolveCodeNm(tripDiv);
+		if (!hasText(tripDivNm)) {
+			if ("PM51DIV10".equals(tripDiv)) tripDivNm = "국내";
+			else if ("PM51DIV20".equals(tripDiv)) tripDivNm = "해외";
+		}
+		String tripNationNm = data.get("tripNationNm");
+		String tripPlace = data.get("tripPlace");
+		StringBuilder tripPlaceDisplay = new StringBuilder();
+		if (hasText(tripDivNm)) {
+			tripPlaceDisplay.append("[").append(tripDivNm.trim());
+			if (hasText(tripNationNm)) {
+				tripPlaceDisplay.append(" - ").append(tripNationNm.trim());
+			}
+			tripPlaceDisplay.append("]");
+		}
+		if (hasText(tripPlace)) {
+			if (tripPlaceDisplay.length() > 0) {
+				tripPlaceDisplay.append(" ");
+			}
+			tripPlaceDisplay.append(tripPlace.trim());
+		}
+
+		// 복명내용: 출장복명서의 출장목적(TB_PM52M01.TRIP_PURPOSE)을 그대로 반영
+		String rptContent = hasText(data.get("tripPurpose")) ? data.get("tripPurpose") : data.get("rptContent");
+		String tripResult = data.get("tripResult");
+		String specialNote = data.get("specialNote");
+		String extendRsn = data.get("extendRsn");
 
 		StringBuilder html = new StringBuilder();
 		html.append("<div class=\"approval-document\" style=\"font-size: 13px; line-height: 1.6;\">");
 		html.append("<h3 style=\"text-align: center; margin-bottom: 20px; font-weight: bold;\">출장복명서</h3>");
 		html.append("<table class=\"table table-bordered\" style=\"width: 100%; border-collapse: collapse;\">");
 		html.append("<colgroup><col style=\"width: 15%;\"><col style=\"width: 35%;\"><col style=\"width: 15%;\"><col style=\"width: 35%;\"></colgroup>");
-		html.append("<tr><th>복명서번호</th><td>").append(escapeHtml(paramMap.get("tripRptNo"))).append("</td>");
+		html.append("<tr><th>복명서번호</th><td>").append(escapeHtml(tripRptNo)).append("</td>");
 		html.append("<th>복명일자</th><td>").append(escapeHtml(rptDt)).append("</td></tr>");
-		html.append("<tr><th>출장자</th><td>").append(escapeHtml(reqNm)).append("</td>");
+		html.append("<tr><th>출장자</th><td>").append(escapeHtml(travelerSummary)).append("</td>");
 		html.append("<th>영업PM</th><td>").append(escapeHtml(pmNm)).append("</td></tr>");
 		html.append("<tr><th>Sales Code</th><td>").append(escapeHtml(salesCd)).append("</td>");
 		html.append("<th>프로젝트명</th><td>").append(escapeHtml(clntPjtNm)).append("</td></tr>");
 
-		// 참여 프로젝트 목록 조회 및 렌더
-		List<Map<String, String>> projectList = null;
-		try {
-			String tripRptNo = paramMap.get("tripRptNo");
-			if (hasText(tripRptNo)) {
-				Map<String, String> qMap = new HashMap<>();
-				qMap.put("tripRptNo", tripRptNo);
-				projectList = pm51Mapper.selectTripRptD03(qMap);
-			}
-		} catch (Exception e) {
-			logger.warn("출장복명서 참여 프로젝트 조회 실패: tripRptNo={}, error={}", paramMap.get("tripRptNo"), e.getMessage());
-		}
 		String projectTableHtml = buildProjectListTable(projectList);
 		if (!projectTableHtml.isEmpty()) {
 			html.append("<tr><th>참여 프로젝트</th><td colspan=\"3\">").append(projectTableHtml).append("</td></tr>");
@@ -3129,13 +3274,53 @@ public class PM51SvcImpl implements PM51Svc {
 			html.append(" ~ ").append(escapeHtml(actEdDtm));
 		}
 		html.append("</td></tr>");
-		html.append("<tr><th>출장지</th><td colspan=\"3\">").append(escapeHtml(tripPlace)).append("</td></tr>");
+
+		// 출장자별 일정 표기 (여러 명인 경우 포함 각 출장자의 직원/외주 구분·소속·직급·개별 일정 표시)
+		if (travelerList != null && !travelerList.isEmpty()) {
+			html.append("<tr><th>출장자별 일정</th><td colspan=\"3\"><table class=\"table table-bordered\" style=\"width:100%; table-layout:fixed; border-collapse:collapse; margin-bottom:0; word-break:break-word;\">");
+			html.append("<colgroup><col style=\"width:10%;\"><col style=\"width:16%;\"><col style=\"width:18%;\"><col style=\"width:12%;\"><col style=\"width:44%;\"></colgroup>");
+			html.append("<tr><th>구분</th><th>성명</th><th>소속</th><th>직급</th><th>실제출장기간</th></tr>");
+			for (Map<?, ?> traveler : travelerList) {
+				String empDiv = isOutSrcTraveler(traveler) ? "외주" : "직원";
+				String stDtm = strVal(traveler, "tripStDtm");
+				String edDtm = strVal(traveler, "tripEdDtm");
+				String travelerPeriod = "";
+				if (hasText(stDtm) || hasText(edDtm)) {
+					travelerPeriod = formatDateTimeDisplay(stDtm);
+					if (hasText(edDtm)) {
+						travelerPeriod += " ~ " + formatDateTimeDisplay(edDtm);
+					}
+				}
+				html.append("<tr><td style=\"text-align:center;\">").append(escapeHtml(empDiv)).append("</td>");
+				html.append("<td>").append(escapeHtml(strVal(traveler, "userNm"))).append("</td>");
+				html.append("<td>").append(escapeHtml(strVal(traveler, "deptNm"))).append("</td>");
+				html.append("<td>").append(escapeHtml(strVal(traveler, "positionNm"))).append("</td>");
+				html.append("<td>").append(escapeHtml(travelerPeriod)).append("</td></tr>");
+			}
+			html.append("</table></td></tr>");
+		}
+
+		html.append("<tr><th>출장지</th><td colspan=\"3\">").append(escapeHtml(tripPlaceDisplay.toString())).append("</td></tr>");
 		html.append("<tr><th>복명내용</th><td colspan=\"3\" style=\"white-space: pre-wrap;\">").append(escapeHtml(rptContent)).append("</td></tr>");
 		html.append("<tr><th>출장결과</th><td colspan=\"3\" style=\"white-space: pre-wrap;\">").append(escapeHtml(tripResult)).append("</td></tr>");
 		html.append("<tr><th>특기사항</th><td colspan=\"3\" style=\"white-space: pre-wrap;\">").append(escapeHtml(specialNote)).append("</td></tr>");
 		html.append("<tr><th>출장연장사유</th><td colspan=\"3\" style=\"white-space: pre-wrap;\">").append(escapeHtml(extendRsn)).append("</td></tr>");
 		html.append("</table></div>");
 		return html.toString();
+	}
+
+	private String formatDateTimeDisplay(String dtm) {
+		if (!hasText(dtm)) return "";
+		String digits = dtm.replaceAll("[^0-9]", "");
+		if (digits.length() >= 12) {
+			String datePart = digits.substring(0, 4) + "-" + digits.substring(4, 6) + "-" + digits.substring(6, 8);
+			String hhmm = digits.substring(8, 12);
+			if (!"0000".equals(hhmm)) {
+				return datePart + " " + hhmm.substring(0, 2) + ":" + hhmm.substring(2, 4);
+			}
+			return datePart;
+		}
+		return formatDateDisplay(dtm);
 	}
 
 	private String formatDateDisplay(String dtm) {

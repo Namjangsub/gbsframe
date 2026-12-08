@@ -1275,3 +1275,110 @@ window.pm51BindGridClipboard = function(opts) {
 		pasteCells(ctx, pasteText);
 	});
 };
+
+/*
+ * 모바일 출장신청서(PM5101P01_M) / 출장복명서(PM5102P01_M) 공통 헬퍼:
+ * 1) 출장자 직원/외주 구분 배지 + 소속 + 성명 + 직급 포맷
+ * 2) 결재선 현황 이름 뒤 연락(Teams 채팅/전화) 아이콘 생성
+ * 3) 하단 결재 처리 테이블(#appLine) 결재자 뒤 연락 아이콘 제거
+ */
+window.pm51EscapeHtml = function(val) {
+	return String(val == null ? '' : val)
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
+};
+
+window.pm51IsOutSrcTraveler = function(row) {
+	if (!row) return false;
+	var uid = String(row.userId || '').trim();
+	var outSrc = String(row.outSrcYn || '').trim();
+	var dept = String(row.deptNm || '').trim();
+	return outSrc === '외주' || outSrc.toUpperCase() === 'Y' || dept === '외주' || uid.indexOf('OUTSRC') === 0;
+};
+
+window.pm51FormatMobileTravelerLabel = function(row) {
+	row = row || {};
+	var isOutSrc = window.pm51IsOutSrcTraveler(row);
+	var badgeHtml = isOutSrc
+		? '<span style="color:#d9534f; font-weight:bold;">[외주]</span>'
+		: '<span style="color:#337ab7; font-weight:bold;">[직원]</span>';
+	var deptNm = $.trim(row.deptNm || '');
+	var userNm = $.trim(row.userNm || row.userId || '');
+	var posNm = $.trim(row.positionNm || '');
+	var parts = [badgeHtml];
+	if (deptNm && !(isOutSrc && deptNm === '외주')) {
+		parts.push(window.pm51EscapeHtml(deptNm));
+	}
+	if (userNm) {
+		parts.push(window.pm51EscapeHtml(userNm));
+	}
+	if (posNm) {
+		parts.push(window.pm51EscapeHtml(posNm));
+	}
+	return parts.join(' ');
+};
+
+window.pm51BuildApprovalContactIcons = function(userId, userName) {
+	var uid = $.trim(String(userId || ''));
+	if (!uid || typeof buildTeamsChatBtnHtml !== 'function') return '';
+	var unm = $.trim(String(userName || ''));
+	return buildTeamsChatBtnHtml(uid, unm);
+};
+
+window.pm51StripApprovalWidgetContactIcons = function(rootSelector) {
+	var $root = $(rootSelector || '#approval_area');
+	if (!$root.length) return;
+	$root.find('#appLine .gbs-teams-chat-btn, #appLine .gbs-phone-call-btn, #appLine .gbs-teams-chat-slot, #appLine .gbs-phone-call-slot').remove();
+};
+
+// 모바일 출장신청서(PM5101P01_M) / 출장복명서(PM5102P01_M) 공통 출장자 테이블 렌더링 (프로젝트 테이블과 동일한 .project_table 톤앤매너)
+window.pm51RenderMobileTravelerTable = function(travelerList, opts) {
+	opts = opts || {};
+	if (!travelerList || travelerList.length === 0) {
+		return '-';
+	}
+	var fmtDate = typeof opts.formatDate === 'function' ? opts.formatDate : function(v) { return String(v || ''); };
+	var sep = opts.periodSeparator !== undefined ? opts.periodSeparator : ' ~ ';
+	var periodHeader = opts.periodHeader || '출장기간';
+	var fallbackSt = opts.fallbackStDtm || '';
+	var fallbackEd = opts.fallbackEdDtm || '';
+
+	var html = '<table class="project_table">';
+	html += '<colgroup><col width="14%"><col width="24%"><col width="24%"><col width="38%"></colgroup>';
+	html += '<thead><tr>';
+	html += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">구분</th>';
+	html += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">소속</th>';
+	html += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">성명</th>';
+	html += '<th style="font-size: 11px !important; padding: 6px 2px !important; white-space: nowrap !important; text-align: center;">' + window.pm51EscapeHtml(periodHeader) + '</th>';
+	html += '</tr></thead><tbody>';
+
+	travelerList.forEach(function(row) {
+		row = row || {};
+		var isOutSrc = window.pm51IsOutSrcTraveler(row);
+		var badgeHtml = isOutSrc
+			? '<span style="color:#d9534f; font-weight:bold;">외주</span>'
+			: '<span style="color:#337ab7; font-weight:bold;">직원</span>';
+		var deptNm = $.trim(row.deptNm || '');
+		if (isOutSrc && deptNm === '외주') deptNm = '';
+		var userNm = $.trim(row.userNm || row.userId || '');
+		var posNm = $.trim(row.positionNm || '');
+		var nameWithPos = userNm + (posNm ? ' ' + posNm : '');
+
+		var stDt = fmtDate(row.tripStDtm || fallbackSt);
+		var edDt = fmtDate(row.tripEdDtm || fallbackEd);
+		var periodStr = (stDt && edDt) ? (stDt + sep + edDt) : (stDt || edDt || '-');
+
+		html += '<tr>';
+		html += '<td style="text-align: center; font-size: 11px; padding: 5px 2px;">' + badgeHtml + '</td>';
+		html += '<td style="text-align: center; font-size: 11px; padding: 5px 3px;">' + (deptNm ? window.pm51EscapeHtml(deptNm) : '-') + '</td>';
+		html += '<td style="text-align: center; font-size: 11px; padding: 5px 3px; font-weight: bold;">' + (nameWithPos ? window.pm51EscapeHtml(nameWithPos) : '-') + '</td>';
+		html += '<td style="text-align: center; font-size: 10px; line-height: 1.2; padding: 5px 2px;">' + window.pm51EscapeHtml(periodStr) + '</td>';
+		html += '</tr>';
+	});
+
+	html += '</tbody></table>';
+	return html;
+};
