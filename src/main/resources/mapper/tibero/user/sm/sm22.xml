@@ -1,0 +1,594 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.dksys.biz.user.sm.sm22.mapper.SM22Mapper">
+
+    <!-- AS(유상/무상)·Spare 발주요청 기준 발주/입고/물류 체크리스트 목록 조회 -->
+    <select id="selectAsSpareChecklist" parameterType="Map" resultType="CamelMap">
+        /* SM2201M01.selectAsSpareChecklist (Tibero 6 튜닝: QM_BASE MATERIALIZE + 단일 스캔 CTE 통합) */
+        WITH QM_BASE AS (
+            SELECT /*+ MATERIALIZE */
+                   T.FILE_TRGT_KEY
+                 , T.CO_CD
+                 , T.REQ_NO
+                 , T.SALES_CD
+                 , T.PART_CD
+                 , T.REQ_ST
+                 , T.REQ_CD
+                 , T.ORDRG_DT
+                 , T.REQ_DT
+                 , T.CUST_REQ_DT
+                 , T.ORDRG_ID
+                 , T.REG_ID
+                 , T.REQ_RMK
+                 , T.ISS_NO
+                 , P.RSLT_NO
+              FROM TB_QM01M01 T
+              LEFT OUTER JOIN TB_QM01P01 P
+                ON P.CO_CD = T.CO_CD
+               AND P.REQ_NO = T.REQ_NO
+             WHERE T.PART_CD IN ('COBTP04', 'COBTP05', 'COBTP06', 'COBTP07')
+            <if test="coCd != null and !coCd.equals('')">
+               AND T.CO_CD = #{coCd}
+            </if>
+            <if test="partCdList != null and partCdList.size() &gt; 0">
+               AND T.PART_CD IN
+                <foreach collection="partCdList" item="item" open="(" separator="," close=")">
+                    #{item}
+                </foreach>
+            </if>
+            <choose>
+                <when test="reqNo != null and !reqNo.equals('')">
+               AND (UPPER(T.REQ_NO) LIKE '%' || UPPER(#{reqNo}) || '%' OR UPPER(NVL(T.ISS_NO, ' ')) LIKE '%' || UPPER(#{reqNo}) || '%')
+                </when>
+                <when test="salesCd != null and !salesCd.equals('')">
+               AND UPPER(T.SALES_CD) LIKE '%' || UPPER(#{salesCd}) || '%'
+                </when>
+                <otherwise>
+                    <if test="reqDtFrom != null and !reqDtFrom.equals('') and reqDtTo != null and !reqDtTo.equals('')">
+               AND T.ORDRG_DT &gt;= TO_DATE(#{reqDtFrom}, 'YYYY-MM-DD')
+               AND T.ORDRG_DT &lt;  TO_DATE(#{reqDtTo}, 'YYYY-MM-DD') + 1
+                    </if>
+                </otherwise>
+            </choose>
+        ),
+        SALES_INFO AS (
+            SELECT SALES_CD
+                 , CO_CD
+                 , ORDRS_NO
+                 , EQP_NM
+                 , PRDT_CD
+                 , ITEM_DIV
+                 , ORDRS_CLNT_CD
+                 , CLNT_PJT
+                 , CLNT_NM
+              FROM (
+                    SELECT S.SALES_CD
+                         , S.CO_CD
+                         , S.ORDRS_NO
+                         , S.EQP_NM
+                         , S.PRDT_CD
+                         , S.ITEM_DIV
+                         , SM.ORDRS_CLNT_CD
+                         , SM.CLNT_PJT
+                         , CT.CLNT_NM
+                         , ROW_NUMBER() OVER (
+                               PARTITION BY S.SALES_CD
+                               ORDER BY CASE WHEN S.CO_CD = #{coCd, jdbcType=VARCHAR} THEN 0 ELSE 1 END
+                                      , S.ORDRS_NO DESC
+                           ) AS RN
+                      FROM (SELECT DISTINCT SALES_CD FROM QM_BASE WHERE SALES_CD IS NOT NULL) QS
+                     INNER JOIN TB_CR02D02 S
+                        ON S.SALES_CD = QS.SALES_CD
+                      LEFT OUTER JOIN TB_CR02M01 SM
+                        ON SM.CO_CD = S.CO_CD
+                       AND SM.ORDRS_NO = S.ORDRS_NO
+                      LEFT OUTER JOIN TB_BM02M01 CT
+                        ON CT.CLNT_CD = SM.ORDRS_CLNT_CD
+                   )
+             WHERE RN = 1
+        ),
+        ORD_BASE AS (
+            /* TB_SM02M01 단일 스캔 (발주·입고 CTE 공통 재사용) */
+            SELECT /*+ MATERIALIZE */
+                   M.REQ_NO
+                 , M.CO_CD
+                 , M.ORDRG_NO
+                 , M.FILE_TRGT_KEY
+                 , M.PCHS_CLNT_CD
+                 , B.CLNT_NM AS PCHS_CLNT_NM
+                 , M.ORDRG_DT
+                 , M.DUDT_DEQ_DT
+                 , ROW_NUMBER() OVER (PARTITION BY M.REQ_NO ORDER BY M.ORDRG_DT DESC, M.ORDRG_NO DESC) AS RN
+              FROM QM_BASE Q
+             INNER JOIN TB_SM02M01 M
+                ON M.REQ_NO = Q.REQ_NO
+              LEFT OUTER JOIN TB_BM02M01 B
+                ON B.CLNT_CD = M.PCHS_CLNT_CD
+        ),
+        ORD_AGG AS (
+            SELECT M.REQ_NO
+                 , COUNT(DISTINCT M.ORDRG_NO) AS ORDRG_CNT
+                 , COUNT(DISTINCT M.PCHS_CLNT_CD) AS PCHS_CLNT_CNT
+                 , SUM(NVL(D.ORDRG_QTY, 0)) AS ORDRG_QTY
+                 , SUM(NVL(D.ORDRG_AMT, 0)) AS ORDRG_AMT
+                 , TO_CHAR(MAX(M.ORDRG_DT), 'YYYY-MM-DD') AS LAST_ORDRG_DT
+                 , TO_CHAR(MIN(NVL(D.DUDT_DEQ_DT, M.DUDT_DEQ_DT)), 'YYYY-MM-DD') AS DUDT_DEQ_DT
+                 , TO_CHAR(MAX(D.DUDT_INTEND_DT), 'YYYY-MM-DD') AS DUDT_INTEND_DT
+                 , MAX(CASE WHEN M.RN = 1 THEN M.CO_CD END) AS REP_ORDRG_CO_CD
+                 , MAX(CASE WHEN M.RN = 1 THEN M.ORDRG_NO END) AS REP_ORDRG_NO
+                 , MAX(CASE WHEN M.RN = 1 THEN M.FILE_TRGT_KEY END) AS REP_ORDRG_FILE_KEY
+                 , MAX(CASE WHEN M.RN = 1 THEN M.PCHS_CLNT_NM END) AS REP_PCHS_CLNT_NM
+              FROM ORD_BASE M
+              LEFT OUTER JOIN TB_SM02D01 D
+                ON D.CO_CD = M.CO_CD
+               AND D.ORDRG_NO = M.ORDRG_NO
+             GROUP BY M.REQ_NO
+        ),
+        IN_BASE AS (
+            /* TB_SM03D01 단일 스캔 */
+            SELECT M.REQ_NO
+                 , I.CO_CD
+                 , I.IN_NO
+                 , I.ORDRG_NO
+                 , I.IN_DT
+                 , NVL(I.IN_QTY, 0) AS IN_QTY
+                 , NVL(I.BAD_QTY, 0) AS BAD_QTY
+                 , ROW_NUMBER() OVER (PARTITION BY M.REQ_NO ORDER BY I.IN_DT DESC, I.IN_NO DESC) AS RN
+              FROM ORD_BASE M
+             INNER JOIN TB_SM03D01 I
+                ON I.CO_CD = M.CO_CD
+               AND I.ORDRG_NO = M.ORDRG_NO
+        ),
+        IN_AGG AS (
+            SELECT IB.REQ_NO
+                 , IB.IN_CNT
+                 , IB.IN_QTY
+                 , IB.BAD_QTY
+                 , IB.LAST_IN_DT
+                 , IB.REP_IN_CO_CD
+                 , IB.REP_IN_NO
+                 , IB.REP_IN_ORDRG_NO
+                 , M3.FILE_TRGT_KEY AS REP_IN_FILE_KEY
+              FROM (
+                    SELECT REQ_NO
+                         , COUNT(DISTINCT IN_NO) AS IN_CNT
+                         , SUM(IN_QTY) AS IN_QTY
+                         , SUM(BAD_QTY) AS BAD_QTY
+                         , TO_CHAR(MAX(IN_DT), 'YYYY-MM-DD') AS LAST_IN_DT
+                         , MAX(CASE WHEN RN = 1 THEN CO_CD END) AS REP_IN_CO_CD
+                         , MAX(CASE WHEN RN = 1 THEN IN_NO END) AS REP_IN_NO
+                         , MAX(CASE WHEN RN = 1 THEN ORDRG_NO END) AS REP_IN_ORDRG_NO
+                      FROM IN_BASE
+                     GROUP BY REQ_NO
+                   ) IB
+              LEFT OUTER JOIN TB_SM03M01 M3
+                ON M3.CO_CD = IB.REP_IN_CO_CD
+               AND M3.IN_NO = IB.REP_IN_NO
+        ),
+        LGIST_AGG AS (
+            /* TB_CR11M01 단일 스캔 (건수 + 최신 대표건 동시 추출) */
+            SELECT REQ_NO
+                 , LGIST_CNT
+                 , LGIST_NO AS REP_LGIST_NO
+                 , FILE_TRGT_KEY AS REP_LGIST_FILE_KEY
+                 , NVL(LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+                 , TO_CHAR(LGIST_COMPL_DTTM, 'YYYY-MM-DD') AS LGIST_COMPL_DT
+                 , SHIPMNT_DT
+                 , HOPE_ARVL_DT
+                 , TRNS_DIV
+                 , DMS_TRNS_AREA_DIV
+                 , OVS_TRNS_AREA_DIV
+                 , DMS_SEND_CND_DIV
+                 , OVS_SEND_CND_DIV
+                 , DMS_SEND_CND_DIV_ETC
+                 , OVS_SEND_CND_DIV_ETC
+                 , DMS_PACK_KIND_DIV
+                 , OVS_PACK_KIND_DIV
+                 , ARVL_PLACE
+                 , ARVL_CHRG_CONT
+                 , ARVL_ADDR
+              FROM (
+                    SELECT M11.REQ_NO
+                         , M11.LGIST_NO
+                         , M11.FILE_TRGT_KEY
+                         , M11.LGIST_COMPL_YN
+                         , M11.LGIST_COMPL_DTTM
+                         , M11.SHIPMNT_DT
+                         , M11.HOPE_ARVL_DT
+                         , M11.TRNS_DIV
+                         , M11.DMS_TRNS_AREA_DIV
+                         , M11.OVS_TRNS_AREA_DIV
+                         , M11.DMS_SEND_CND_DIV
+                         , M11.OVS_SEND_CND_DIV
+                         , M11.DMS_SEND_CND_DIV_ETC
+                         , M11.OVS_SEND_CND_DIV_ETC
+                         , M11.DMS_PACK_KIND_DIV
+                         , M11.OVS_PACK_KIND_DIV
+                         , M11.ARVL_PLACE
+                         , M11.ARVL_CHRG_CONT
+                         , M11.ARVL_ADDR
+                         , COUNT(*) OVER (PARTITION BY M11.REQ_NO) AS LGIST_CNT
+                         , ROW_NUMBER() OVER (PARTITION BY M11.REQ_NO ORDER BY M11.LGIST_NO DESC) AS RN
+                      FROM QM_BASE Q
+                     INNER JOIN TB_CR11M01 M11
+                        ON M11.REQ_NO = Q.REQ_NO
+                   )
+             WHERE RN = 1
+        ),
+        RESULT_SET AS (
+            SELECT Q.FILE_TRGT_KEY
+                 , Q.CO_CD
+                 , Q.REQ_NO
+                 , Q.RSLT_NO
+                 , Q.ISS_NO
+                 , Q.SALES_CD
+                 , Q.PART_CD
+                 , Q.REQ_CD
+                 , Q.REQ_ST
+                 , TO_CHAR(Q.ORDRG_DT, 'YYYY-MM-DD') AS ORDRG_DT
+                 , TO_CHAR(Q.REQ_DT, 'YYYY-MM-DD') AS REQ_DT
+                 , TO_CHAR(Q.CUST_REQ_DT, 'YYYY-MM-DD') AS CUST_REQ_DT
+                 , Q.ORDRG_ID
+                 , NVL(N2.NAME, N1.NAME) AS ORDRG_NM
+                 , Q.REQ_RMK
+                 , S.ORDRS_NO
+                 , S.ORDRS_CLNT_CD
+                 , S.CLNT_NM AS ORDRS_CLNT_NM
+                 , S.CLNT_PJT
+                 , S.EQP_NM
+                 -- 발주 실적 (TB_SM02M01/D01)
+                 , NVL(O.ORDRG_CNT, 0) AS ORDRG_CNT
+                 , O.REP_ORDRG_CO_CD
+                 , O.REP_ORDRG_NO
+                 , O.REP_ORDRG_FILE_KEY
+                 , CASE
+                       WHEN NVL(O.ORDRG_CNT, 0) = 0 THEN ''
+                       WHEN O.ORDRG_CNT = 1 THEN O.REP_ORDRG_NO
+                       ELSE O.REP_ORDRG_NO || ' 외 ' || TO_CHAR(O.ORDRG_CNT - 1) || '건'
+                   END AS ORDRG_NO_DISP
+                 , CASE
+                       WHEN NVL(O.PCHS_CLNT_CNT, 0) = 0 THEN ''
+                       WHEN O.PCHS_CLNT_CNT = 1 THEN O.REP_PCHS_CLNT_NM
+                       ELSE O.REP_PCHS_CLNT_NM || ' 외 ' || TO_CHAR(O.PCHS_CLNT_CNT - 1)
+                   END AS PCHS_CLNT_NM
+                 , NVL(O.ORDRG_QTY, 0) AS ORDRG_QTY
+                 , NVL(O.ORDRG_AMT, 0) AS ORDRG_AMT
+                 , O.LAST_ORDRG_DT
+                 , O.DUDT_DEQ_DT
+                 , O.DUDT_INTEND_DT
+                 , CASE WHEN NVL(O.ORDRG_CNT, 0) &gt; 0 THEN 'DONE' ELSE 'NONE' END AS ORDRG_STS_CD
+                 , CASE WHEN NVL(O.ORDRG_CNT, 0) &gt; 0 THEN '발주완료' ELSE '미발주' END AS ORDRG_STS_NM
+                 -- 입고 실적 (TB_SM03M01/D01)
+                 , NVL(I.IN_CNT, 0) AS IN_CNT
+                 , I.REP_IN_CO_CD
+                 , I.REP_IN_NO
+                 , I.REP_IN_ORDRG_NO
+                 , I.REP_IN_FILE_KEY
+                 , CASE
+                       WHEN NVL(I.IN_CNT, 0) = 0 THEN ''
+                       WHEN I.IN_CNT = 1 THEN I.REP_IN_NO
+                       ELSE I.REP_IN_NO || ' 외 ' || TO_CHAR(I.IN_CNT - 1) || '건'
+                   END AS IN_NO_DISP
+                 , NVL(I.IN_QTY, 0) AS IN_QTY
+                 , NVL(I.BAD_QTY, 0) AS BAD_QTY
+                 , I.LAST_IN_DT
+                 , CASE
+                       WHEN NVL(O.ORDRG_CNT, 0) = 0 THEN 'NONE'
+                       WHEN NVL(I.IN_QTY, 0) &lt;= 0 THEN 'NONE'
+                       WHEN NVL(O.ORDRG_QTY, 0) &gt; 0 AND NVL(I.IN_QTY, 0) &gt;= NVL(O.ORDRG_QTY, 0) THEN 'DONE'
+                       ELSE 'PART'
+                   END AS IN_STS_CD
+                 , CASE
+                       WHEN NVL(O.ORDRG_CNT, 0) = 0 THEN '-'
+                       WHEN NVL(I.IN_QTY, 0) &lt;= 0 THEN '미입고'
+                       WHEN NVL(O.ORDRG_QTY, 0) &gt; 0 AND NVL(I.IN_QTY, 0) &gt;= NVL(O.ORDRG_QTY, 0) THEN '입고완료'
+                       ELSE '부분입고'
+                   END AS IN_STS_NM
+                 -- 물류요청 실적 (TB_CR11M01 + TB_QM01D04)
+                 , NVL(L.LGIST_CNT, 0) AS LGIST_CNT
+                 , L.REP_LGIST_NO
+                 , L.REP_LGIST_FILE_KEY
+                 , CASE
+                       WHEN NVL(L.LGIST_CNT, 0) = 0 THEN ''
+                       WHEN L.LGIST_CNT = 1 THEN L.REP_LGIST_NO
+                       ELSE L.REP_LGIST_NO || ' 외 ' || TO_CHAR(L.LGIST_CNT - 1) || '건'
+                   END AS LGIST_NO_DISP
+                 , NVL(L.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+                 , L.LGIST_COMPL_DT
+                 , L.SHIPMNT_DT
+                 , L.HOPE_ARVL_DT
+                 , NVL(L.TRNS_DIV, Q04.TRNS_DIV) AS TRNS_DIV
+                 , NVL(L.DMS_TRNS_AREA_DIV, Q04.DMS_TRNS_AREA_DIV) AS DMS_TRNS_AREA_DIV
+                 , NVL(L.OVS_TRNS_AREA_DIV, Q04.OVS_TRNS_AREA_DIV) AS OVS_TRNS_AREA_DIV
+                 , NVL(L.DMS_SEND_CND_DIV, Q04.DMS_SEND_CND_DIV) AS DMS_SEND_CND_DIV
+                 , NVL(L.OVS_SEND_CND_DIV, Q04.OVS_SEND_CND_DIV) AS OVS_SEND_CND_DIV
+                 , NVL(L.DMS_SEND_CND_DIV_ETC, Q04.DMS_SEND_CND_DIV_ETC) AS DMS_SEND_CND_DIV_ETC
+                 , NVL(L.OVS_SEND_CND_DIV_ETC, Q04.OVS_SEND_CND_DIV_ETC) AS OVS_SEND_CND_DIV_ETC
+                 , NVL(L.DMS_PACK_KIND_DIV, Q04.DMS_PACK_KIND_DIV) AS DMS_PACK_KIND_DIV
+                 , NVL(L.OVS_PACK_KIND_DIV, Q04.OVS_PACK_KIND_DIV) AS OVS_PACK_KIND_DIV
+                 , NVL(L.ARVL_PLACE, Q04.ARVL_PLACE) AS ARVL_PLACE
+                 , NVL(L.ARVL_CHRG_CONT, Q04.ARVL_CHRG_CONT) AS ARVL_CHRG_CONT
+                 , NVL(L.ARVL_ADDR, Q04.ARVL_ADDR) AS ARVL_ADDR
+                 -- 물류 체크리스트 관리정보 (TB_SM22M01)
+                 , NVL(C22.LGIST_STS_CD, '') AS LGIST_STS_CD
+                 , CM_STS.CODE_NM AS LGIST_STS_NM
+                 , CM_STS.CODE_ETC AS LGIST_STS_ETC
+                 , NVL(C22.PACK_DT, '') AS PACK_DT
+                 , NVL(C22.SEND_DT, '') AS SEND_DT
+                 , NVL(C22.DLVRY_DT, '') AS DLVRY_DT
+                 , NVL(C22.INVOICE_NO, '') AS INVOICE_NO
+                 , NVL(C22.MNG_ID, '') AS MNG_ID
+                 , MNG_U.NAME AS MNG_NM
+                 , NVL(C22.CHK_RMK, '') AS CHK_RMK
+                 , NVL(C22.VER_NO, 0) AS VER_NO
+                 , TO_CHAR(NVL(C22.UDT_DTTM, C22.CREAT_DTTM), 'YYYY-MM-DD HH24:MI') AS CHK_UDT_DTTM
+                 , UDT_U.NAME AS CHK_UDT_NM
+              FROM QM_BASE Q
+              LEFT OUTER JOIN SALES_INFO S
+                ON S.SALES_CD = Q.SALES_CD
+              LEFT OUTER JOIN TB_QM01D04 Q04
+                ON Q04.REQ_NO = Q.REQ_NO
+              LEFT OUTER JOIN TB_CM06M01 N1
+                ON N1.ID = Q.REG_ID
+              LEFT OUTER JOIN TB_CM06M01 N2
+                ON N2.ID = Q.ORDRG_ID
+              LEFT OUTER JOIN ORD_AGG O
+                ON O.REQ_NO = Q.REQ_NO
+              LEFT OUTER JOIN IN_AGG I
+                ON I.REQ_NO = Q.REQ_NO
+              LEFT OUTER JOIN LGIST_AGG L
+                ON L.REQ_NO = Q.REQ_NO
+              LEFT OUTER JOIN TB_SM22M01 C22
+                ON C22.CO_CD = Q.CO_CD
+               AND C22.REQ_NO = Q.REQ_NO
+              LEFT OUTER JOIN TB_CM05M01 CM_STS
+                ON CM_STS.CODE_KIND = 'LGISTSTS'
+               AND CM_STS.CODE_ID = C22.LGIST_STS_CD
+              LEFT OUTER JOIN TB_CM06M01 MNG_U
+                ON MNG_U.ID = C22.MNG_ID
+              LEFT OUTER JOIN TB_CM06M01 UDT_U
+                ON UDT_U.ID = NVL(C22.UDT_ID, C22.CREAT_ID)
+             WHERE 1 = 1
+            <if test="clntNm != null and !clntNm.equals('')">
+               AND S.CLNT_NM LIKE '%' || #{clntNm} || '%'
+            </if>
+            <if test="ordrgNm != null and !ordrgNm.equals('')">
+               AND (N1.NAME LIKE '%' || #{ordrgNm} || '%' OR N2.NAME LIKE '%' || #{ordrgNm} || '%')
+            </if>
+            <if test="mngNm != null and !mngNm.equals('')">
+               AND MNG_U.NAME LIKE '%' || #{mngNm} || '%'
+            </if>
+        )
+        SELECT R.*
+             /* 스칼라 코드명 함수 호출은 최종 필터링 이후 행에 대해서만 수행 */
+             , FN_CM05M01_CD_TO_NM(R.PART_CD) AS PART_NM
+             , FN_CM05M01_CD_TO_NM(R.REQ_CD) AS REQ_CD_NM
+             , FN_CM05M01_CD_TO_NM(R.REQ_ST) AS REQ_ST_NM
+             , FN_CM05M01_CD_TO_NM(R.CLNT_PJT) AS CLNT_PJT_NM
+             , FN_CM05M01_CD_TO_NM(R.TRNS_DIV) AS TRNS_DIV_NM
+          FROM RESULT_SET R
+         WHERE 1 = 1
+        <if test="ordrgStsList != null and ordrgStsList.size() &gt; 0">
+           AND R.ORDRG_STS_CD IN
+            <foreach collection="ordrgStsList" item="item" open="(" separator="," close=")">
+                #{item}
+            </foreach>
+        </if>
+        <if test="inStsList != null and inStsList.size() &gt; 0">
+           AND R.IN_STS_CD IN
+            <foreach collection="inStsList" item="item" open="(" separator="," close=")">
+                #{item}
+            </foreach>
+        </if>
+        <choose>
+            <when test='lgistStsIncludeUnset == "Y" and lgistStsCodes != null and lgistStsCodes.size() &gt; 0'>
+           AND (
+                (R.LGIST_STS_CD IS NULL OR TRIM(R.LGIST_STS_CD) = '')
+                OR R.LGIST_STS_CD IN
+                <foreach collection="lgistStsCodes" item="item" open="(" separator="," close=")">
+                    #{item}
+                </foreach>
+               )
+            </when>
+            <when test='lgistStsIncludeUnset == "Y"'>
+           AND (R.LGIST_STS_CD IS NULL OR TRIM(R.LGIST_STS_CD) = '')
+            </when>
+            <when test="lgistStsCodes != null and lgistStsCodes.size() &gt; 0">
+           AND R.LGIST_STS_CD IN
+                <foreach collection="lgistStsCodes" item="item" open="(" separator="," close=")">
+                    #{item}
+                </foreach>
+            </when>
+        </choose>
+        <if test='uncomplOnly == "Y"'>
+           AND NVL(R.LGIST_STS_ETC, ' ') NOT IN ('DELIVERED', 'NA')
+           AND NVL(R.LGIST_STS_CD, ' ') NOT IN ('LGISTSTS05', 'LGISTSTS99')
+           AND REPLACE(NVL(R.LGIST_STS_NM, ' '), ' ', '') NOT IN ('배송완료', '해당없음')
+        </if>
+         ORDER BY R.ORDRG_DT DESC, R.REQ_NO DESC
+    </select>
+
+    <!-- 발주요청번호(REQ_NO) 기준 발주 내역 목록 조회 -->
+    <select id="selectOrderListByReqNo" parameterType="Map" resultType="CamelMap">
+        /* SM2201M01.selectOrderListByReqNo */
+        SELECT M.CO_CD
+             , M.ORDRG_NO
+             , M.REQ_NO
+             , M.SALES_CD
+             , M.FILE_TRGT_KEY
+             , M.PCHS_CLNT_CD
+             , B.CLNT_NM AS PCHS_CLNT_NM
+             , TO_CHAR(M.ORDRG_DT, 'YYYY-MM-DD') AS ORDRG_DT
+             , TO_CHAR(M.DUDT_DEQ_DT, 'YYYY-MM-DD') AS DUDT_DEQ_DT
+             , NVL(D.ORDRG_QTY, 0) AS ORDRG_QTY
+             , NVL(D.ORDRG_AMT, 0) AS ORDRG_AMT
+             , NVL(I.IN_QTY, 0) AS IN_QTY
+             , NVL(M.IN_CMPLET_YN, 'N') AS IN_CMPLET_YN
+          FROM TB_SM02M01 M
+          LEFT OUTER JOIN TB_BM02M01 B
+            ON B.CLNT_CD = M.PCHS_CLNT_CD
+          LEFT OUTER JOIN (
+                SELECT D2.CO_CD, D2.ORDRG_NO, SUM(NVL(D2.ORDRG_QTY, 0)) AS ORDRG_QTY, SUM(NVL(D2.ORDRG_AMT, 0)) AS ORDRG_AMT
+                  FROM TB_SM02D01 D2
+                 WHERE EXISTS (
+                       SELECT 1 FROM TB_SM02M01 M2
+                        WHERE M2.CO_CD = D2.CO_CD
+                          AND M2.ORDRG_NO = D2.ORDRG_NO
+                          AND M2.REQ_NO = #{reqNo}
+                       )
+                 GROUP BY D2.CO_CD, D2.ORDRG_NO
+               ) D
+            ON D.CO_CD = M.CO_CD
+           AND D.ORDRG_NO = M.ORDRG_NO
+          LEFT OUTER JOIN (
+                SELECT I3.CO_CD, I3.ORDRG_NO, SUM(NVL(I3.IN_QTY, 0)) AS IN_QTY
+                  FROM TB_SM03D01 I3
+                 WHERE EXISTS (
+                       SELECT 1 FROM TB_SM02M01 M3
+                        WHERE M3.CO_CD = I3.CO_CD
+                          AND M3.ORDRG_NO = I3.ORDRG_NO
+                          AND M3.REQ_NO = #{reqNo}
+                       )
+                 GROUP BY I3.CO_CD, I3.ORDRG_NO
+               ) I
+            ON I.CO_CD = M.CO_CD
+           AND I.ORDRG_NO = M.ORDRG_NO
+         WHERE M.REQ_NO = #{reqNo}
+         ORDER BY M.ORDRG_DT DESC, M.ORDRG_NO DESC
+    </select>
+
+    <!-- 발주요청번호(REQ_NO) 기준 입고 내역 목록 조회 -->
+    <select id="selectInListByReqNo" parameterType="Map" resultType="CamelMap">
+        /* SM2201M01.selectInListByReqNo */
+        SELECT I.CO_CD
+             , I.IN_NO
+             , I.ORDRG_NO
+             , M.REQ_NO
+             , MAX(I.SALES_CD) AS SALES_CD
+             , MAX(M3.FILE_TRGT_KEY) AS FILE_TRGT_KEY
+             , MAX(B.CLNT_NM) AS PCHS_CLNT_NM
+             , TO_CHAR(MAX(I.IN_DT), 'YYYY-MM-DD') AS IN_DT
+             , SUM(NVL(I.IN_QTY, 0)) AS IN_QTY
+             , SUM(NVL(I.BAD_QTY, 0)) AS BAD_QTY
+             , SUM(NVL(I.IN_DTL_AMT, 0)) AS IN_DTL_AMT
+          FROM TB_SM03D01 I
+         INNER JOIN TB_SM02M01 M
+            ON M.CO_CD = I.CO_CD
+           AND M.ORDRG_NO = I.ORDRG_NO
+          LEFT OUTER JOIN TB_SM03M01 M3
+            ON M3.CO_CD = I.CO_CD
+           AND M3.IN_NO = I.IN_NO
+          LEFT OUTER JOIN TB_BM02M01 B
+            ON B.CLNT_CD = M.PCHS_CLNT_CD
+         WHERE M.REQ_NO = #{reqNo}
+         GROUP BY I.CO_CD, I.IN_NO, I.ORDRG_NO, M.REQ_NO
+         ORDER BY MAX(I.IN_DT) DESC, I.IN_NO DESC
+    </select>
+
+    <!-- 발주요청번호(REQ_NO) 기준 물류요청 내역 목록 조회 -->
+    <select id="selectLgistListByReqNo" parameterType="Map" resultType="CamelMap">
+        /* SM2201M01.selectLgistListByReqNo */
+        SELECT M11.CO_CD
+             , M11.LGIST_NO
+             , M11.ORDRS_NO
+             , M11.REQ_NO
+             , M11.FILE_TRGT_KEY
+             , FN_CM05M01_CD_TO_NM(M11.TRNS_DIV) AS TRNS_DIV_NM
+             , M11.SHIPMNT_DT
+             , M11.HOPE_ARVL_DT
+             , NVL(M11.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+             , TO_CHAR(M11.LGIST_COMPL_DTTM, 'YYYY-MM-DD') AS LGIST_COMPL_DT
+             , M11.ARVL_PLACE
+             , M11.LGIST_RMK
+          FROM TB_CR11M01 M11
+         WHERE M11.REQ_NO = #{reqNo}
+         ORDER BY M11.LGIST_NO DESC
+    </select>
+
+    <!-- Final Pre-Check: 원천 발주요청서(TB_QM01M01) 조회 -->
+    <select id="selectQmReqForPreCheck" parameterType="Map" resultType="CamelMap">
+        /* SM2201M01.selectQmReqForPreCheck */
+        SELECT CO_CD
+             , REQ_NO
+             , PART_CD
+             , REQ_ST
+          FROM TB_QM01M01
+         WHERE CO_CD = #{coCd}
+           AND REQ_NO = #{reqNo}
+    </select>
+
+    <!-- Final Pre-Check: 물류상태 공통코드(LGISTSTS) 유효성 확인 -->
+    <select id="selectValidLgistStsCount" parameterType="Map" resultType="int">
+        /* SM2201M01.selectValidLgistStsCount */
+        SELECT COUNT(*)
+          FROM TB_CM05M01
+         WHERE CODE_KIND = 'LGISTSTS'
+           AND CODE_ID = #{lgistStsCd}
+           AND USE_YN = 'Y'
+    </select>
+
+    <!-- Final Pre-Check: 체크리스트 최신 버전 조회 -->
+    <select id="selectChecklistForPreCheck" parameterType="Map" resultType="CamelMap">
+        /* SM2201M01.selectChecklistForPreCheck */
+        SELECT CO_CD
+             , REQ_NO
+             , LGIST_STS_CD
+             , VER_NO
+          FROM TB_SM22M01
+         WHERE CO_CD = #{coCd}
+           AND REQ_NO = #{reqNo}
+    </select>
+
+    <!-- 체크리스트 저장 (MERGE) -->
+    <update id="mergeChecklist" parameterType="Map">
+        /* SM2201M01.mergeChecklist */
+        MERGE INTO TB_SM22M01 T
+        USING DUAL
+           ON (T.CO_CD = #{coCd} AND T.REQ_NO = #{reqNo})
+        WHEN MATCHED THEN
+            UPDATE SET
+                  T.LGIST_STS_CD = #{lgistStsCd, jdbcType=VARCHAR}
+                , T.PACK_DT      = #{packDt, jdbcType=VARCHAR}
+                , T.SEND_DT      = #{sendDt, jdbcType=VARCHAR}
+                , T.DLVRY_DT     = #{dlvryDt, jdbcType=VARCHAR}
+                , T.INVOICE_NO   = #{invoiceNo, jdbcType=VARCHAR}
+                , T.MNG_ID       = #{mngId, jdbcType=VARCHAR}
+                , T.CHK_RMK      = #{chkRmk, jdbcType=VARCHAR}
+                , T.VER_NO       = NVL(T.VER_NO, 0) + 1
+                , T.UDT_ID       = #{userId, jdbcType=VARCHAR}
+                , T.UDT_PGM      = #{pgmId, jdbcType=VARCHAR}
+                , T.UDT_DTTM     = SYSDATE
+        WHEN NOT MATCHED THEN
+            INSERT (
+                  CO_CD
+                , REQ_NO
+                , LGIST_STS_CD
+                , PACK_DT
+                , SEND_DT
+                , DLVRY_DT
+                , INVOICE_NO
+                , MNG_ID
+                , CHK_RMK
+                , VER_NO
+                , CREAT_ID
+                , CREAT_PGM
+                , CREAT_DTTM
+            ) VALUES (
+                  #{coCd}
+                , #{reqNo}
+                , #{lgistStsCd, jdbcType=VARCHAR}
+                , #{packDt, jdbcType=VARCHAR}
+                , #{sendDt, jdbcType=VARCHAR}
+                , #{dlvryDt, jdbcType=VARCHAR}
+                , #{invoiceNo, jdbcType=VARCHAR}
+                , #{mngId, jdbcType=VARCHAR}
+                , #{chkRmk, jdbcType=VARCHAR}
+                , 1
+                , #{userId, jdbcType=VARCHAR}
+                , #{pgmId, jdbcType=VARCHAR}
+                , SYSDATE
+            )
+    </update>
+
+</mapper>
