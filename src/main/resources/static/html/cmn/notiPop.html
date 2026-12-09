@@ -139,7 +139,7 @@
     <div class="popup_bottom_btn fs-13">
       <button class="bg_g" onclick="setCookieValue();"><i class="fa fa-times"></i> 오늘 하루 보지 않기</button>
       <button id="btnAllNotiHide" class="bg_g" onclick="setAllCookieValues();" style="display: none;"><i class="fa fa-check-square-o"></i> 모든 공지 오늘 보지 않기</button>
-      <button class="close_btn" onclick="window.close();">닫기</button>
+      <button class="close_btn" onclick="closeNotiPopup();">닫기</button>
     </div>
   </div>
   
@@ -148,6 +148,7 @@
 <script type="text/javascript">
 	
 	var cookieValue = "";
+	var isInLayer = false;
 	var notiKeyList = [];
 	var currentNotiIdx = 0;
 	var notiTitleCache = {};
@@ -228,6 +229,16 @@
 		selectNotiInfo();
 	}
 
+	function closeNotiPopup() {
+		if (isInLayer || (window.parent && window.parent !== window)) {
+			try {
+				window.parent.postMessage({ type: 'GBS_CLOSE_NOTI_LAYER', notiKey: cookieValue }, '*');
+				return;
+			} catch (e) {}
+		}
+		window.close();
+	}
+
 	function setCookieValue() {
 		if (cookieValue) {
 			setCookie(cookieValue, cookieValue, 1);
@@ -241,7 +252,7 @@
 			renderNotiMultiBar();
 			selectNotiInfo();
 		} else {
-			window.close();
+			closeNotiPopup();
 		}
 	}
 
@@ -249,12 +260,13 @@
 		$.each(notiKeyList, function(_, key) {
 			if (key) setCookie(key, key, 1);
 		});
-		window.close();
+		closeNotiPopup();
 	}
 	
 	$(document).ready(function() {
 		fileGridView.initView();
 		var params = new URLSearchParams(window.location.search);
+		isInLayer = params.get('inLayer') === 'Y';
 		var multiParam = params.get('notiKeys');
 		var singleParam = params.get('notiKey');
 		if (multiParam) {
@@ -390,6 +402,11 @@
 		}
 		var titleSuffix = notiKeyList.length > 1 ? (' (' + (currentNotiIdx + 1) + '/' + notiKeyList.length + ')') : '';
 		$(document).prop('title', (notiInfo.notiTitle || '공지사항') + titleSuffix);
+		if (isInLayer && window.parent && window.parent !== window) {
+			try {
+				window.parent.postMessage({ type: 'GBS_NOTI_TITLE', notiKey: cookieValue, title: notiInfo.notiTitle || '공지사항' }, '*');
+			} catch (e) {}
+		}
 
 		if (notiInfo.notiCnts != undefined && notiInfo.notiCnts !== null && String(notiInfo.notiCnts).trim() !== '') {
 			$('#notiCnts').show();
