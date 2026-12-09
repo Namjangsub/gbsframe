@@ -81,6 +81,7 @@ public class ApprovalNotificationEventListener {
                     break;
                 case "TRIP_APPROVAL_REQUEST":
                 case "COOP_REQUEST":
+                case "PARALLEL_REQUEST":
                     sendRequestNotification(event);
                     break;
                 case "ARBIT":

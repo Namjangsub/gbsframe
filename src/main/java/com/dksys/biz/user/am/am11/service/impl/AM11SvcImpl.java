@@ -1611,9 +1611,14 @@ public class AM11SvcImpl implements AM11Svc {
             logger.warn("취소 알림 큐 적재 경고: docId={}", docId, ne);
         }
 
+        copyApprovalTodoIdentity(paramMap, docInfo != null ? docInfo : docLock);
+        String cancelReceiverId = docLock.get("currApproverId") != null ? String.valueOf(docLock.get("currApproverId")) : "";
+        String cancelReceiverNm = docLock.get("currApproverNm") != null ? String.valueOf(docLock.get("currApproverNm")) : "";
+        String cancelDraUserNm = docLock.get("draUserNm") != null ? String.valueOf(docLock.get("draUserNm"))
+                : (docInfo != null && docInfo.get("draUserNm") != null ? String.valueOf(docInfo.get("draUserNm")) : "");
         eventPublisher.publishEvent(new ApprovalEvent(
             "CANCEL", docId, (String) docLock.get("docNo"), docInfo != null ? (String) docInfo.get("docTitle") : "",
-            draUserId, "", "", "", paramMap
+            draUserId, cancelDraUserNm, cancelReceiverId, cancelReceiverNm, paramMap
         ));
 
         // SSE 카운트 갱신 트리거 (회수 시 기존 대기결재자 및 기안자 건수 갱신)
@@ -4434,18 +4439,56 @@ public class AM11SvcImpl implements AM11Svc {
             }
             throw new IllegalStateException("출장 결재 알림의 현재 대기 결재선을 찾을 수 없습니다.");
         }
+        // COMPLETE / ARBIT / CANCEL 은 직후 발행되는 ApprovalEvent 리스너가 승인된 10009(TMPLATDIV06) 템플릿으로 발송하므로
+        // 평문(10003) 중복 큐 적재를 차단해 템플릿 불일치 오류를 방지한다.
+        if ("COMPLETE".equals(eventType) || "ARBIT".equals(eventType) || "CANCEL".equals(eventType)) {
+            return;
+        }
         String todoNo = valueOf(source.get("todoNo"));
         if (todoNo.isEmpty()) todoNo = valueOf(source.get("wb20TodoNo"));
         if (todoNo.isEmpty()) todoNo = valueOf(source.get("erpBizKey"));
         String todoDiv2CodeId = valueOf(source.get("todoDiv2CodeId"));
         if (todoDiv2CodeId.isEmpty()) todoDiv2CodeId = valueOf(source.get("wb20Div2CodeId"));
         if (todoNo.isEmpty() || todoDiv2CodeId.isEmpty()) {
-            logger.warn("결재 원천 식별값 누락으로 카카오 알림 큐 등록 생략: docId={}", notifParam.get("docId"));
+            logger.warn("결재 원천 식별값 누락으로 카카오 알림 발송 생략: docId={}", notifParam.get("docId"));
             return;
         }
-        notifParam.put("todoNo", todoNo);
-        notifParam.put("todoDiv2CodeId", todoDiv2CodeId);
-        approvalQueueSvc.enqueueNotification(notifParam);
+        // 병렬 결재자(APPR/AGREE) 및 협조(COOP) 알림도 평문(10003) 큐 대신 승인된 10009(TMPLATDIV06) 이벤트로 통일 발송한다.
+        String receiverId = valueOf(notifParam.get("receiverId"));
+        if (receiverId.isEmpty()) {
+            return;
+        }
+        String docId = valueOf(notifParam.get("docId"));
+        Map<String, Object> extraInfo = new HashMap<>(source);
+        extraInfo.put("todoNo", todoNo);
+        extraInfo.put("todoDiv2CodeId", todoDiv2CodeId);
+        if (valueOf(extraInfo.get("docNo")).isEmpty()
+                || valueOf(extraInfo.get("docTitle")).isEmpty()
+                || valueOf(extraInfo.get("draUserNm")).isEmpty()
+                || valueOf(extraInfo.get("coCd")).isEmpty()) {
+            Map<String, Object> docQuery = new HashMap<>();
+            docQuery.put("docId", docId);
+            docQuery.put("userId", receiverId);
+            Map<String, Object> docInfo = am11Mapper.selectApprovalDocInfo(docQuery);
+            if (docInfo != null) {
+                for (Map.Entry<String, Object> entry : docInfo.entrySet()) {
+                    if (valueOf(extraInfo.get(entry.getKey())).isEmpty() && entry.getValue() != null) {
+                        extraInfo.put(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+        }
+        boolean isCoopNotif = valueOf(notifParam.get("notifTitle")).contains("협조");
+        eventPublisher.publishEvent(new ApprovalEvent(
+                isCoopNotif ? "COOP_REQUEST" : "PARALLEL_REQUEST",
+                docId,
+                valueOf(extraInfo.get("docNo")),
+                valueOf(extraInfo.get("docTitle")),
+                valueOf(extraInfo.get("draUserId")),
+                valueOf(extraInfo.get("draUserNm")),
+                receiverId,
+                valueOf(notifParam.get("receiverNm")),
+                extraInfo));
     }
 
     private void copyApprovalTodoIdentity(Map<String, Object> target, Map<String, Object> source) {
