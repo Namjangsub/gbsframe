@@ -49,8 +49,11 @@ public class SV01Ctr {
             enforceAuthenticatedUserId(paramMap);
             int affected = sv01Svc.submitSurveyResponse(paramMap);
             if (affected > 0) {
+                boolean isAnon = "Y".equals(String.valueOf(paramMap.get("resolvedAnonYn")));
                 model.addAttribute("resultCode", 200);
-                model.addAttribute("resultMessage", "설문 응답이 익명으로 안전하게 제출되었습니다. 참여해 주셔서 감사합니다.");
+                model.addAttribute("resultMessage", isAnon
+                        ? "설문 응답이 익명으로 안전하게 제출되었습니다. 참여해 주셔서 감사합니다."
+                        : "설문 응답이 안전하게 제출되었습니다. 참여해 주셔서 감사합니다.");
             } else {
                 model.addAttribute("resultCode", 500);
                 model.addAttribute("resultMessage", messageUtils.getMessage("fail"));

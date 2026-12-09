@@ -219,6 +219,7 @@ public class SV01SvcImpl implements SV01Svc {
         // [Final Pre-Check 3] 서버 측 필수 문항 및 분기 로직 검증
         String anonYn = "Y".equals(str(surveyInfo.get("anonYn"))) ? "Y" : "N";
         String aiSecYn = "Y".equals(str(surveyInfo.get("aiSecYn"))) ? "Y" : "N";
+        paramMap.put("resolvedAnonYn", anonYn);
         boolean isAnon = "Y".equals(anonYn);
         boolean includeAiSec = "Y".equals(aiSecYn);
 
