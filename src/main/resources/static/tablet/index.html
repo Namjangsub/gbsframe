@@ -210,33 +210,30 @@
 		var defaultUrl = "/static/html/admin/cm/cm10/CM1002M01.html";
 // 		var defaultUrl = "/static/html/main.html";
 		postAjaxSync("/admin/cm/cm09/selectNotiPopList", {}, null, function(data){
-			var list = data.result;
-			var left = 30;
-			var top = 30;
-			var popupWidth = 600;
-			var popupHeight = 600;
-			for(var i=0; i<list.length; i++) {
-				if(getCookie(list[i]) == null){
-					
-					//윈도우 좌표가 아니라 현재 브러우저 기준으로 좌표 설정
-					left += 30;
-					top += 30;
-					var popupX = Math.round(window.screenX + left);
-				    var popupY = Math.round(window.screenY + top);
-				    
-				    // 윈도우 팝업창의 스타일 지정
-				    var featureWindow = `scrollbars=yes ,toolbar=yes, width=1200, height=800, left=${popupX},top=${popupY}`;
-					var popupWindow = window.open(`/static/html/cmn/notiPop.html?notiKey=${list[i]}`, `공지사항${i}`, featureWindow);	
-			        // 안전한 focus 처리
-	                if (popupWindow && !popupWindow.closed) {
-	                    try {
-	                    	popupWindow.focus();
-	                    } catch (e) {
-	                    	console.warn(`팝업 focus 중 오류 발생 (notiKey: ${list[i]}):`, e);
-	                    }
-	                } else {
-	                	console.warn(`팝업이 차단되었거나 열리지 않음 (notiKey: ${list[i]})`);
-	                }
+			var list = data.result || [];
+			var pendingKeys = [];
+			for (var i = 0; i < list.length; i++) {
+				if (list[i] && getCookie(list[i]) == null) {
+					pendingKeys.push(list[i]);
+				}
+			}
+			// 브라우저 팝업 차단 정책 대응: 미열람 공지 전체를 단일 팝업 창으로 통합 표시
+			if (pendingKeys.length > 0) {
+				var popupX = Math.round(window.screenX + 60);
+				var popupY = Math.round(window.screenY + 60);
+				var featureWindow = `scrollbars=yes ,toolbar=yes, width=1200, height=800, left=${popupX},top=${popupY}`;
+				var popUrl = pendingKeys.length === 1
+					? `/static/html/cmn/notiPop.html?notiKey=${encodeURIComponent(pendingKeys[0])}`
+					: `/static/html/cmn/notiPop.html?notiKeys=${encodeURIComponent(pendingKeys.join(','))}`;
+				var popupWindow = window.open(popUrl, '공지사항', featureWindow);
+				if (popupWindow && !popupWindow.closed) {
+					try {
+						popupWindow.focus();
+					} catch (e) {
+						console.warn('팝업 focus 중 오류 발생:', e);
+					}
+				} else {
+					console.warn('공지사항 팝업이 브라우저에서 차단되었거나 열리지 않음:', pendingKeys);
 				}
 			}
 			//롤에 AUTH100이 있으면 임원으로 인식

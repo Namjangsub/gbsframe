@@ -23,11 +23,83 @@
             max-height: 700px;
             overflow-y: auto;
         }
+        #notiMultiBar {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            background: #f4f7fb;
+            border: 1px solid #d5dfeb;
+            border-radius: 3px;
+        }
+        #notiTabList {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            align-items: center;
+            flex: 1;
+        }
+        .noti-tab-btn {
+            padding: 4px 10px;
+            font-size: 12px;
+            border: 1px solid #c5d2e3;
+            background: #fff;
+            color: #333;
+            border-radius: 3px;
+            cursor: pointer;
+            max-width: 240px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .noti-tab-btn.active {
+            background: #1b365d;
+            color: #fff;
+            border-color: #1b365d;
+            font-weight: bold;
+        }
+        .noti-nav-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+        }
+        .noti-nav-btn {
+            padding: 4px 10px;
+            font-size: 12px;
+            border: 1px solid #b8c7db;
+            background: #fff;
+            color: #1b365d;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        .noti-nav-btn:disabled {
+            opacity: 0.45;
+            cursor: default;
+        }
+        #notiPageInfo {
+            font-size: 12px;
+            font-weight: bold;
+            color: #1b365d;
+            min-width: 46px;
+            text-align: center;
+        }
 </style>	
 </head>
 <body>
 <!--   <div class="popup_area" style="width: 600px; height: 600px; overflow-y: scroll;"> -->
   <div class="popup_area" style="width: 100%; height: 100%; overflow-y: scroll;">
+    <!-- 다중 공지사항 전환 바 (2건 이상일 때만 표시) -->
+    <div id="notiMultiBar">
+      <div id="notiTabList"></div>
+      <div class="noti-nav-wrap">
+        <button type="button" id="btnNotiPrev" class="noti-nav-btn" onclick="moveNotiPage(-1);">◀ 이전</button>
+        <span id="notiPageInfo">1 / 1</span>
+        <button type="button" id="btnNotiNext" class="noti-nav-btn" onclick="moveNotiPage(1);">다음 ▶</button>
+      </div>
+    </div>
     <!-- 내용 -->
     <div class="popup_table txt_table">
     	<form id="popForm">
@@ -66,6 +138,7 @@
     <!-- 하단 버튼 -->
     <div class="popup_bottom_btn fs-13">
       <button class="bg_g" onclick="setCookieValue();"><i class="fa fa-times"></i> 오늘 하루 보지 않기</button>
+      <button id="btnAllNotiHide" class="bg_g" onclick="setAllCookieValues();" style="display: none;"><i class="fa fa-check-square-o"></i> 모든 공지 오늘 보지 않기</button>
       <button class="close_btn" onclick="window.close();">닫기</button>
     </div>
   </div>
@@ -75,6 +148,9 @@
 <script type="text/javascript">
 	
 	var cookieValue = "";
+	var notiKeyList = [];
+	var currentNotiIdx = 0;
+	var notiTitleCache = {};
 	var notiFileArr = [];
 	var deleteFileArr = [];
 	var fileGridView = {
@@ -112,16 +188,87 @@
 		}
 	}
 	
+	function renderNotiMultiBar() {
+		var total = notiKeyList.length;
+		if (total <= 1) {
+			$('#notiMultiBar').hide();
+			$('#btnAllNotiHide').hide();
+			return;
+		}
+		$('#notiMultiBar').css('display', 'flex');
+		$('#btnAllNotiHide').show();
+		$('#notiPageInfo').text((currentNotiIdx + 1) + ' / ' + total);
+		$('#btnNotiPrev').prop('disabled', currentNotiIdx <= 0);
+		$('#btnNotiNext').prop('disabled', currentNotiIdx >= total - 1);
+		var $tabs = $('#notiTabList').empty();
+		$.each(notiKeyList, function(idx, key) {
+			var label = notiTitleCache[key] ? ((idx + 1) + '. ' + notiTitleCache[key]) : ('공지 ' + (idx + 1));
+			var $btn = $('<button type="button" class="noti-tab-btn"></button>')
+				.text(label)
+				.attr('title', label)
+				.toggleClass('active', idx === currentNotiIdx)
+				.on('click', function() {
+					if (idx !== currentNotiIdx) {
+						currentNotiIdx = idx;
+						cookieValue = notiKeyList[currentNotiIdx];
+						renderNotiMultiBar();
+						selectNotiInfo();
+					}
+				});
+			$tabs.append($btn);
+		});
+	}
+
+	function moveNotiPage(delta) {
+		var nextIdx = currentNotiIdx + delta;
+		if (nextIdx < 0 || nextIdx >= notiKeyList.length) return;
+		currentNotiIdx = nextIdx;
+		cookieValue = notiKeyList[currentNotiIdx];
+		renderNotiMultiBar();
+		selectNotiInfo();
+	}
+
 	function setCookieValue() {
-		setCookie(cookieValue, cookieValue, 1);
+		if (cookieValue) {
+			setCookie(cookieValue, cookieValue, 1);
+		}
+		if (notiKeyList.length > 1) {
+			notiKeyList.splice(currentNotiIdx, 1);
+			if (currentNotiIdx >= notiKeyList.length) {
+				currentNotiIdx = notiKeyList.length - 1;
+			}
+			cookieValue = notiKeyList[currentNotiIdx];
+			renderNotiMultiBar();
+			selectNotiInfo();
+		} else {
+			window.close();
+		}
+	}
+
+	function setAllCookieValues() {
+		$.each(notiKeyList, function(_, key) {
+			if (key) setCookie(key, key, 1);
+		});
 		window.close();
 	}
 	
 	$(document).ready(function() {
 		fileGridView.initView();
-		var url = unescape(location.href);
-		var pm  = url.split('=');
-		cookieValue = pm[1];
+		var params = new URLSearchParams(window.location.search);
+		var multiParam = params.get('notiKeys');
+		var singleParam = params.get('notiKey');
+		if (multiParam) {
+			notiKeyList = $.grep(multiParam.split(','), function(k) { return $.trim(k) !== ''; });
+		} else if (singleParam) {
+			notiKeyList = [$.trim(singleParam)];
+		} else {
+			var url = unescape(location.href);
+			var pm  = url.split('=');
+			if (pm[1]) notiKeyList = [$.trim(pm[1])];
+		}
+		currentNotiIdx = 0;
+		cookieValue = notiKeyList[0] || "";
+		renderNotiMultiBar();
 // 		selectNotiInfo();
 		
 		
@@ -233,22 +380,27 @@
 	}
 	
 	function setNotiInfo(notiInfo){
+		if (!notiInfo) return;
 		$.each(notiInfo, function(key, value){
 			$('#'+key).val(value);
 		});
-		$(document).prop('title', notiInfo.notiTitle);
-		
+		if (cookieValue && notiInfo.notiTitle) {
+			notiTitleCache[cookieValue] = notiInfo.notiTitle;
+			renderNotiMultiBar();
+		}
+		var titleSuffix = notiKeyList.length > 1 ? (' (' + (currentNotiIdx + 1) + '/' + notiKeyList.length + ')') : '';
+		$(document).prop('title', (notiInfo.notiTitle || '공지사항') + titleSuffix);
 
-		if (notiInfo.notiCnts != undefined) {
+		if (notiInfo.notiCnts != undefined && notiInfo.notiCnts !== null && String(notiInfo.notiCnts).trim() !== '') {
 			$('#notiCnts').show();
 			$('#notiClob').css('display', 'none');
 			$("#notiCnts").html(notiInfo.notiCnts.replace(/\n/gi, "<br>"));
-			
 		} else {
+			$('#notiCnts').hide().empty();
 			$('#notiClob').show();
-			setContentInEditor('notiCntsClob', notiInfo.resultClob[0].notiCntsClob);
+			var clobHtml = (notiInfo.resultClob && notiInfo.resultClob[0] && notiInfo.resultClob[0].notiCntsClob) ? notiInfo.resultClob[0].notiCntsClob : '';
+			setContentInEditor('notiCntsClob', clobHtml);
 		}
-		
 	}
 	
 	// function downloadFile(idx) {
@@ -307,9 +459,12 @@
 	}
 	
 	function setNotiFileInfo(fileInfo) {
-		if(fileInfo == ""){
+		notiFileArr = [];
+		if(!fileInfo || fileInfo.length === 0){
 			$("#fileArea").hide();
+			fileGridView.setData();
 		} else {
+			$("#fileArea").show();
 			// 첨부파일 set
 			$.each(fileInfo, function(idx, obj){
 				notiFileArr.push({
