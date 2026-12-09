@@ -1,7 +1,7 @@
 <style>
 	#gridColumnEdit .gce-list { overflow: auto; height: 450px; border: 1px solid #ddd; margin: 10px 0; }
 	#gridColumnEdit table { width: 100%; border-collapse: collapse; }
-	#gridColumnEdit th { background: #f5f5f5; padding: 5px; border-bottom: 1px solid #ddd; text-align: center; font-size: 12px; position: sticky; top: 0; }
+	#gridColumnEdit th { background: #f5f5f5; padding: 5px; border-bottom: 1px solid #ddd; text-align: center; font-size: 12px; position: sticky; top: 0; z-index: 1; }
 	#gridColumnEdit td { padding: 3px 5px; border-bottom: 1px solid #eee; font-size: 12px; }
 	#gridColumnEdit .gce-group-row td { background: #eef3f8; font-weight: bold; }
 	#gridColumnEdit .gce-label { text-align: left; }
@@ -77,6 +77,9 @@
 	}
 
 	function gceRender() {
+		var $list = $('#gridColumnEdit .gce-list');
+		var prevScrollTop = $list.length ? $list.scrollTop() : 0;
+		var prevScrollLeft = $list.length ? $list.scrollLeft() : 0;
 		var html = '';
 		function renderRows(cols, parentPath, depth) {
 			$.each(cols, function(idx, col) {
@@ -109,7 +112,11 @@
 			});
 		}
 		renderRows(gceColumns, [], 0);
-		$('#gceTbody').html(html);
+		$('#gridColumnEdit #gceTbody').html(html);
+		if ($list.length) {
+			$list.scrollTop(prevScrollTop);
+			$list.scrollLeft(prevScrollLeft);
+		}
 	}
 
 	function gceAllLeavesHidden(group) {
@@ -128,9 +135,20 @@
 		return $.map(String(pathStr).split(','), function(v) { return parseInt(v, 10); });
 	}
 
+	function gceSyncGroupCheckboxes() {
+		$('#gridColumnEdit #gceTbody tr.gce-group-row').each(function() {
+			var pathStr = $(this).attr('data-path');
+			var col = gceNodeAt(gceParsePath(pathStr));
+			if (col && col.columns) {
+				$(this).find('> td.gce-chk input[type="checkbox"]').prop('checked', !gceAllLeavesHidden(col));
+			}
+		});
+	}
+
 	function gceToggleLeaf(pathStr, checked) {
 		gceNodeAt(gceParsePath(pathStr)).hidden = !checked;
-		gceRender();
+		$('#gridColumnEdit #gceTbody tr[data-path="' + pathStr + '"] > td.gce-label').toggleClass('gce-hidden-label', !checked);
+		gceSyncGroupCheckboxes();
 	}
 
 	function gceToggleGroup(pathStr, checked) {
@@ -141,7 +159,17 @@
 			});
 		}
 		setAll(gceNodeAt(gceParsePath(pathStr)).columns);
-		gceRender();
+		var prefix = pathStr + ',';
+		$('#gridColumnEdit #gceTbody tr').each(function() {
+			var rowPath = $(this).attr('data-path') || '';
+			if (rowPath.indexOf(prefix) === 0) {
+				$(this).find('> td.gce-chk input[type="checkbox"]').prop('checked', checked);
+				if (!$(this).hasClass('gce-group-row')) {
+					$(this).find('> td.gce-label').toggleClass('gce-hidden-label', !checked);
+				}
+			}
+		});
+		gceSyncGroupCheckboxes();
 	}
 
 	function gceChangeWidth(pathStr, value) {
