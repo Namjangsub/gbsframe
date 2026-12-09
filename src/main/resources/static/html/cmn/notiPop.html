@@ -229,6 +229,58 @@
 		selectNotiInfo();
 	}
 
+	function notifyLayerResize() {
+		if (!isInLayer || !window.parent || window.parent === window) return;
+		try {
+			var contentH = 0;
+			var contentW = 0;
+			var isClobVisible = $('#notiClob').is(':visible');
+			if (isClobVisible) {
+				var ed = (typeof tinymce !== 'undefined') ? tinymce.get('notiCntsClob') : null;
+				if (ed && ed.getBody()) {
+					var edBody = ed.getBody();
+					var edH = Math.max(edBody.scrollHeight || 0, edBody.offsetHeight || 0);
+					var edW = Math.max(edBody.scrollWidth || 0, edBody.offsetWidth || 0);
+					if (edH > 0) {
+						var targetEdH = Math.max(260, Math.min(680, edH + 24));
+						var $tox = $('#notiClob .tox-tinymce');
+						if ($tox.length) $tox.css('height', targetEdH + 'px');
+					}
+					contentW = Math.max(contentW, edW + 180);
+				}
+			} else {
+				var cntsEl = document.getElementById('notiCnts');
+				if (cntsEl) {
+					contentW = Math.max(contentW, (cntsEl.scrollWidth || 0) + 180);
+				}
+			}
+			var popArea = document.querySelector('.popup_area');
+			if (popArea) {
+				contentH = Math.max(popArea.scrollHeight || 0, document.body.scrollHeight || 0);
+			}
+			window.parent.postMessage({
+				type: 'GBS_NOTI_RESIZE',
+				notiKey: cookieValue,
+				width: contentW > 640 ? contentW : 0,
+				height: contentH
+			}, '*');
+		} catch (e) {}
+	}
+
+	function scheduleLayerResize() {
+		if (!isInLayer) return;
+		setTimeout(notifyLayerResize, 120);
+		setTimeout(notifyLayerResize, 450);
+		setTimeout(notifyLayerResize, 900);
+		try {
+			$('#notiCnts img').off('load.notiResize').on('load.notiResize', notifyLayerResize);
+			var ed = (typeof tinymce !== 'undefined') ? tinymce.get('notiCntsClob') : null;
+			if (ed && ed.getBody()) {
+				$(ed.getBody()).find('img').off('load.notiResize').on('load.notiResize', notifyLayerResize);
+			}
+		} catch (e) {}
+	}
+
 	function closeNotiPopup() {
 		if (isInLayer || (window.parent && window.parent !== window)) {
 			try {
@@ -267,6 +319,9 @@
 		fileGridView.initView();
 		var params = new URLSearchParams(window.location.search);
 		isInLayer = params.get('inLayer') === 'Y';
+		if (isInLayer) {
+			$('.popup_area').css('overflow-y', 'auto');
+		}
 		var multiParam = params.get('notiKeys');
 		var singleParam = params.get('notiKey');
 		if (multiParam) {
@@ -418,6 +473,7 @@
 			var clobHtml = (notiInfo.resultClob && notiInfo.resultClob[0] && notiInfo.resultClob[0].notiCntsClob) ? notiInfo.resultClob[0].notiCntsClob : '';
 			setContentInEditor('notiCntsClob', clobHtml);
 		}
+		scheduleLayerResize();
 	}
 	
 	// function downloadFile(idx) {
@@ -496,6 +552,7 @@
 			// 첨부파일 그리드 set
 			fileGridView.setData();
 		}
+		scheduleLayerResize();
 	}
 	
 	function setNotiFile(elem){

@@ -204,6 +204,32 @@
 				var tEl = el.querySelector('.gbs-noti-layer-title');
 				if (tEl) tEl.textContent = data.title;
 			}
+		} else if (data.type === 'GBS_NOTI_RESIZE' && data.notiKey) {
+			var rEl = openLayers[String(data.notiKey)];
+			if (!rEl || rEl.dataset.userResized === 'Y') return;
+			var vw = window.innerWidth || document.documentElement.clientWidth || 1280;
+			var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+			var maxW = Math.max(560, Math.min(1260, vw - 48));
+			var maxH = Math.max(400, Math.min(860, vh - 48));
+			var reqW = Number(data.width) || 0;
+			var reqH = Number(data.height) || 0;
+			if (reqW > 0) {
+				var nextW = Math.max(640, Math.min(maxW, Math.ceil(reqW)));
+				rEl.style.width = nextW + 'px';
+				var curLeft = parseInt(rEl.style.left, 10) || 24;
+				if (curLeft + nextW > vw - 16) {
+					rEl.style.left = Math.max(16, vw - nextW - 16) + 'px';
+				}
+			}
+			if (reqH > 0) {
+				// 헤더 바 높이(34px) + 여유(12px) 포함
+				var nextH = Math.max(420, Math.min(maxH, Math.ceil(reqH) + 46));
+				rEl.style.height = nextH + 'px';
+				var curTop = parseInt(rEl.style.top, 10) || 20;
+				if (curTop + nextH > vh - 16) {
+					rEl.style.top = Math.max(16, vh - nextH - 16) + 'px';
+				}
+			}
 		}
 	});
 
