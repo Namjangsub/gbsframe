@@ -523,13 +523,15 @@
             return { ok: false, message: msg, focusSelector: focusSel };
         }
 
-        var q1Dept = checkedVal('q1Dept') || 'NO_RESP';
+        var hasQ1 = $root.find('input[name="q1Dept"]').length > 0;
+        var q1Dept = hasQ1 ? (checkedVal('q1Dept') || 'NO_RESP') : '';
         var q1DeptEtc = q1Dept === 'ETC' ? textVal('#q1DeptEtc') : '';
         if (q1Dept === 'ETC' && !q1DeptEtc) {
             return fail('Q1 소속 부서의 [기타] 내용을 입력해 주세요.', '#q1DeptEtc');
         }
 
-        var q2Job = checkedVal('q2Job') || 'NO_RESP';
+        var hasQ2 = $root.find('input[name="q2Job"]').length > 0;
+        var q2Job = hasQ2 ? (checkedVal('q2Job') || 'NO_RESP') : 'NO_RESP';
         var q2JobEtc = q2Job === 'ETC' ? textVal('#q2JobEtc') : '';
         if (q2Job === 'ETC' && !q2JobEtc) {
             return fail('Q2 주요 직무의 [기타] 내용을 입력해 주세요.', '#q2JobEtc');
@@ -908,13 +910,13 @@
 
         var namedInfoBox = isAnon ? '' :
             '<div class="p-q" style="background:#f8fafd; padding:6px 8px; border:1px solid #cfdbe9; margin-bottom:7px;">' +
-                '<strong>응답자 정보 (기명):</strong> &nbsp; 소속 부서: <span class="p-blank" style="width:120px;"></span>' +
+                '<strong>응답자 정보:</strong> &nbsp; 소속 부서: <span class="p-blank" style="width:120px;"></span>' +
                 ' &nbsp;&nbsp; 성명: <span class="p-blank" style="width:90px;"></span>' +
                 ' &nbsp;&nbsp; 직급: <span class="p-blank" style="width:70px;"></span>' +
             '</div>';
 
         var q16FollowupHtml = isAnon ? '' :
-            '<div class="p-q"><div class="p-qt">Q16-1. 개선·확인이 시급한 특정 ERP 메뉴/화면명 및 전산실 후속 협의 의향을 알려주세요. (기명 설문 필수)</div>' +
+            '<div class="p-q"><div class="p-qt">Q16-1. 개선·확인이 시급한 특정 ERP 메뉴/화면명 및 전산실 후속 협의 의향을 알려주세요. (필수)</div>' +
                 '<div style="font-size:8.6pt; margin-bottom:4px;">• 개선·확인이 시급한 메뉴/화면명(선택): <span class="p-blank" style="width:280px;"></span></div>' +
                 renderOpts(SV01Common.FOLLOWUP_OPTIONS, '○', 1, false, false) + '</div>';
 
@@ -940,7 +942,7 @@
         var freeQSubject = includeAi ? (esc(sysNm) + ' 및 생성형 AI 서비스') : esc(sysNm);
         var noticeExtra = includeAi ? ' 및 생성형 AI 서비스 수요' : '';
         var privacyTitle = isAnon ? '익명성 및 개인정보:' : '기명(실명) 및 개인정보:';
-        var sec1Sub = isAnon ? '(선택 응답 — 원치 않을 경우 \'응답하지 않음\' 표시)' : '(기명 응답)';
+        var sec1Sub = isAnon ? '(선택 응답 — 원치 않을 경우 \'응답하지 않음\' 표시)' : '';
         var tenureOptsForPrint = SV01Common.getTenureOptions(isAnon);
         var periodTxt = SV01Common.formatPeriodText(surveyInfo.startDt, surveyInfo.endDt);
         var periodLiHtml = periodTxt ? ('<li><strong>설문 기간:</strong> ' + esc(periodTxt) + '</li>') : '';
@@ -959,8 +961,8 @@
                     '<div>안녕하세요. <strong>' + esc(deptTeam) + '</strong>입니다. 본 설문은 <strong>' + esc(SV01Common.formatTargetAudience(scope)) + '</strong>의 실제 사용 경험을 바탕으로 <strong>' + esc(sysNm) + '</strong>의 활용 현황과 개선 필요 사항' + noticeExtra + '을 파악하기 위한 조사입니다.</div>' +
                     '<ul>' +
                         periodLiHtml +
-                        '<li><strong>응답 목적:</strong> 개인 성과 평가나 근태·사용량 감시 목적으로 절대 사용되지 않으며, 오직 시스템 개선과 업무 환경 지원 기초 자료로만 활용됩니다.</li>' +
-                        '<li><strong>' + privacyTitle + '</strong> ' + esc(anonPolicy) + '</li>' +
+                        '<li><strong>설문 목적:</strong> 시스템의 개선과 업무 환경 지원 기초자료로 활용되고, 평가목적으로 사용되지 않습니다.<br>부서·직무별 구체적인 업무 변화 파악 및 개선 요청 후속 확인 용도로 활용합니다.</li>' +
+                        (isAnon ? ('<li><strong>' + privacyTitle + '</strong> ' + esc(anonPolicy) + '</li>') : '') +
                         '<li><strong>소요 시간:</strong> ' + esc(estTime) + ' &nbsp;|&nbsp; <strong>문의처:</strong> ' + esc(contact) + '</li>' +
                     '</ul>' +
                     '<div class="p-notice-foot">※ 시스템을 자주 사용하지 않으시는 분의 의견도 개선에 매우 중요합니다. 솔직하게 응답해 주시기 바랍니다.</div>' +
@@ -968,10 +970,6 @@
 
                 '<div class="p-sec">1. 응답자 기본 정보 <span class="p-sec-sub">' + sec1Sub + '</span></div>' +
                 namedInfoBox +
-                '<div class="p-q"><div class="p-qt">Q1. 소속 부서(또는 본부)를 선택해 주세요. (단일 선택)</div>' +
-                    renderOpts(depts, '○', 3, true, false) + '</div>' +
-                '<div class="p-q"><div class="p-qt">Q2. 현재 담당하고 계신 주요 직무를 선택해 주세요. (단일 선택)</div>' +
-                    renderOpts(jobs, '○', 2, true, false) + '</div>' +
                 '<div class="p-q"><div class="p-qt">Q3. 현재 회사(또는 현 직무)에서의 근속 기간을 선택해 주세요. (단일 선택)</div>' +
                     renderOpts(tenureOptsForPrint, '○', 3, false, false) + '</div>' +
 
