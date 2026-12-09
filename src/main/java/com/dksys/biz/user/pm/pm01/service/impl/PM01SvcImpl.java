@@ -391,4 +391,24 @@ public class PM01SvcImpl implements PM01Svc {
 		return pm01Mapper.selectCustomAllIssueWorkList(paramMap);
 	}
 
+	@Override
+	public int selectBm19IssueWorkListCount(Map<String, String> paramMap) {
+		return pm01Mapper.selectBm19IssueWorkListCount(paramMap);
+	}
+
+	@Override
+	public List<Map<String, String>> selectBm19IssueWorkList(Map<String, String> paramMap) {
+		return pm01Mapper.selectBm19IssueWorkList(paramMap);
+	}
+
+	@Override
+	public int selectBm1902IssueWorkListCount(Map<String, String> paramMap) {
+		return pm01Mapper.selectBm1902IssueWorkListCount(paramMap);
+	}
+
+	@Override
+	public List<Map<String, String>> selectBm1902IssueWorkList(Map<String, String> paramMap) {
+		return pm01Mapper.selectBm1902IssueWorkList(paramMap);
+	}
+
 }

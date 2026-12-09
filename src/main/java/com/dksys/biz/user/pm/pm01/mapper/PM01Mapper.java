@@ -59,4 +59,12 @@ public interface PM01Mapper {
 	int selectCustomAllIssueWorkListCount(Map<String, String> paramMap);
 
 	List<Map<String, String>> selectCustomAllIssueWorkList(Map<String, String> paramMap);
+
+	int selectBm19IssueWorkListCount(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectBm19IssueWorkList(Map<String, String> paramMap);
+
+	int selectBm1902IssueWorkListCount(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectBm1902IssueWorkList(Map<String, String> paramMap);
 }

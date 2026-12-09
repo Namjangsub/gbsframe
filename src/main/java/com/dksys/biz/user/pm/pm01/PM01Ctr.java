@@ -326,4 +326,26 @@ public class PM01Ctr {
 	  model.addAttribute("result", result);
 	  return "jsonView";
 	}
+
+	// BM1901M01 전용 문제 현황 리스트 조회 (소요공수 결과/결재 포함)
+	@PostMapping(value = "/selectBm19IssueWorkList")
+	public String selectBm19IssueWorkList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+	  int totalCnt = pm01Svc.selectBm19IssueWorkListCount(paramMap);
+	  PaginationInfo paginationInfo = new PaginationInfo(paramMap, totalCnt);
+	  model.addAttribute("paginationInfo", paginationInfo);
+	  List<Map<String, String>> result = pm01Svc.selectBm19IssueWorkList(paramMap);
+	  model.addAttribute("result", result);
+	  return "jsonView";
+	}
+
+	// BM1902M01 전용 문제 현황(고객사) 리스트 조회 (소요공수 결과/결재 포함)
+	@PostMapping(value = "/selectBm1902IssueWorkList")
+	public String selectBm1902IssueWorkList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+	  int totalCnt = pm01Svc.selectBm1902IssueWorkListCount(paramMap);
+	  PaginationInfo paginationInfo = new PaginationInfo(paramMap, totalCnt);
+	  model.addAttribute("paginationInfo", paginationInfo);
+	  List<Map<String, String>> result = pm01Svc.selectBm1902IssueWorkList(paramMap);
+	  model.addAttribute("result", result);
+	  return "jsonView";
+	}
 }
