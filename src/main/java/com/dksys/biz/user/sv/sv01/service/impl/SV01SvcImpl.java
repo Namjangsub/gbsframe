@@ -1386,11 +1386,17 @@ public class SV01SvcImpl implements SV01Svc {
             }
 
             if (sendRes != null && sendRes.isOk()) {
+                qParam.put("sendgStatus", "OK");
                 sv01Mapper.updateTargetKakaoSendInfo(qParam);
                 successCount++;
             } else {
+                String st = (sendRes != null && !str(sendRes.getStatus()).isEmpty()) ? str(sendRes.getStatus()) : "ERROR";
+                // 알림톡 수신 차단 등 업체 거부 응답 시에도 발송일시와 차단/오류 코드를 기록해 현황 화면에서 확인 가능하게 한다.
+                if (sendRes != null && sendRes.isVendorRejected()) {
+                    qParam.put("sendgStatus", st);
+                    sv01Mapper.updateTargetKakaoSendInfo(qParam);
+                }
                 failCount++;
-                String st = sendRes != null ? sendRes.getStatus() : "ERROR";
                 failUsers.add(rcvNm + "(" + st + ")");
             }
         }

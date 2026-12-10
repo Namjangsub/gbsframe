@@ -169,7 +169,8 @@ public class Kakao10009Sender {
         String st = r.getStatus() == null ? "" : r.getStatus().trim().toUpperCase(Locale.ROOT);
         String detail = r.getDetail() == null ? "" : r.getDetail().toUpperCase(Locale.ROOT);
         if (st.contains("DUP") || st.contains("MSG_ID") || st.contains("MESSAGE_ID")
-                || "4009".equals(st) || "ERR_002".equals(st) || "E_1005".equals(st) || "1005".equals(st)) {
+                || "ERR_227".equals(st) || "4009".equals(st) || "ERR_002".equals(st)
+                || "E_1005".equals(st) || "1005".equals(st)) {
             return true;
         }
         return detail.contains("중복")
