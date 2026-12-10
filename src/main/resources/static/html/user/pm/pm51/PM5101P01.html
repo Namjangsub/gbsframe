@@ -3661,8 +3661,14 @@
 			formData.append('ctrtNo', $popForm.find('#ctrtNo').val() || '');
 			travelerList = $.map(travelerGridView.target.getList() || [], function(row) {
 				var cloned = $.extend({}, row);
-				cloned.tripStDtm = (cloned.tripStDt || '').replace(/-/g, '') + (cloned.tripStTm || '0000').replace(/:/g, '');
-				cloned.tripEdDtm = (cloned.tripEdDt || '').replace(/-/g, '') + (cloned.tripEdTm || '0000').replace(/:/g, '');
+				var sDt = String(cloned.tripStDt || '').replace(/[^0-9]/g, '').substring(0, 8);
+				var sTm = String(cloned.tripStTm || '0000').replace(/[^0-9]/g, '').substring(0, 4);
+				while (sTm.length < 4) sTm += '0';
+				var eDt = String(cloned.tripEdDt || '').replace(/[^0-9]/g, '').substring(0, 8);
+				var eTm = String(cloned.tripEdTm || '0000').replace(/[^0-9]/g, '').substring(0, 4);
+				while (eTm.length < 4) eTm += '0';
+				cloned.tripStDtm = sDt.length === 8 ? (sDt + sTm) : '';
+				cloned.tripEdDtm = eDt.length === 8 ? (eDt + eTm) : '';
 				return normalizeTravelerAmountFields(cloned);
 			});
 			var paymentTripSummary = getTripSummary(travelerList);
@@ -3983,13 +3989,16 @@
 					return;
 				}
 				// 자금·일정 저장은 지급 전 임시저장이다.
-				// 결재 상태/알림톡/부모 콜백을 건드리거나 팝업을 닫지 않고, 저장된 자료만 다시 조회한다.
+				// 팝업은 닫지 않고 저장된 자료를 다시 조회하되, 부모 목록(PM5101M01)의 출장일자·출장기간·금액도 즉시 갱신한다.
 				if (window.isFinanceSavingNow) {
 					window.isFinanceSavingNow = false;
 					alert(data.resultMessage || "자금·일정이 저장되었습니다.");
 					var savedTripReqNo = data.tripReqNo || $('#tripReqNo').val();
 					if (savedTripReqNo) {
 						loadTripReqDetail(savedTripReqNo);
+					}
+					if (modalStack.last() && typeof modalStack.last().callback === 'function') {
+						modalStack.last().callback(data);
 					}
 					return;
 				}
