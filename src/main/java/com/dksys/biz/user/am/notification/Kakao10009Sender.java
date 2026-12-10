@@ -5,7 +5,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,7 +69,19 @@ public class Kakao10009Sender {
                 || isBlank(talkPaymentType) || isBlank(talkService)) {
             return Result.notSent("알림톡 접속 설정(GBS_TALK_*) 누락");
         }
-        String messageId = nextMessageId();
+        String firstMessageId = nextMessageId();
+        Result first = doSendOnce(mobile, title, message, todoNo, todoDiv2CodeId, firstMessageId);
+        if (!first.isOk() && first.isVendorRejected() && isDuplicateMessageIdError(first)) {
+            String retryMessageId = nextDistinctMessageId(firstMessageId);
+            logger.warn("[Kakao10009] messageId 중복 오류 감지 — 1회 재채번 후 자동 재발송: prevMessageId={}, retryMessageId={}, status={}",
+                    firstMessageId, retryMessageId, first.getStatus());
+            return doSendOnce(mobile, title, message, todoNo, todoDiv2CodeId, retryMessageId);
+        }
+        return first;
+    }
+
+    private Result doSendOnce(String mobile, String title, String message, String todoNo, String todoDiv2CodeId,
+            String messageId) {
         Map<String, Object> talkBody = new HashMap<>();
         talkBody.put("service", talkService);
         talkBody.put("messageId", messageId);
@@ -123,7 +137,10 @@ public class Kakao10009Sender {
     private String nextMessageId() {
         if (bm18Svc != null) {
             try {
-                String seq = bm18Svc.selectKakaoSeqNext(new HashMap<String, String>());
+                // 단일 @Transactional 세션 내 MyBatis 1차 캐시 히트로 동일 시퀀스가 반복 반환되는 것을 방지
+                Map<String, String> seqParam = new HashMap<>();
+                seqParam.put("_seqNonce", UUID.randomUUID().toString());
+                String seq = bm18Svc.selectKakaoSeqNext(seqParam);
                 if (!isBlank(seq)) {
                     return seq.trim();
                 }
@@ -131,9 +148,34 @@ public class Kakao10009Sender {
                 logger.warn("[Kakao10009] messageId 채번 실패: err={}", e.getMessage());
             }
         }
-        String fallback = "AM_" + System.currentTimeMillis();
+        String fallback = "AM_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 4).toUpperCase(Locale.ROOT);
         logger.warn("[Kakao10009] messageId 채번 결과 없음, 대체 값 사용: messageId={}", fallback);
         return fallback;
+    }
+
+    private String nextDistinctMessageId(String prevMessageId) {
+        String candidate = nextMessageId();
+        if (!isBlank(candidate) && !candidate.equals(prevMessageId)) {
+            return candidate;
+        }
+        return "AM_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT);
+    }
+
+    /** 업체 거부 응답이 messageId 중복 오류인지 판정한다. */
+    private static boolean isDuplicateMessageIdError(Result r) {
+        if (r == null) {
+            return false;
+        }
+        String st = r.getStatus() == null ? "" : r.getStatus().trim().toUpperCase(Locale.ROOT);
+        String detail = r.getDetail() == null ? "" : r.getDetail().toUpperCase(Locale.ROOT);
+        if (st.contains("DUP") || st.contains("MSG_ID") || st.contains("MESSAGE_ID")
+                || "4009".equals(st) || "ERR_002".equals(st) || "E_1005".equals(st) || "1005".equals(st)) {
+            return true;
+        }
+        return detail.contains("중복")
+                || detail.contains("DUPLICATE")
+                || detail.contains("DUP_MSG")
+                || (detail.contains("MESSAGEID") && (detail.contains("DUP") || detail.contains("EXIST")));
     }
 
     private static String normalizeLf(String text) {
