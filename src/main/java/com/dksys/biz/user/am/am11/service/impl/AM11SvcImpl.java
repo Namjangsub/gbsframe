@@ -307,12 +307,21 @@ public class AM11SvcImpl implements AM11Svc {
             autoApprovedCount = Math.max(0, Math.min(Integer.parseInt(String.valueOf(autoCountValue)), lineList.size()));
         }
         int cursorIdx = firstBindingIndex(lineList, autoApprovedCount);
-        boolean completedBySource = autoApprovedCount >= lineList.size() || cursorIdx >= lineList.size();
+        boolean postOnlyStart = false;
+        if (cursorIdx >= lineList.size()) {
+            int postIdx = firstPostIndex(lineList, autoApprovedCount);
+            if (postIdx < lineList.size()) {
+                cursorIdx = postIdx;
+                postOnlyStart = true;
+            }
+        }
+        boolean completedBySource = cursorIdx >= lineList.size();
         Map<String, Object> firstApprover = completedBySource ? lineList.get(lineList.size() - 1) : lineList.get(cursorIdx);
+        String initialDocStatus = completedBySource ? "COMPLETED" : (postOnlyStart ? "POST_PROGRESS" : "REQUEST");
         paramMap.put("currLineSeq", completedBySource ? lineList.size() : cursorIdx + 1);
         paramMap.put("currApproverId", completedBySource ? null : firstApprover.get("approverId"));
         paramMap.put("currApproverNm", completedBySource ? null : firstApprover.get("approverNm"));
-        paramMap.put("docStatus", completedBySource ? "COMPLETED" : "REQUEST");
+        paramMap.put("docStatus", initialDocStatus);
         if (!completedBySource && firstApprover.get("wb20Div2CodeId") != null) {
             paramMap.put("todoDiv2CodeId", firstApprover.get("wb20Div2CodeId"));
         }
@@ -329,7 +338,7 @@ public class AM11SvcImpl implements AM11Svc {
         // 행위 이력 기록
         paramMap.put("actType", "SUBMIT");
         paramMap.put("prevStatus", isNew ? "NEW" : "DRAFT");
-        paramMap.put("nextStatus", "REQUEST");
+        paramMap.put("nextStatus", initialDocStatus);
         paramMap.put("actOpinion", "결재 상신");
         am11Mapper.insertApprovalHist(paramMap);
         writeAudit(paramMap, paramMap, "SUBMIT", "결재 상신");
@@ -1422,6 +1431,16 @@ public class AM11SvcImpl implements AM11Svc {
         return lineList.size();
     }
 
+    /** fromIdx 이후 첫 미승인 후결(POST) 라인 인덱스. 없으면 lineList.size(). */
+    private int firstPostIndex(List<Map<String, Object>> lineList, int fromIdx) {
+        for (int i = Math.max(0, fromIdx); i < lineList.size(); i++) {
+            Map<String, Object> line = lineList.get(i);
+            if ("Y".equals(line.get("sourceApproved"))) continue;
+            if ("POST".equals(lineTypeOf(line))) return i;
+        }
+        return lineList.size();
+    }
+
     /**
      * 순번이 도래한 READY 협조(COOP) 라인만 PENDING으로 개방한다.
      * - 앞선 순번에 미완료 구속 라인(APPR/AGREE: READY 또는 PENDING)이 남아 있으면 이후 COOP는 READY를 유지한다.
@@ -2361,20 +2380,92 @@ public class AM11SvcImpl implements AM11Svc {
         return hasBindingLine;
     }
 
-    /** PENDING 구속 라인이 없고 첫 미승인 구속 라인이 READY인 교착 상태면 그 라인, 아니면 null. */
+    /**
+     * 교착된 결재 단계의 헤드 라인을 탐색한다.
+     * - 활성 PENDING 구속(APPR/AGREE) 단계 안에 READY로 누락된 병렬 AGREE 멤버가 있으면 그 단계 헤드 반환
+     * - PENDING 구속 라인이 없고 첫 미승인 구속 라인이 READY이면 그 라인 반환
+     * - 모든 구속(APPR/AGREE) 라인이 완료됐는데 PENDING POST 없이 READY POST(후결)가 남아 있으면 첫 READY POST 반환
+     */
     private Map<String, Object> findStuckBindingHead(List<Map<String, Object>> lineList) {
         if (lineList == null || lineList.isEmpty()) return null;
-        Map<String, Object> head = null;
-        for (Map<String, Object> line : lineList) {
-            String type = lineTypeOf(line);
-            if (!"APPR".equals(type) && !"AGREE".equals(type)) continue;
-            String status = String.valueOf(line.get("lineStatus")).trim();
-            if ("PENDING".equals(status)) return null;
-            if (head == null && !"APPROVED".equals(status) && !"REJECTED".equals(status) && !"ARBIT".equals(status)) {
-                head = line;
+
+        List<Map<String, Object>> ordered = new ArrayList<>(lineList);
+        ordered.sort((left, right) -> Integer.compare(
+                Integer.parseInt(String.valueOf(left.get("lineSeq"))),
+                Integer.parseInt(String.valueOf(right.get("lineSeq")))));
+
+        for (Map<String, Object> line : ordered) {
+            if ("REJECTED".equals(valueOf(line.get("lineStatus")))) {
+                return null;
             }
         }
-        return head != null && "READY".equals(String.valueOf(head.get("lineStatus")).trim()) ? head : null;
+
+        int firstPendingIdx = -1;
+        int firstReadyBindingIdx = -1;
+        for (int i = 0; i < ordered.size(); i++) {
+            Map<String, Object> line = ordered.get(i);
+            String type = lineTypeOf(line);
+            if (!"APPR".equals(type) && !"AGREE".equals(type)) continue;
+            String status = valueOf(line.get("lineStatus"));
+            if ("PENDING".equals(status)) {
+                if (firstPendingIdx < 0) firstPendingIdx = i;
+            } else if ("READY".equals(status)) {
+                if (firstReadyBindingIdx < 0) firstReadyBindingIdx = i;
+            }
+        }
+
+        if (firstPendingIdx >= 0) {
+            int stepStartIdx = firstPendingIdx;
+            if ("AGREE".equals(lineTypeOf(ordered.get(firstPendingIdx)))) {
+                for (int i = firstPendingIdx - 1; i >= 0; i--) {
+                    String type = lineTypeOf(ordered.get(i));
+                    if (isNonBindingStepSkipType(type)) continue;
+                    if ("APPR".equals(type)) {
+                        if ("READY".equals(valueOf(ordered.get(i).get("lineStatus")))) {
+                            stepStartIdx = i;
+                        }
+                        break;
+                    }
+                    if ("AGREE".equals(type)) {
+                        if ("READY".equals(valueOf(ordered.get(i).get("lineStatus")))) {
+                            stepStartIdx = i;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if ("READY".equals(valueOf(ordered.get(stepStartIdx).get("lineStatus")))) {
+                return ordered.get(stepStartIdx);
+            }
+            for (int i = stepStartIdx + 1; i < ordered.size(); i++) {
+                String type = lineTypeOf(ordered.get(i));
+                if (isNonBindingStepSkipType(type)) continue;
+                if ("AGREE".equals(type)) {
+                    if ("READY".equals(valueOf(ordered.get(i).get("lineStatus")))) {
+                        return ordered.get(stepStartIdx);
+                    }
+                } else {
+                    break;
+                }
+            }
+            return null;
+        }
+
+        if (firstReadyBindingIdx >= 0) {
+            return ordered.get(firstReadyBindingIdx);
+        }
+
+        Map<String, Object> firstReadyPost = null;
+        for (Map<String, Object> line : ordered) {
+            if (!"POST".equals(lineTypeOf(line))) continue;
+            String status = valueOf(line.get("lineStatus"));
+            if ("PENDING".equals(status)) return null;
+            if (firstReadyPost == null && "READY".equals(status)) {
+                firstReadyPost = line;
+            }
+        }
+        return firstReadyPost;
     }
 
     /**
@@ -2413,7 +2504,7 @@ public class AM11SvcImpl implements AM11Svc {
             Map<String, Object> locked = am11Mapper.selectApprovalDocForUpdate(lineParam);
             if (locked == null) return Collections.emptyList();
             String docStatus = String.valueOf(locked.get("docStatus"));
-            if (!"REQUEST".equals(docStatus) && !"PROGRESS".equals(docStatus)) {
+            if (!"REQUEST".equals(docStatus) && !"PROGRESS".equals(docStatus) && !"POST_PROGRESS".equals(docStatus)) {
                 return Collections.emptyList();
             }
             String erpBizType = String.valueOf(locked.get("erpBizType"));
@@ -2442,12 +2533,17 @@ public class AM11SvcImpl implements AM11Svc {
             }
 
             // 문서 포인터를 먼저 정렬하고 단계를 연다: 중간 실패 시에도 다음 호출에서 재보정되도록(멱등)
+            String targetDocStatus = "POST".equals(lineTypeOf(head)) ? "POST_PROGRESS" : docStatus;
             Map<String, Object> docUpdateParam = new HashMap<>(openParam);
-            docUpdateParam.put("nextStatus", docStatus);
+            docUpdateParam.put("nextStatus", targetDocStatus);
             docUpdateParam.put("currLineSeq", headSeq);
             docUpdateParam.put("currApproverId", head.get("approverId"));
             docUpdateParam.put("currApproverNm", head.get("approverNm"));
             am11Mapper.updateApprovalDocStatus(docUpdateParam);
+            docLock.put("docStatus", targetDocStatus);
+            if ("POST_PROGRESS".equals(targetDocStatus)) {
+                docLock.put("docStatusNm", "후결진행");
+            }
             docLock.put("currLineSeq", headSeq);
             docLock.put("currApproverId", head.get("approverId"));
             docLock.put("currApproverNm", head.get("approverNm"));
@@ -2486,9 +2582,15 @@ public class AM11SvcImpl implements AM11Svc {
                     notifParam.put("receiverNm", line.get("approverNm"));
                     notifParam.put("notifChannel", "KAKAO");
                     notifParam.put("notifTitle", isCoopLine
-                            ? "[" + docNo + "] 협조 요청 문서가 도착했습니다" : "[" + docNo + "] 결재 대기 문서가 도착했습니다");
+                            ? "[" + docNo + "] 협조 요청 문서가 도착했습니다"
+                            : ("POST_PROGRESS".equals(targetDocStatus)
+                                    ? "[" + docNo + "] 사후결재(후결) 요청 문서가 도착했습니다"
+                                    : "[" + docNo + "] 결재 대기 문서가 도착했습니다"));
                     notifParam.put("notifMsg", isCoopLine
-                            ? "협조(의견) 요청이 도착했습니다. 문서를 확인하여 협조 의견을 등록해 주십시오." : "결재 순번이 도래하였습니다. 문서를 확인하십시오.");
+                            ? "협조(의견) 요청이 도착했습니다. 문서를 확인하여 협조 의견을 등록해 주십시오."
+                            : ("POST_PROGRESS".equals(targetDocStatus)
+                                    ? "사후결재(후결) 순번이 도래하였습니다. 문서를 확인하십시오."
+                                    : "결재 순번이 도래하였습니다. 문서를 확인하십시오."));
                     Map<String, Object> lineSource = new HashMap<>(source);
                     lineSource.put("wb20TodoNo", line.get("wb20TodoNo"));
                     lineSource.put("todoDiv2CodeId", line.get("wb20Div2CodeId"));
@@ -2668,21 +2770,23 @@ public class AM11SvcImpl implements AM11Svc {
                         ? incomingLineType
                         : prevLineTypeMap.getOrDefault(approverId, "APPR"));
             }
-            // 첫 구속 단계 멤버 집합 계산: firstPendingSeq + 연속 AGREE (중간 COOP/REF는 건너뜀)
+            // 첫 구속 단계 멤버 집합 계산: firstPendingSeq + 연속 AGREE (중간 COOP/REF 및 기승인 AGREE는 건너뜀)
             Set<Integer> initialStepSeqs = new HashSet<>();
             if (activateInitialStep && firstPendingSeq <= lineList.size()) {
                 initialStepSeqs.add(firstPendingSeq);
-                for (int idx = firstPendingSeq; idx < lineList.size(); idx++) {
-                    String t = preservedLineTypes.get(idx);
-                    if (isNonBindingStepSkipType(t)) {
-                        continue;
-                    }
-                    if ("Y".equals(lineList.get(idx).get("sourceApproved"))) {
-                        break;
-                    }
-                    if ("AGREE".equals(t)) {
-                        initialStepSeqs.add(idx + 1);
-                    } else {
+                String firstType = preservedLineTypes.get(firstPendingSeq - 1);
+                if ("APPR".equals(firstType) || "AGREE".equals(firstType)) {
+                    for (int idx = firstPendingSeq; idx < lineList.size(); idx++) {
+                        String t = preservedLineTypes.get(idx);
+                        if (isNonBindingStepSkipType(t)) {
+                            continue;
+                        }
+                        if ("AGREE".equals(t)) {
+                            if (!"Y".equals(lineList.get(idx).get("sourceApproved"))) {
+                                initialStepSeqs.add(idx + 1);
+                            }
+                            continue;
+                        }
                         break;
                     }
                 }
@@ -2745,13 +2849,15 @@ public class AM11SvcImpl implements AM11Svc {
     }
 
     /**
-     * 신규 결재선에서 첫 구속(APPR/AGREE) 라인의 LINE_SEQ(1-base). 없으면 size+1.
+     * 신규 결재선에서 첫 구속(APPR/AGREE) 라인의 LINE_SEQ(1-base).
+     * 미승인 구속 라인이 전혀 없고 미승인 후결(POST) 라인이 있으면 첫 POST 라인의 LINE_SEQ를 반환한다. 없으면 size+1.
      * lineType 판정은 insert 저장 규칙(요청값 → 기존값 → APPR)과 동일하게 맞춘다.
      */
     private int resolveFirstPendingSeq(List<Map<String, Object>> lineList, Map<String, Object> paramMap,
                                        Map<String, String> prevLineTypeMap) {
         int autoCnt = paramMap.get("autoApprovedCount") == null ? 0
                 : Math.max(0, Math.min(Integer.parseInt(String.valueOf(paramMap.get("autoApprovedCount"))), lineList.size()));
+        int firstPostSeq = -1;
         for (int i = autoCnt; i < lineList.size(); i++) {
             Map<String, Object> line = lineList.get(i);
             if ("Y".equals(line.get("sourceApproved"))) continue;
@@ -2760,8 +2866,9 @@ public class AM11SvcImpl implements AM11Svc {
             String effective = incoming.isEmpty()
                     ? prevLineTypeMap.getOrDefault(String.valueOf(line.get("approverId")), "APPR") : incoming;
             if ("APPR".equals(effective) || "AGREE".equals(effective)) return i + 1;
+            if ("POST".equals(effective) && firstPostSeq < 0) firstPostSeq = i + 1;
         }
-        return lineList.size() + 1;
+        return firstPostSeq > 0 ? firstPostSeq : lineList.size() + 1;
     }
 
     // 헬퍼 메소드: Object -> List<Map<String, Object>> 안전 변환
