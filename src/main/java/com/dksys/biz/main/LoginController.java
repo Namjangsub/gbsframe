@@ -205,6 +205,7 @@ public class LoginController {
 		// 3. 쿠키 삭제
 	    RequestUtils.clearCookie("access_token", response);
 	    RequestUtils.clearCookie("refresh_token", response);
+	    RequestUtils.clearCookie("CCV", response);
 		// 4. SecurityContext 강제 초기화 (auth == null 일 수 있어도 상관 없음)
 		SecurityContextHolder.clearContext();
 		System.out.println("--------> 로그아웃 처리 완료됨~~ | 사용자ID: " + userId + ", IP: " + ip + ", deviceType: " + deviceType);
