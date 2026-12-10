@@ -299,9 +299,20 @@ public class AccessTokenValidationFilter extends OncePerRequestFilter {
 	                String ccvUser  = ccvClaims.getSubject();              // uid
 	                String ccvDev   = ccvClaims.get("dev", String.class);  // deviceId
 	                String ccvCsn   = ccvClaims.get("csn", String.class);  // cert serial
-	
-	                // 인증서에서 파싱된 값과 CCV 내용이 모두 일치해야 신뢰
-	                if (rUserId != null && rUserId.equals(ccvUser)
+
+	                // Authorization 헤더가 있으면 실제 JWT userId와 CCV 사용자가 일치할 때만 CCV 캐시 사용
+	                boolean tokenMatchesCcv = true;
+	                String reqAuthHeader = request.getHeader("Authorization");
+	                if (reqAuthHeader != null && reqAuthHeader.startsWith("Bearer ") && reqAuthHeader.length() > 7) {
+	                    Claims reqTokenClaims = parseJwt(reqAuthHeader.substring(7).trim());
+	                    String reqTokenUser = (String) reqTokenClaims.get("userId");
+	                    if (reqTokenUser == null || !reqTokenUser.equals(ccvUser)) {
+	                        tokenMatchesCcv = false;
+	                    }
+	                }
+
+	                // 인증서에서 파싱된 값과 CCV 내용이 모두 일치하고 토큰 사용자와도 일치해야 신뢰
+	                if (tokenMatchesCcv && rUserId != null && rUserId.equals(ccvUser)
 	                        && rDevice != null && rDevice.equals(ccvDev)
 	                        && serialHex.equalsIgnoreCase(ccvCsn)) {
 	
