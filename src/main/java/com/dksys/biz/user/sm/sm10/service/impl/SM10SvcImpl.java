@@ -124,6 +124,7 @@ public class SM10SvcImpl implements SM10Svc {
 	//첨부 화일 권한체크  끝 
 	//---------------------------------------------------------------  
 
+	sanitizeSalesCd(paramMap);
 	int result = sm10Mapper.updatePchsCost(paramMap);
 
 	List<Map<String, String>> detailArr = gsonDtl.fromJson(paramMap.get("detailArr"), dtlMap);
@@ -186,9 +187,7 @@ public class SM10SvcImpl implements SM10Svc {
 		int fileTrgtKey = sm10Mapper.selectPchsCostSeqNext(paramMap);
 		paramMap.put("fileTrgtKey", Integer.toString(fileTrgtKey));
 
-		if ("undefined".equals(paramMap.get("salesCd"))) { 
-			paramMap.put("salesCd", ""); 
-		}
+		sanitizeSalesCd(paramMap);
 		int result = sm10Mapper.insertPchsCost(paramMap);
 	
 		List<Map<String, String>> detailArr = gsonDtl.fromJson(paramMap.get("detailArr"), dtlMap);
@@ -308,6 +307,15 @@ public class SM10SvcImpl implements SM10Svc {
 	@Override
 	public int deletePchsCostCheck(Map<String, String> paramMap) {
 		return sm10Mapper.deletePchsCostCheck(paramMap);
+	}
+
+	/** 프론트 FormData에서 "undefined" 또는 "null" 문자열로 넘어온 salesCd를 빈 문자열로 보정한다. */
+	private void sanitizeSalesCd(Map<String, String> paramMap) {
+		if (paramMap == null) return;
+		String salesCd = paramMap.get("salesCd");
+		if ("undefined".equals(salesCd) || "null".equals(salesCd)) {
+			paramMap.put("salesCd", "");
+		}
 	}
 
 }
