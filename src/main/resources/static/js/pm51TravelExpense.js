@@ -418,8 +418,9 @@ window.pm51SaveFileOnly = function(opts) {
 })();
 
 /*
- * 출장신청서(PM5101P01) 회계팀 자금집행담당자(SPECRTS15) / 관리부서 미결 결재자 권한 정책 단일 평가 함수.
- * applyEditPolicy / blockApprovalEntryEdit / travelerGrid 편집 가드 / payRmk 정책이
+ * 출장신청서(PM5101P01) 회계팀 자금집행담당자(SPECRTS15) 권한 정책 단일 평가 함수.
+ * SPECRTS15 등록자만 미지급(신청서/복명서 미지급) 건에 대해 상단 기본정보·프로젝트·출장자·자금 영역을
+ * 수정할 수 있으며, applyEditPolicy / blockApprovalEntryEdit / 그리드 편집 가드 / payRmk 정책이
  * 서로 다른 조건식으로 어긋나 회귀가 재발하지 않도록 단일 진실 원천(Single Source of Truth)으로 관리한다.
  */
 window.pm51EvalReqFinancePolicy = function(ctx) {
@@ -437,7 +438,7 @@ window.pm51EvalReqFinancePolicy = function(ctx) {
 	var hasCompletedMng = !!ctx.hasCompletedMng;
 	var actionType = String(ctx.actionType || '');
 
-	var isFinanceActor = isAccounting || isMngPending;
+	var isFinanceActor = isAccounting;
 	var canFinanceManage = !financeLocked && isFinanceActor && actionType !== 'CHG';
 	var canEditPayRemarksAndCurrency = canFinanceManage;
 	var canEditTravelerAmounts = canFinanceManage;

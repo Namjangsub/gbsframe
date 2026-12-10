@@ -480,7 +480,6 @@ public class PM51SvcImpl implements PM51Svc {
 		}
 		boolean salesDept = isSalesDept(paramMap.get("deptId"));
 		boolean accountingDept = isAccountingDept(paramMap.get("deptId"));
-		boolean currentMngApprover = isCurrentManagementApproverPending(paramMap);
 		boolean payMode = "Y".equals(paramMap.get("payMode"));
 
 		String reqUserId = orgMap.get("userId");
@@ -497,17 +496,20 @@ public class PM51SvcImpl implements PM51Svc {
 			hasCompletedApproval = cnt != null && !"0".equals(cnt);
 		}
 
-		// 본인 외 타인 결재가 진행되었거나 최종 결재완료(APRVSTS03)된 경우: 영업팀 또는 회계팀만 수정 가능
+		// 본인 외 타인 결재가 진행되었거나 최종 결재완료(APRVSTS03)된 경우: 영업팀 또는 자금집행담당자(SPECRTS15)만 수정 가능
 		// 등록자 본인(isAuthor)이면서 본인 결재만 진행된 상태(!hasCompletedApproval && !"APRVSTS03".equals(aprvStsCd))에서는 본문 수정 허용
-		// 자금담당자(SPECRTS15)는 회계팀 부서가 아니어도 지급완료 전 출장기간 등 수정이 가능해야 하므로 예외 허용(클라이언트 isTravelerPeriodEditBlocked와 동일 기준)
+		// 자금집행담당자(SPECRTS15)는 관리부서 결재 완료 여부와 무관하게 미지급 건에 대해 상단 기본정보·일정·자금 수정 가능
 		boolean acctMngApprover = isAcctMngApprover(loginUserId);
-		if (!salesDept && !accountingDept && !currentMngApprover && !acctMngApprover) {
+		if (payMode && !acctMngApprover) {
+			throw new RuntimeException("자금집행담당자(SPECRTS15)만 수정할 수 있습니다.");
+		}
+		if (!salesDept && !acctMngApprover) {
 			if (!isAuthor || hasCompletedApproval || "APRVSTS03".equals(aprvStsCd)) {
-				throw new RuntimeException("결재 진행 이후에는 영업팀 또는 회계팀만 수정할 수 있습니다.");
+				throw new RuntimeException("결재 진행 이후에는 영업팀 또는 자금집행담당자(SPECRTS15)만 수정할 수 있습니다.");
 			}
 		}
-		if (salesDept && "APRVSTS03".equals(aprvStsCd)) {
-			throw new RuntimeException("결재완료 이후에는 회계팀만 수정할 수 있습니다.");
+		if (salesDept && !acctMngApprover && "APRVSTS03".equals(aprvStsCd)) {
+			throw new RuntimeException("결재완료 이후에는 자금집행담당자(SPECRTS15)만 수정할 수 있습니다.");
 		}
 //		if (accountingDept && !payMode && !"APRVSTS03".equals(aprvStsCd)) {
 //			throw new RuntimeException("회계팀 경비 수정은 결재완료 이후 가능합니다.");
@@ -1191,8 +1193,8 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Override
 	public int updateTripReqPayDone(Map<String, String> paramMap) throws Exception {
-		if (!isAccountingDept(paramMap.get("deptId"))) {
-			throw new RuntimeException("회계팀만 지급완료 처리할 수 있습니다.");
+		if (!isAccountingDept(paramMap.get("deptId")) && !isAcctMngApprover(paramMap.get("userId"))) {
+			throw new RuntimeException("자금집행담당자(SPECRTS15) 또는 회계팀만 지급완료 처리할 수 있습니다.");
 		}
 		Map<String, String> orgMap = pm51Mapper.selectTripReqM01(paramMap);
 		if (orgMap == null) {
@@ -1316,8 +1318,8 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Override
 	public int updateTripReqPayCancel(Map<String, String> paramMap) throws Exception {
-		if (!isAccountingDept(paramMap.get("deptId"))) {
-			throw new RuntimeException("회계팀만 지급완료 취소할 수 있습니다.");
+		if (!isAccountingDept(paramMap.get("deptId")) && !isAcctMngApprover(paramMap.get("userId"))) {
+			throw new RuntimeException("자금집행담당자(SPECRTS15) 또는 회계팀만 지급완료 취소할 수 있습니다.");
 		}
 		Map<String, String> orgMap = pm51Mapper.selectTripReqM01(paramMap);
 		if (orgMap == null) {
