@@ -856,7 +856,7 @@
 			return window.pm51EvalReqFinancePolicy(ctx);
 		}
 		var financeLocked = paid || rptPaid;
-		var canFinanceManage = !financeLocked && (ctx.isAccounting || ctx.isMngPending) && actionType !== 'CHG';
+		var canFinanceManage = !financeLocked && ctx.isAccounting && actionType !== 'CHG';
 		return {
 			paid: paid,
 			rptExist: rptExist,
@@ -864,7 +864,7 @@
 			financeLocked: financeLocked,
 			isAccounting: ctx.isAccounting,
 			isMngPending: ctx.isMngPending,
-			isFinanceActor: ctx.isAccounting || ctx.isMngPending,
+			isFinanceActor: ctx.isAccounting,
 			generalApprovalDone: ctx.generalApprovalDone,
 			canFinanceManage: canFinanceManage,
 			canEditPayRemarksAndCurrency: canFinanceManage,
@@ -1481,8 +1481,8 @@
 			}
 		});
 
-		// 자금집행담당자 작성 영역(SPECRTS15) 입력값 변경 감지: 변경 전까지 financeSaveBtn/payBtn을 숨겼다가 변경 시 노출
-		$('#popForm').on('input.pm51FinanceDirty change.pm51FinanceDirty', '#financeExpenseSectionWrap input, #financeExpenseSectionWrap select, #financeExpenseSectionWrap textarea, #payRmk', function () {
+		// 자금집행담당자(SPECRTS15) 작성·수정 영역 입력값 변경 감지: 변경 전까지 financeSaveBtn/payBtn을 숨겼다가 변경 시 노출
+		$('#popForm').on('input.pm51FinanceDirty change.pm51FinanceDirty', 'input, select, textarea', function () {
 			onPm51FinanceAreaChanged(false);
 		});
 
@@ -1650,6 +1650,7 @@
 							gridInstance.setValue(dindex, "tripStTm", startTime);
 							gridInstance.setValue(dindex, "tripEdTm", endTime);
 							gridInstance.repaint();
+							onPm51FinanceAreaChanged(false);
 						});
 					}
 				},
@@ -2034,6 +2035,7 @@
 		if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 			renderTripReqChgDiff();
 		}
+		onPm51FinanceAreaChanged(false);
 	}
 
 	function refreshProjectTripCondSelectState() {
@@ -2099,6 +2101,7 @@
 					if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 						renderTripReqChgDiff();
 					}
+					onPm51FinanceAreaChanged(false);
 				}
 			},
 			page: { display: false },
@@ -2521,13 +2524,16 @@
 	// 동행 직원의 출장기간은 신청인과 동일하게 고정되며 프로젝트 일정 변경 시 함께 연동된다(syncProjectDatesToTravelerGrid).
 	function addTravelerRow() {
 		if (blockApprovalEntryEdit()) return;
-		if (popParam.actionType === 'PAY') {
-			alert("지급처리 모드에서는 출장자를 추가할 수 없습니다.");
-			return;
-		}
-		if (hasSavedGeneralApprovalLine() || hasCompletedApprover()) {
-			alert("결재자가 있는 경우 출장자를 추가할 수 없습니다.");
-			return;
+		var canFinanceEditTraveler = !!getPm5101FinancePolicy().canFinanceManage;
+		if (!canFinanceEditTraveler) {
+			if (popParam.actionType === 'PAY') {
+				alert("지급처리 모드에서는 출장자를 추가할 수 없습니다.");
+				return;
+			}
+			if (hasSavedGeneralApprovalLine() || hasCompletedApprover()) {
+				alert("결재자가 있는 경우 출장자를 추가할 수 없습니다.");
+				return;
+			}
 		}
 		var paramObj = {
 			"coCd": jwt.coCd || "",
@@ -2595,6 +2601,7 @@
 				recalcExpenseFromTravelerGrid();
 				syncPaymentTableFromTravelers();
 				gridResize(travelerGridView, travelerGridView.target.getList().length);
+				onPm51FinanceAreaChanged(false);
 			}
 		});
 	}
@@ -2602,13 +2609,16 @@
 	// 외주 출장자 행 추가
 	function addOutSrcTravelerRow() {
 		if (blockApprovalEntryEdit()) return;
-		if (popParam.actionType === 'PAY') {
-			alert("지급처리 모드에서는 출장자를 추가할 수 없습니다.");
-			return;
-		}
-		if (hasSavedGeneralApprovalLine() || hasCompletedApprover()) {
-			alert("결재자가 있는 경우 출장자를 추가할 수 없습니다.");
-			return;
+		var canFinanceEditOutSrc = !!getPm5101FinancePolicy().canFinanceManage;
+		if (!canFinanceEditOutSrc) {
+			if (popParam.actionType === 'PAY') {
+				alert("지급처리 모드에서는 출장자를 추가할 수 없습니다.");
+				return;
+			}
+			if (hasSavedGeneralApprovalLine() || hasCompletedApprover()) {
+				alert("결재자가 있는 경우 출장자를 추가할 수 없습니다.");
+				return;
+			}
 		}
 
 		// 기본 출발/도착일자 산정
@@ -2668,18 +2678,22 @@
 		recalcExpenseFromTravelerGrid();
 		syncPaymentTableFromTravelers();
 		gridResize(travelerGridView, travelerGridView.target.getList().length);
+		onPm51FinanceAreaChanged(false);
 	}
 
 	// 출장자 행 삭제
 	function deleteTravelerRow(dindex) {
 		if (blockApprovalEntryEdit()) return;
-		if (popParam.actionType === 'PAY') {
-			alert("지급처리 모드에서는 출장자를 삭제할 수 없습니다.");
-			return;
-		}
-		if (hasSavedGeneralApprovalLine() || hasCompletedApprover()) {
-			alert("결재자가 있는 경우 출장자를 삭제할 수 없습니다.");
-			return;
+		var canFinanceDelTraveler = !!getPm5101FinancePolicy().canFinanceManage;
+		if (!canFinanceDelTraveler) {
+			if (popParam.actionType === 'PAY') {
+				alert("지급처리 모드에서는 출장자를 삭제할 수 없습니다.");
+				return;
+			}
+			if (hasSavedGeneralApprovalLine() || hasCompletedApprover()) {
+				alert("결재자가 있는 경우 출장자를 삭제할 수 없습니다.");
+				return;
+			}
 		}
 		if (dindex !== undefined && dindex !== null) {
 			var targetRow = travelerGridView.target.getList()[dindex];
@@ -2708,6 +2722,7 @@
 		recalcExpenseFromTravelerGrid();
 		syncPaymentTableFromTravelers();
 		gridResize(travelerGridView, travelerGridView.target.getList().length);
+		onPm51FinanceAreaChanged(false);
 	}
 
 	// 프로젝트 행 추가
@@ -2738,6 +2753,7 @@
 			calcProjectRowMD(projectGridView.target, projectGridView.target.getList().length - 1);
 			gridResize(projectGridView, projectGridView.target.getList().length);
 			syncProjectDatesToTravelerGrid();
+			onPm51FinanceAreaChanged(false);
 		});
 	}
 
@@ -2818,6 +2834,7 @@
 		gridResize(projectGridView, projectGridView.target.getList().length);
 		syncProjectDatesToTravelerGrid();
 		syncSalesTripCondFromProjectGrid(true);
+		onPm51FinanceAreaChanged(false);
 	}
 
 	// 그리드 공용 우클릭 팝업메뉴 함수 세트 (CR1001P01.html 패턴 변환 적용)
@@ -2828,6 +2845,7 @@
 	}
 
 	function isTravelerGridContextMenuBlocked() {
+		if (getPm5101FinancePolicy().canFinanceManage) return false;
 		var actionType = (popParam && popParam.actionType) || $('#actionType').val();
 		if (isApprovalEntryMode()) return true;
 		if (actionType === 'PAY' || actionType === 'V' || isFinanceLocked()) return true;
@@ -2875,14 +2893,17 @@
 
 
 	function isProjectGridEditBlocked() {
+		if (getPm5101FinancePolicy().canFinanceManage) return false;
 		return isApprovalEntryMode();
 	}
 
 	// 프로젝트 그리드 '출장조건' 컬럼 전용 편집 차단 판정:
 	// - 최종 PM 결재(영업PM 본인 미결) 시에는 결재화면 진입이어도 프로젝트별 출장조건 수정 허용
+	// - 자금집행담당자(SPECRTS15)는 미지급 건이면 프로젝트별 출장조건 수정 허용
 	// - 일반 작성/수정 모드에서는 지급완료·결재완료·타인결재진행 중이 아니면 출장자 입력 허용
 	function isProjectTripCondEditBlocked() {
 		if (isSalesPmApprovalPending()) return false;
+		if (getPm5101FinancePolicy().canFinanceManage) return false;
 		if (isPayDtExist) return true;
 		if (isProjectGridEditBlocked()) return true;
 		if (currentTripReqMaster && currentTripReqMaster.aprvStsCd === 'APRVSTS03' && (!popParam || popParam.actionType !== 'CHG')) return true;
@@ -3610,11 +3631,27 @@
 		}
 		formData.append('payMode', isPaymentFlow ? 'Y' : 'N');
 
-		// 지급 처리 흐름: hidden actionType은 백엔드 저장 호환을 위해 U로 유지하고, 지급금액만 수집한다.
+		// 지급 처리 흐름: hidden actionType은 백엔드 저장 호환을 위해 U로 유지하고, 자금·일정과 상단 기본정보를 함께 수집한다.
 		if (isPaymentFlow) {
+			// 상단 기본정보 (SPECRTS15 미지급 건 수정 지원 — 결재선/승인상태/지급일자는 건드리지 않음)
+			formData.append('reqId', $popForm.find('#reqId').val() || '');
+			formData.append('reqNm', $popForm.find('#reqNm').val() || '');
+			formData.append('reqDt', $popForm.find('#reqDt').val() || '');
+			formData.append('tripDiv', $popForm.find('#tripDiv').val() || '');
+			formData.append('tripTypeCds', $popForm.find('#tripTypeCds').val() || '');
+			formData.append('tripPlace', $popForm.find('#tripPlace').val() || '');
+			formData.append('tripNationNm', $popForm.find('#tripNationNm').val() || '');
+			formData.append('equipNm', $popForm.find('#equipNm').val() || '');
 			// 지급처리 흐름에서도 Sales Code는 전송한다. 관리부서 결재선이 재생성될 때 결재행의 SALES_CD가
 			// 비면 결재함의 '이전 미결자 존재여부' 판정(SALES_CD 조인)이 어긋나 순차결재가 깨진다.
-			formData.append('salesCd', $popForm.find('#salesCd').val());
+			formData.append('salesCd', $popForm.find('#salesCd').val() || '');
+			formData.append('clntCd', $popForm.find('#clntCd').val() || '');
+			formData.append('clntPjt', $popForm.find('#clntPjt').val() || '');
+			formData.append('clntPjtNm', $popForm.find('#clntPjtNm').val() || '');
+			formData.append('pmId', $popForm.find('#pmId').val() || '');
+			formData.append('pmNm', $popForm.find('#pmNm').val() || '');
+			formData.append('tripPurpose', $popForm.find('#tripPurpose').val() || '');
+			formData.append('tripCondCd', getSelectedTripCondCds());
 			var expenseList = collectExpenseTableData();
 			formData.append('expenseArr', JSON.stringify(expenseList));
 
@@ -3624,8 +3661,14 @@
 			formData.append('ctrtNo', $popForm.find('#ctrtNo').val() || '');
 			travelerList = $.map(travelerGridView.target.getList() || [], function(row) {
 				var cloned = $.extend({}, row);
-				cloned.tripStDtm = (cloned.tripStDt || '').replace(/-/g, '') + (cloned.tripStTm || '0000').replace(/:/g, '');
-				cloned.tripEdDtm = (cloned.tripEdDt || '').replace(/-/g, '') + (cloned.tripEdTm || '0000').replace(/:/g, '');
+				var sDt = String(cloned.tripStDt || '').replace(/[^0-9]/g, '').substring(0, 8);
+				var sTm = String(cloned.tripStTm || '0000').replace(/[^0-9]/g, '').substring(0, 4);
+				while (sTm.length < 4) sTm += '0';
+				var eDt = String(cloned.tripEdDt || '').replace(/[^0-9]/g, '').substring(0, 8);
+				var eTm = String(cloned.tripEdTm || '0000').replace(/[^0-9]/g, '').substring(0, 4);
+				while (eTm.length < 4) eTm += '0';
+				cloned.tripStDtm = sDt.length === 8 ? (sDt + sTm) : '';
+				cloned.tripEdDtm = eDt.length === 8 ? (eDt + eTm) : '';
 				return normalizeTravelerAmountFields(cloned);
 			});
 			var paymentTripSummary = getTripSummary(travelerList);
@@ -3946,13 +3989,16 @@
 					return;
 				}
 				// 자금·일정 저장은 지급 전 임시저장이다.
-				// 결재 상태/알림톡/부모 콜백을 건드리거나 팝업을 닫지 않고, 저장된 자료만 다시 조회한다.
+				// 팝업은 닫지 않고 저장된 자료를 다시 조회하되, 부모 목록(PM5101M01)의 출장일자·출장기간·금액도 즉시 갱신한다.
 				if (window.isFinanceSavingNow) {
 					window.isFinanceSavingNow = false;
 					alert(data.resultMessage || "자금·일정이 저장되었습니다.");
 					var savedTripReqNo = data.tripReqNo || $('#tripReqNo').val();
 					if (savedTripReqNo) {
 						loadTripReqDetail(savedTripReqNo);
+					}
+					if (modalStack.last() && typeof modalStack.last().callback === 'function') {
+						modalStack.last().callback(data);
 					}
 					return;
 				}
@@ -4919,10 +4965,12 @@
 	var pm51FinanceAreaDirty = false;
 	var pm51FinanceInitialSnapshot = null;
 
-	// 자금집행담당자 작성 영역(SPECRTS15) 및 연동된 출장자 금액·일정의 현재 값 스냅샷 생성
+	// 자금집행담당자(SPECRTS15) 수정 가능 영역(상단 기본정보·프로젝트·출장자·자금 영역) 전체 스냅샷 생성
 	function capturePm51FinanceSnapshot() {
 		var $popForm = $('#popForm');
 		var fieldIds = [
+			'tripTypeCds', 'reqId', 'salesCd', 'equipNm', 'pmId', 'ctrtApprovalNo', 'ctrtNo',
+			'tripPlace', 'clntCd', 'clntPjt', 'tripPurpose', 'tripDiv', 'tripNationNm',
 			'tripAreaDiv', 'currCd', 'currCd2', 'payRmk',
 			'payAmt_traffic', 'payAmt_lodging', 'payAmt_meal', 'payAmt_daily', 'payAmt_special',
 			'payAmtUsd_traffic', 'payAmtUsd_lodging', 'payAmtUsd_meal', 'payAmtUsd_daily', 'payAmtUsd_special',
@@ -4933,20 +4981,31 @@
 		$.each(fieldIds, function(_, id) {
 			fields[id] = String($popForm.find('#' + id).val() || '').trim();
 		});
+		var projectRows = [];
+		var pList = (projectGridView && projectGridView.target && projectGridView.target.getList)
+			? (projectGridView.target.getList() || []) : [];
+		$.each(pList, function(_, p) {
+			if (!p) return;
+			projectRows.push([
+				p.ordrsNo || '', p.salesCd || '', p.clntPjt || '', p.stDt || '', p.edDt || '',
+				p.md || '', p.tripCondCd || '', p.etc || ''
+			].join('|'));
+		});
 		var travelerRows = [];
 		var tList = (travelerGridView && travelerGridView.target && travelerGridView.target.getList)
 			? (travelerGridView.target.getList() || []) : [];
 		$.each(tList, function(_, r) {
 			if (!r) return;
 			travelerRows.push([
+				r.userId || '', r.userNm || '', r.outSrcYn || '',
 				r.tripStDt || '', r.tripStTm || '', r.tripEdDt || '', r.tripEdTm || '',
-				r.nightCnt || '', r.dayCnt || '', r.eatCnt || '',
+				r.nightCnt || '', r.dayCnt || '', r.eatCnt || '', r.etc || '',
 				r.trafficAmt || '', r.lodgingAmt || '', r.mealAmt || '', r.dailyAmt || '', r.specialAmt || '',
 				r.trafficAmtUsd || '', r.lodgingAmtUsd || '', r.mealAmtUsd || '', r.dailyAmtUsd || '', r.specialAmtUsd || '',
 				r.trafficAmtUsd2 || '', r.lodgingAmtUsd2 || '', r.mealAmtUsd2 || '', r.dailyAmtUsd2 || '', r.specialAmtUsd2 || ''
 			].join('|'));
 		});
-		return JSON.stringify({ fields: fields, travelers: travelerRows });
+		return JSON.stringify({ fields: fields, projects: projectRows, travelers: travelerRows });
 	}
 
 	function resetPm51FinanceDirtyTracking() {
@@ -5322,23 +5381,41 @@
 			// 내가 결재 대기 중인 결재자이거나 자금집행담당자(SPECRTS15) 처리 대상이면 전체 잠금을 타지 않고 권한 영역 개방
 		}
 
-		// [지급금액 편집 특례] SPECRTS15 등록 회계담당자 또는 관리부서 결재선상 미결 결재자는 결재 진행 상태·진입 경로와
-		// 무관하게 미지급·복명서 미작성 건이면 자금 영역(통화/비고/출장지역구분/출장자별 금액/자동재계산)을 편집할 수 있어야 한다.
-		var rptExist = financePolicy.rptExist;
-		var financeLocked = financePolicy.financeLocked;
-		if (actionType !== 'PAY' && financePolicy.canFinanceManage) {
-			setFormDisabled(true);
-			$actionButtons.add($editButtons).hide();
+		// [자금집행담당자(SPECRTS15) 미지급 건 편집 특례]
+		// SPECRTS15 등록자는 관리부서 결재 완료 여부·진입 경로와 무관하게 미지급·복명서 미지급 건이면
+		// 상단 기본정보·프로젝트·출장자(일정/금액)·자금 영역을 수정할 수 있고, 값 변경 시 자금·일정 저장 / 비용저장+지급완료 버튼을 노출한다.
+		function applyFinanceManageEditableArea() {
+			setFormDisabled(false);
+			// 신청일자(CREAT_DTTM 표시용)는 수정 대상에서 제외
+			$popForm.find('#reqDt').prop('disabled', true);
+			// ② 영업PM 결재 및 확인 영역은 영업PM 미결 본인일 때만 편집 허용
+			var $salesFieldsFin = $popForm.find('#salesCnfrmYn, input[name="tripCondCd"], #tripCondEtc, input[name="sprtChk"], input[name="sprtTrfcSub"], input[name="sprtMealSub"], #sprtEtcTxt, #sprtNoneChk, #custSprtTxt');
+			if (isSalesPmApprovalPending()) {
+				$salesFieldsFin.prop('disabled', false).css('pointer-events', 'auto').removeClass('readonly-check');
+				applySupportNoneState();
+			} else {
+				$salesFieldsFin.prop('disabled', true).css('pointer-events', 'none');
+				$salesFieldsFin.filter('input[type="checkbox"], input[type="radio"]').addClass('readonly-check');
+			}
+			$actionButtons.hide();
+			$popForm.find('.add_btn_small a').hide();
+			// ① 상단 검색 버튼 및 프로젝트/출장자 행 추가·삭제 버튼 개방
+			$popForm.find('#reqNmBtn, #salesCdBtn, #pmNmBtn, #tripPlaceClntBtn, #ctrtInfoArea a').show();
+			$popForm.find('a[onclick="addProjectRow();"], a[onclick="deleteProjectRow();"]').show();
+			$popForm.find('a[onclick="deleteTravelerRow();"], a[onclick="addTravelerRow();"], a[onclick="addOutSrcTravelerRow();"]').show();
+			// 일반 결재선 추가·삭제 버튼은 기존 결재선 보호를 위해 숨김 유지
+			$popForm.find('a[onclick="insertShareUserModal();"], a[onclick="deleteShareUser();"]').hide();
 			var $payAmtFields = $payAmtEditableFields();
 			$payAmtFields.prop('disabled', false).prop('readonly', false).css('background', '#ffffff');
 			// 통화단위/통화단위2는 지급금액 편집 특례와 함께 자금집행담당자가 직접 선택(소유권 이전)
 			applyPayAmtUsdCurrencyLock();
 			applyPayAmtUsd2CurrencyLock();
-			// 자금집행담당자는 해외 출장지역구분을 선택할 수 있도록 별도 편집 허용
+			// 자금집행담당자는 해외 출장지역구분 및 국가명을 선택할 수 있도록 별도 편집 허용
 			updateTripAreaDiv();
+			updateTripNationNmField();
 			$popArea.find('#autoCalcBtn').toggle(financePolicy.canShowAutoCalc);
-			// 자금·일정 저장은 미지급·복명서 미작성 건이면 일반결재 완료 전에도 허용(출장복명서 PM5102P01·백엔드 PM51SvcImpl과 동일 정책),
-			// 비용저장+지급완료 버튼은 일반결재(신청부서) 완료 건에만 노출한다.
+			// 자금·일정 저장은 미지급·복명서 미지급 건이면 일반결재 완료 전에도 허용(출장복명서 PM5102P01·백엔드 PM51SvcImpl과 동일 정책),
+			// 비용저장+지급완료 버튼은 일반결재(신청부서) 완료 건에만 노출한다. (최종 노출은 syncPm51FinanceButtons의 변경 감지 조건 반영)
 			$popArea.find('#financeSaveBtn').toggle(financePolicy.canShowFinanceSaveBtn);
 			$popArea.find('#payBtn').toggle(financePolicy.canShowPayBtn);
 			if (financePolicy.canShowMngApprovalLineBtns) {
@@ -5352,6 +5429,12 @@
 				$('#lineApproveBtn').show();
 			}
 			$('#popTitle').text('출장신청서 수정 [지급처리]');
+		}
+
+		var rptExist = financePolicy.rptExist;
+		var financeLocked = financePolicy.financeLocked;
+		if (actionType !== 'PAY' && financePolicy.canFinanceManage) {
+			applyFinanceManageEditableArea();
 			return;
 		}
 
@@ -5373,20 +5456,7 @@
 			$popForm.find('.add_btn_small a').hide();
 
 			if (financePolicy.canFinanceManage && financePolicy.generalApprovalDone) {
-				$popArea.find('#financeSaveBtn').toggle(financePolicy.canShowFinanceSaveBtn);
-				$popArea.find('#payBtn').toggle(financePolicy.canShowPayBtn);
-				$popArea.find('#autoCalcBtn').toggle(financePolicy.canShowAutoCalc);
-				$payAmtEditableFields().prop('disabled', false).prop('readonly', false).css('background', '#ffffff');
-				applyPayAmtUsdCurrencyLock();
-				applyPayAmtUsd2CurrencyLock();
-				updateTripAreaDiv();
-				if (financePolicy.canShowMngApprovalLineBtns) {
-					$popArea.find('.mng-approval-area .add_btn_small').show();
-					$popArea.find('a[onclick="insertShareUserModalMng();"], a[onclick="deleteShareUserMng();"]').show();
-				} else {
-					$popArea.find('.mng-approval-area .add_btn_small').hide();
-				}
-				$('#popTitle').text('출장신청서 수정 [지급처리]');
+				applyFinanceManageEditableArea();
 			} else if (hasCompletedMng && isFileChanged()) {
 				$popArea.find('#fileSaveBtn').show();
 				$('#popTitle').text('출장신청서 조회만가능');
@@ -6165,7 +6235,9 @@
             if (checkedNode && checkedNode.type === 'person') {
                 $('#reqId').val(checkedNode.id);
                 $('#reqNm').val(checkedNode.text);
-				setApplicantDefaultApprovalLine(checkedNode.id, checkedNode.text, previousReqId);
+				if (!hasSavedGeneralApprovalLine() && !hasCompletedApproval()) {
+					setApplicantDefaultApprovalLine(checkedNode.id, checkedNode.text, previousReqId);
+				}
 
 				// 신청인 회사코드 저장 및 외주계약 정보 영역 재적용
 				reqApplicantCoCd = (checkedNode.original && checkedNode.original.coCd) || '';
@@ -6214,6 +6286,7 @@
                 recalcExpenseFromTravelerGrid();
                 syncPaymentTableFromTravelers();
                 gridResize(travelerGridView, newTravelerList.length);
+                onPm51FinanceAreaChanged(false);
             }
         });
     }
@@ -6234,12 +6307,15 @@
 				$('#pmId').val(checkedNode.id);   // 영업PM_ID (hidden)
 				$('#pmNm').val(checkedNode.text); // 영업PM명
 
-				// 영업 PM 결재선 자동 변경
-				updateSalesPmInApprovalLine(oldPmId, checkedNode.id, checkedNode.text);
+				// 영업 PM 결재선 자동 변경 (결재선 미진행 상태에서만)
+				if (!hasSavedGeneralApprovalLine() && !hasCompletedApproval()) {
+					updateSalesPmInApprovalLine(oldPmId, checkedNode.id, checkedNode.text);
+				}
 
 				if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 					renderTripReqChgDiff();
 				}
+				onPm51FinanceAreaChanged(false);
 			}
 		});
 	}
@@ -6272,8 +6348,10 @@
 		$('#pmId').val(row.pmId || ''); // 영업PM_ID (hidden)
 		$('#pmNm').val(row.pmNm || ''); // 영업PM명
 
-		// 영업 PM 결재선 자동 변경 호출 (newPmId 가 비어있으면 기존 영업PM만 제거)
-		updateSalesPmInApprovalLine(oldPmId, row.pmId || '', row.pmNm || '');
+		// 영업 PM 결재선 자동 변경 호출 (결재선 미진행 상태에서만)
+		if (!hasSavedGeneralApprovalLine() && !hasCompletedApproval()) {
+			updateSalesPmInApprovalLine(oldPmId, row.pmId || '', row.pmNm || '');
+		}
 
 		// 프로젝트 그리드 1행 자동 동기화 (Sales Code 선택/변경 시 항상 1행에 반영)
 		syncPrimaryProjectRow(row, oldSalesCd);
@@ -6281,6 +6359,7 @@
 		if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 			renderTripReqChgDiff();
 		}
+		onPm51FinanceAreaChanged(false);
 	}
 
 	// 출장지(=고객사) 검색: 입력칸 클릭 또는 돋보기 클릭 시 고객사 검색 모달을 열어 선택값을 출장지/고객사코드에 반영한다.
@@ -6300,6 +6379,7 @@
 			if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 				renderTripReqChgDiff();
 			}
+			onPm51FinanceAreaChanged(false);
 		});
 	}
 
@@ -6316,7 +6396,7 @@
 
 		$('#salesCd, #pmId, #pmNm, #clntPjt, #clntPjtNm, #clntCd, #equipNm').val('');
 
-		if (oldPmId) {
+		if (oldPmId && !hasSavedGeneralApprovalLine() && !hasCompletedApproval()) {
 			updateSalesPmInApprovalLine(oldPmId, '', '');
 		}
 
@@ -6330,6 +6410,7 @@
 		if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 			renderTripReqChgDiff();
 		}
+		onPm51FinanceAreaChanged(false);
 	}
 
 	function normalizeExchangeNumber(value) {
@@ -6503,6 +6584,7 @@
 						if (gridInstance && gridInstance.repaint) {
 							gridInstance.repaint();
 						}
+						onPm51FinanceAreaChanged(false);
 					};
 
 					// 2. 신청인(또는 출장자)의 기존 등록된 출장 일정과의 DB 중복 검증 및 Alert/Confirm 팝업
@@ -6694,6 +6776,7 @@
 					if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
 						renderTripReqChgDiff();
 					}
+					onPm51FinanceAreaChanged(false);
 				};
 				var hasOverlap = checkTravelerDateOverlap(row.userId, sd, ed, row.userNm, null, applyPickedTravelerDate, function() {
 					// 취소 시 DatePicker 재오픈
@@ -7422,6 +7505,7 @@
 		} else {
 			clearSalesCodeInfo();
 		}
+		onPm51FinanceAreaChanged(false);
 	}
 
 </script>
