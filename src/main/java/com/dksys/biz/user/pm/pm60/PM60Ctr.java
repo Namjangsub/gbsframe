@@ -221,6 +221,23 @@ public class PM60Ctr {
 		return "jsonView";
 	}
 
+	@PostMapping("/updateVndrAirReqNo")
+	public String updateVndrAirReqNo(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			if (pm60Svc.updateVndrAirReqNo(paramMap) > 0) {
+				model.addAttribute("resultCode", 200);
+				model.addAttribute("resultMessage", messageUtils.getMessage("save"));
+			} else {
+				model.addAttribute("resultCode", 500);
+				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
+			}
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		}
+		return "jsonView";
+	}
+
 	@PutMapping("/deleteVndr")
 	public String deleteVndr(@RequestBody Map<String, String> paramMap, ModelMap model) {
 		try {

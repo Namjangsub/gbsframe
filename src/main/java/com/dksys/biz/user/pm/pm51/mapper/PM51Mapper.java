@@ -214,6 +214,7 @@ public interface PM51Mapper {
 	int updateAirTicketA01Cancel(Map<String, String> paramMap);
 
 	int deleteAirTicketA01(Map<String, String> paramMap);
+	int clearPm60VndrAirReqNo(Map<String, String> paramMap);
 
 	int insertAirTicketA02(Map<String, String> paramMap);
 

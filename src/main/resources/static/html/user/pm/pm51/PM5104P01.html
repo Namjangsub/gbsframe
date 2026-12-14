@@ -329,10 +329,10 @@
 							<option value="">선택</option>
 						</select>
 					</td>
-					<th class="hit">대표 Sales Code</th>
+					<th>대표 Sales Code</th>
 					<td>
 						<div class="search_form">
-							<input type="text" id="repSalesCd" name="repSalesCd" class="form-control input-sm" readonly required msg="대표 Sales Code" style="background: #fafafa;" onclick="openAirSalesCodeSearch();">
+							<input type="text" id="repSalesCd" name="repSalesCd" class="form-control input-sm" readonly style="background: #fafafa;" onclick="openAirSalesCodeSearch();">
 							<a onclick="openAirSalesCodeSearch();" id="repSalesCdBtn" style="display: none;"><i class="i_search_w"></i></a>
 						</div>
 					</td>
@@ -346,8 +346,13 @@
 					<td><input type="text" id="clntNm" name="clntNm" class="form-control input-sm" readonly required msg="고객사" style="background: #fafafa;"></td>
 					<th class="hit">출장지역(국가)</th>
 					<td><input type="text" id="nationNm" name="nationNm" class="form-control input-sm" readonly required msg="출장지역(국가)" style="width: 100%; background: #fafafa;" placeholder="예: 미국, 터키, 인도"></td>
-					<th>복수 수주번호</th>
-					<td colspan="1"><input type="text" id="salesCds" name="salesCds" class="form-control input-sm" readonly style="background: #fafafa;" placeholder="예: 26100,25211"></td>
+					<th class="hit">수주번호</th>
+					<td colspan="1">
+						<div class="search_form">
+							<input type="text" id="salesCds" name="salesCds" class="form-control input-sm" readonly required msg="수주번호" style="background: #fafafa;" placeholder="예: 26100,25211">
+							<a onclick="openAirOrdrsNoSearch();" id="salesCdsBtn" style="display: none;" title="수주번호 검색"><i class="i_search_w"></i></a>
+						</div>
+					</td>
 					<th>출장신청서번호</th>
 					<td><input type="text" id="tripReqNoDisp" class="form-control input-sm" readonly style="background: #fafafa;" placeholder="출장신청서 미연계(단독)"></td>
 				</tr>
@@ -2074,7 +2079,7 @@
 			? '항공권 발권 요청 정보 (출장신청서 연계 — 결재 진행 전에도 신청 가능)'
 			: '항공권 발권 요청 정보 (단독 신규 신청 — 출장신청서 미연계)');
 		var standaloneEditable = !hasTripReq && !reqLocked;
-		$root.find('#repSalesCdBtn').toggle(standaloneEditable);
+		$root.find('#repSalesCdBtn, #salesCdsBtn').toggle(standaloneEditable);
 		$root.find('#airReqSection').find('#salesCds, #nationNm')
 			.prop('readonly', !standaloneEditable)
 			.css('background', standaloneEditable ? '#fff' : '#fafafa');
@@ -2211,15 +2216,62 @@
 		syncAirTripTypeNm();
 	}
 
+	// 출장신청서(PM5101P01)와 동일: 영업활동(PM51TYPE10)/업무협의(PM51TYPE20)/기타(PM51TYPE90)이면 수주번호·고객사·고객사 PJT를 선택 입력으로 전환
+	var AIR_SALES_INFO_OPTIONAL_TRIP_TYPES = ['PM51TYPE10', 'PM51TYPE20', 'PM51TYPE90'];
+	function isAirSalesInfoRequired() {
+		var tripTypeVal = $.trim($form.find('#tripTypeCd').val() || '');
+		return $.inArray(tripTypeVal, AIR_SALES_INFO_OPTIONAL_TRIP_TYPES) === -1;
+	}
+	function updateAirSalesInfoRequiredByTripType() {
+		var isReq = isAirSalesInfoRequired();
+		$.each(['salesCds', 'clntNm', 'clntPjtDisp'], function(_, id) {
+			var $field = $form.find('#' + id);
+			$field.prop('required', isReq);
+			$field.closest('td').prev('th').toggleClass('hit', isReq);
+		});
+	}
+
 	function syncAirTripTypeNm() {
 		var $sel = $form.find('#tripTypeCd');
 		var val = $sel.val() || '';
 		var txt = val ? $.trim($sel.find('option:selected').text() || '') : '';
 		$form.find('#tripTypeNm').val(txt);
+		updateAirSalesInfoRequiredByTripType();
 	}
 
 	var lastAutoTripPurpose = '';
+	var lastAutoNationNm = '';
 	var lastSelectedOrdrsNo = '';
+	function syncAirPaxPortsFromNation() {
+		var nextNation = $.trim($form.find('#nationNm').val() || '');
+		if (!isAirReqLocked() && airPaxGrid && Array.isArray(airPaxGrid.list)) {
+			for (var i = 0; i < airPaxGrid.list.length; i++) {
+				var row = airPaxGrid.list[i];
+				if (!row) continue;
+				var curOutArr = $.trim(row.outArrPort || '');
+				var curInDep = $.trim(row.inDepPort || '');
+				if (!curOutArr || (lastAutoNationNm && curOutArr === lastAutoNationNm)) {
+					row.outArrPort = nextNation;
+					row.outItineraryTxt = window.pm51FormatAirItinerary({
+						depPort: row.outDepPort || '부산',
+						arrPort: row.outArrPort,
+						depDtm: row.outDepDtm || '',
+						arrDtm: ''
+					});
+				}
+				if (!curInDep || (lastAutoNationNm && curInDep === lastAutoNationNm)) {
+					row.inDepPort = nextNation;
+					row.inItineraryTxt = window.pm51FormatAirItinerary({
+						depPort: row.inDepPort,
+						arrPort: row.inArrPort || '부산',
+						depDtm: row.inDepDtm || '',
+						arrDtm: ''
+					});
+				}
+			}
+		}
+		lastAutoNationNm = nextNation;
+	}
 	function buildAutoAirTripPurpose() {
 		var clntNm = $.trim($form.find('#clntNm').val() || '');
 		var nationNm = $.trim($form.find('#nationNm').val() || '');
@@ -2227,6 +2279,42 @@
 		var base = [clntNm, nationNm, pjtNm].filter(Boolean).join(' ');
 		return base ? (base + ' 출장') : '';
 	}
+
+	window.openAirOrdrsNoSearch = function() {
+		if (isAirReqLocked() || !!$.trim($form.find('#tripReqNo').val() || '')) return;
+		var curFirstOrdrs = $.trim(($form.find('#salesCds').val() || '').split(',')[0] || '');
+		var paramObj = {
+			coCd: $form.find('#coCd').val() || jwt.coCd || 'GUN',
+			searchValue: curFirstOrdrs,
+			ordrsNo: curFirstOrdrs
+		};
+		var openFn = (typeof openAutoModal === 'function') ? openAutoModal : openThirdModal;
+		openFn('/static/html/cmn/modal/ordrsSearch.html', 1200, 700, '수주번호 검색', paramObj, function(grid) {
+			var row = (grid && grid.target && grid.target.getList('selected')) ? grid.target.getList('selected')[0] : null;
+			if (!row) return;
+			var newOrdrsNo = $.trim(row.ordrsNo || '');
+			var curOrdrsNos = $.trim($form.find('#salesCds').val() || '');
+			if (!curOrdrsNos || (lastSelectedOrdrsNo && curOrdrsNos === lastSelectedOrdrsNo)) {
+				$form.find('#salesCds').val(newOrdrsNo);
+			} else if (newOrdrsNo) {
+				var parts = $.grep(curOrdrsNos.split(','), function(s) { return $.trim(s) !== ''; });
+				if (parts.indexOf(newOrdrsNo) === -1) {
+					parts.push(newOrdrsNo);
+					$form.find('#salesCds').val(parts.join(','));
+				}
+			}
+			lastSelectedOrdrsNo = newOrdrsNo;
+			if (row.ordrsClntCd) $form.find('#clntCd').val(row.ordrsClntCd);
+			var clntNm = $.trim(row.clntNm || row.ordrsClntNm || '');
+			if (clntNm) $form.find('#clntNm').val(clntNm);
+			if (row.clntPjtNm) $form.find('#clntPjtDisp').val(row.clntPjtNm);
+			var autoPurpose = buildAutoAirTripPurpose();
+			if (autoPurpose) {
+				$form.find('#tripPurpose').val(autoPurpose);
+				lastAutoTripPurpose = autoPurpose;
+			}
+		});
+	};
 
 	window.openAirSalesCodeSearch = function() {
 		if (isAirReqLocked() || !!$.trim($form.find('#tripReqNo').val() || '')) return;
@@ -2502,12 +2590,103 @@
 			$form.find('#reqStsCd').val('AIRSTS01');
 			renderAirCancelInfoBanner(null);
 			populateFromTripReq(tripM01, data.tripD01 || [], data.tripD03 || []);
+			if (!tripM01 && airPopParam && airPopParam.prefill) {
+				applyAirStandalonePrefill(airPopParam.prefill);
+			}
 			populateAirHandlerSelect(data.defaultHandlerIds || [], '', '');
 		}
 		applyAirEditPolicy();
 		lastAutoTripPurpose = buildAutoAirTripPurpose();
+		lastAutoNationNm = $.trim($form.find('#nationNm').val() || '');
 		renderAirPassportCrossCheckBanner();
 		initAirFileTree();
+	}
+
+	function applyAirStandalonePrefill(pre) {
+		if (!pre || typeof pre !== 'object') return;
+		if (pre.tripTypeCd || pre.tripTypeNm) {
+			setAirTripTypeValue(pre.tripTypeCd || '', pre.tripTypeNm || '');
+		}
+		if (pre.repSalesCd) {
+			$form.find('#repSalesCd').val(pre.repSalesCd);
+		}
+		if (pre.ordrsNo) {
+			$form.find('#salesCds').val(pre.ordrsNo);
+			lastSelectedOrdrsNo = $.trim(pre.ordrsNo);
+		}
+		if (pre.ordrsClntCd) {
+			$form.find('#clntCd').val(pre.ordrsClntCd);
+		}
+		if (pre.ordrsClntNm) {
+			$form.find('#clntNm').val(pre.ordrsClntNm);
+		}
+		var nationNm = $.trim(pre.nationNm || '');
+		if (nationNm) {
+			$form.find('#nationNm').val(nationNm);
+		}
+		if (pre.clntPjtNm) {
+			$form.find('#clntPjtDisp').val(pre.clntPjtNm);
+		}
+		if (pre.tripPurpose) {
+			$form.find('#tripPurpose').val(pre.tripPurpose);
+			$form.find('#reqTitle').val(pre.tripPurpose + ' 항공권 요청');
+		}
+		if (pre.reqRmk) {
+			$form.find('#reqRmk').val(pre.reqRmk);
+			autoResizeReqRmk();
+		}
+		var prePaxList = (Array.isArray(pre.paxList) && pre.paxList.length > 0) ? pre.paxList : null;
+		if (!prePaxList) {
+			var workers = Array.isArray(pre.workers) ? pre.workers : [];
+			if (workers.length === 0 && pre.vndrNm) {
+				workers = [''];
+			}
+			prePaxList = $.map(workers, function(wNm) {
+				return {
+					vndrNm: pre.vndrNm || '',
+					userNm: wNm || '',
+					workStDt: pre.workStDt || '',
+					workEdDt: pre.workEdDt || pre.workStDt || '',
+					etc: pre.etc || ''
+				};
+			});
+		}
+		if (prePaxList.length > 0) {
+			var baseTs = new Date().getTime();
+			var paxRows = $.map(prePaxList, function(px, idx) {
+				var cleanNm = $.trim((px && px.userNm) || '');
+				var compNm = $.trim((px && px.vndrNm) || pre.vndrNm || '');
+				var stDt = formatDate8((px && px.workStDt) || pre.workStDt || '');
+				var edDt = formatDate8((px && px.workEdDt) || stDt);
+				return {
+					paxSeq: idx + 1,
+					userId: 'OUTSRC_' + (baseTs + idx),
+					userNm: cleanNm,
+					positionNm: '',
+					outSrcYn: 'Y',
+					compNm: compNm,
+					partDiv: 'AIRPART02',
+					tripEtc: $.trim((px && px.etc) || ''),
+					outAirlineCd: '',
+					outDepPort: '부산',
+					outViaPort: '',
+					outArrPort: nationNm,
+					outDepDtm: stDt,
+					outArrDtm: stDt,
+					outItineraryTxt: window.pm51FormatAirItinerary({ depPort: '부산', arrPort: nationNm, depDtm: stDt, arrDtm: '' }),
+					inAirlineCd: '',
+					inDepPort: nationNm,
+					inViaPort: '',
+					inArrPort: '부산',
+					inDepDtm: edDt,
+					inArrDtm: edDt,
+					inItineraryTxt: window.pm51FormatAirItinerary({ depPort: nationNm, arrPort: '부산', depDtm: edDt, arrDtm: '' }),
+					ticketNo: ''
+				};
+			});
+			airPaxGrid.setData(paxRows);
+			resizeAirPaxGrid(paxRows.length);
+		}
 	}
 
 	var airHandlerNameCache = {};
@@ -2840,19 +3019,21 @@
 			alert('발권완료(또는 취소) 이후에는 항공권 신청정보를 수정할 수 없습니다.');
 			return;
 		}
-		if (!$.trim($form.find('#repSalesCd').val() || '')) {
-			alert('대표 Sales Code는 필수 입력입니다.');
-			$form.find('#repSalesCd').focus();
-			return;
-		}
+		updateAirSalesInfoRequiredByTripType();
+		var salesInfoRequired = isAirSalesInfoRequired();
 		if (!$.trim($form.find('#tripTypeCd').val() || '')) {
 			alert('출장유형은 필수 입력입니다.');
 			$form.find('#tripTypeCd').focus();
 			return;
 		}
-		if (!$.trim($form.find('#clntNm').val() || '')) {
-			alert('고객사는 필수 입력입니다. 대표 Sales Code를 선택해 주세요.');
-			$form.find('#repSalesCd').focus();
+		if (salesInfoRequired && !$.trim($form.find('#salesCds').val() || '')) {
+			alert('수주번호는 필수 입력입니다.');
+			$form.find('#salesCds').focus();
+			return;
+		}
+		if (salesInfoRequired && !$.trim($form.find('#clntNm').val() || '')) {
+			alert('고객사는 필수 입력입니다. 수주번호를 선택해 주세요.');
+			$form.find('#salesCds').focus();
 			return;
 		}
 		if (!$.trim($form.find('#nationNm').val() || '')) {
@@ -2860,9 +3041,9 @@
 			$form.find('#nationNm').focus();
 			return;
 		}
-		if (!$.trim($form.find('#clntPjtDisp').val() || '')) {
-			alert('고객사 PJT는 필수 입력입니다. 대표 Sales Code를 선택해 주세요.');
-			$form.find('#repSalesCd').focus();
+		if (salesInfoRequired && !$.trim($form.find('#clntPjtDisp').val() || '')) {
+			alert('고객사 PJT는 필수 입력입니다. 수주번호를 선택해 주세요.');
+			$form.find('#salesCds').focus();
 			return;
 		}
 		var tripPurposeVal = $.trim($form.find('#tripPurpose').val() || '');
@@ -3364,7 +3545,7 @@
 			$root.find('#reqRmk').off('input.pm5104Memo').on('input.pm5104Memo', function() {
 				autoResizeReqRmk();
 			});
-			$root.find('#nationNm').off('input.pm5104Nation').on('input.pm5104Nation', function() {
+			$root.find('#nationNm').off('input.pm5104Nation change.pm5104Nation').on('input.pm5104Nation change.pm5104Nation', function() {
 				if (!isAirReqLocked() && !$.trim($form.find('#tripReqNo').val() || '')) {
 					var curPurpose = $.trim($form.find('#tripPurpose').val() || '');
 					if (!curPurpose || (lastAutoTripPurpose && curPurpose === lastAutoTripPurpose)) {
@@ -3373,6 +3554,7 @@
 						lastAutoTripPurpose = nextPurpose;
 					}
 				}
+				syncAirPaxPortsFromNation();
 				renderAirPassportCrossCheckBanner();
 				if (airPaxGrid && typeof airPaxGrid.repaint === 'function') airPaxGrid.repaint();
 			});

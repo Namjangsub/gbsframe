@@ -54,8 +54,9 @@
 			RSV_STS_CD AS RSV_STS_CD,
 			FN_CM05M01_CD_TO_NM(RSV_STS_CD) AS RSV_STS_CD_NM,
 			TRIP_PLACE AS TRIP_PLACE,
+			SALES_CD AS SALES_CD,
 			CLNT_PJT_CD AS CLNT_PJT_CD,
-			CLNT_PJT_NM AS CLNT_PJT_NM,
+			NVL(CLNT_PJT_NM, FN_CM05M01_CD_TO_NM(CLNT_PJT_CD)) AS CLNT_PJT_NM,
 			TRIP_ST_DTM AS TRIP_ST_DTM,
 			TRIP_ED_DTM AS TRIP_ED_DTM,
 			SUBSTR(TRIP_ST_DTM, 1, 10) AS TRIP_ST_DTM_DISP,
@@ -81,6 +82,9 @@
 		<if test="monthStDt != null and monthStDt != '' and monthEdDt != null and monthEdDt != ''">
 			AND SUBSTR(TRIP_ST_DTM, 1, 8) &lt;= #{monthEdDt}
 			AND SUBSTR(TRIP_ED_DTM, 1, 8) &gt;= #{monthStDt}
+		</if>
+		<if test="salesCd != null and salesCd != ''">
+			AND UPPER(NVL(SALES_CD, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
 		</if>
 		ORDER BY USER_ID ASC, TRIP_ST_DTM ASC
 	</select>
@@ -123,7 +127,43 @@
 			M.CLNT_PJT AS CLNT_PJT,
 			FN_CM05M01_CD_TO_NM(M.CLNT_PJT) AS CLNT_PJT_NM,
 			M.TRIP_TYPE_CDS AS TRIP_TYPE_CDS,
-			FN_CM05M01_CD_TO_NM(M.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM
+			FN_CM05M01_CD_TO_NM(M.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
+			(
+				SELECT AIR_REQ_NO
+				FROM (
+					SELECT A.AIR_REQ_NO
+					FROM TB_PM51A01 A
+					WHERE A.TRIP_REQ_NO = M.TRIP_REQ_NO
+					ORDER BY CASE WHEN A.REQ_STS_CD = 'AIRSTS09' THEN 1 ELSE 0 END ASC, A.CREAT_DTTM DESC, A.AIR_REQ_NO DESC
+				)
+				WHERE ROWNUM = 1
+			) AS AIR_REQ_NO,
+			(
+				SELECT REQ_STS_CD
+				FROM (
+					SELECT A.REQ_STS_CD
+					FROM TB_PM51A01 A
+					WHERE A.TRIP_REQ_NO = M.TRIP_REQ_NO
+					ORDER BY CASE WHEN A.REQ_STS_CD = 'AIRSTS09' THEN 1 ELSE 0 END ASC, A.CREAT_DTTM DESC, A.AIR_REQ_NO DESC
+				)
+				WHERE ROWNUM = 1
+			) AS AIR_STS_CD,
+			(
+				SELECT CASE REQ_STS_CD
+					WHEN 'AIRSTS01' THEN '요청'
+					WHEN 'AIRSTS02' THEN '발권진행'
+					WHEN 'AIRSTS03' THEN '발권완료'
+					WHEN 'AIRSTS09' THEN '취소'
+					ELSE ''
+				END
+				FROM (
+					SELECT A.REQ_STS_CD
+					FROM TB_PM51A01 A
+					WHERE A.TRIP_REQ_NO = M.TRIP_REQ_NO
+					ORDER BY CASE WHEN A.REQ_STS_CD = 'AIRSTS09' THEN 1 ELSE 0 END ASC, A.CREAT_DTTM DESC, A.AIR_REQ_NO DESC
+				)
+				WHERE ROWNUM = 1
+			) AS AIR_STS_NM
 		FROM TB_PM51D01 D
 		INNER JOIN TB_PM51M01 M ON M.TRIP_REQ_NO = D.TRIP_REQ_NO
 		WHERE 1 = 1
@@ -151,6 +191,25 @@
 		</if>
 		<if test="attYn == 'N'.toString()">
 			AND 1 = 0
+		</if>
+		<if test="salesCd != null and salesCd != ''">
+			AND (
+				UPPER(NVL(M.SALES_CD, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
+				OR EXISTS (
+					SELECT 1 FROM TB_CR02D02 C2
+					WHERE C2.SALES_CD = M.SALES_CD
+					  AND UPPER(NVL(C2.ORDRS_NO, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
+				)
+				OR EXISTS (
+					SELECT 1 FROM TB_PM51D03 D3
+					LEFT OUTER JOIN TB_CR02D02 C3 ON C3.SALES_CD = D3.SALES_CD
+					WHERE D3.TRIP_REQ_NO = M.TRIP_REQ_NO
+					  AND (
+						  UPPER(NVL(D3.SALES_CD, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
+						  OR UPPER(NVL(C3.ORDRS_NO, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
+					  )
+				)
+			)
 		</if>
 		ORDER BY D.USER_ID ASC, D.TRIP_ST_DTM ASC
 	</select>
@@ -212,8 +271,9 @@
 			RSV_STS_CD AS RSV_STS_CD,
 			FN_CM05M01_CD_TO_NM(RSV_STS_CD) AS RSV_STS_CD_NM,
 			TRIP_PLACE AS TRIP_PLACE,
+			SALES_CD AS SALES_CD,
 			CLNT_PJT_CD AS CLNT_PJT_CD,
-			CLNT_PJT_NM AS CLNT_PJT_NM,
+			NVL(CLNT_PJT_NM, FN_CM05M01_CD_TO_NM(CLNT_PJT_CD)) AS CLNT_PJT_NM,
 			TRIP_ST_DTM AS TRIP_ST_DTM,
 			TRIP_ED_DTM AS TRIP_ED_DTM,
 			NIGHT_CNT AS NIGHT_CNT,
@@ -235,12 +295,12 @@
 		</selectKey>
 		INSERT INTO TB_PM60M01 (
 			RSV_NO, CO_CD, USER_ID, TRIP_DIV, TRIP_TYPE_CDS, TRIP_COND_CD, RSV_STS_CD,
-			TRIP_PLACE, CLNT_PJT_CD, CLNT_PJT_NM, TRIP_ST_DTM, TRIP_ED_DTM, NIGHT_CNT, DAY_CNT, ETC, TRIP_REQ_NO,
+			TRIP_PLACE, SALES_CD, CLNT_PJT_CD, CLNT_PJT_NM, TRIP_ST_DTM, TRIP_ED_DTM, NIGHT_CNT, DAY_CNT, ETC, TRIP_REQ_NO,
 			CREAT_ID, CREAT_PGM, CREAT_DTTM
 		) VALUES (
 			#{rsvNo}, #{coCd, jdbcType=VARCHAR}, #{userId, jdbcType=VARCHAR}, #{tripDiv, jdbcType=VARCHAR},
 			#{tripTypeCds, jdbcType=VARCHAR}, #{tripCondCd, jdbcType=VARCHAR}, #{rsvStsCd, jdbcType=VARCHAR},
-			#{tripPlace, jdbcType=VARCHAR}, #{clntPjtCd, jdbcType=VARCHAR}, #{clntPjtNm, jdbcType=VARCHAR}, #{tripStDtm, jdbcType=VARCHAR}, #{tripEdDtm, jdbcType=VARCHAR},
+			#{tripPlace, jdbcType=VARCHAR}, #{salesCd, jdbcType=VARCHAR}, #{clntPjtCd, jdbcType=VARCHAR}, #{clntPjtNm, jdbcType=VARCHAR}, #{tripStDtm, jdbcType=VARCHAR}, #{tripEdDtm, jdbcType=VARCHAR},
 			#{nightCnt, jdbcType=NUMERIC}, #{dayCnt, jdbcType=NUMERIC}, #{etc, jdbcType=VARCHAR}, #{tripReqNo, jdbcType=VARCHAR},
 			#{creatId, jdbcType=VARCHAR}, 'PM6001P01', SYSDATE
 		)
@@ -256,6 +316,7 @@
 			TRIP_COND_CD = #{tripCondCd, jdbcType=VARCHAR},
 			RSV_STS_CD = #{rsvStsCd, jdbcType=VARCHAR},
 			TRIP_PLACE = #{tripPlace, jdbcType=VARCHAR},
+			SALES_CD = #{salesCd, jdbcType=VARCHAR},
 			CLNT_PJT_CD = #{clntPjtCd, jdbcType=VARCHAR},
 			CLNT_PJT_NM = #{clntPjtNm, jdbcType=VARCHAR},
 			TRIP_ST_DTM = #{tripStDtm, jdbcType=VARCHAR},
@@ -294,43 +355,159 @@
 		AND SUBSTR(TRIP_ED_DTM, 1, 8) &gt;= #{tripStDate}
 	</select>
 
-	<!-- 외주 투입 목록 조회 (시작일~종료일 구간 조회) -->
+	<!-- 외주 투입 목록 조회 (시작일~종료일 구간 조회, 1순위: V.AIR_REQ_NO 직접연계 / 2순위: TB_PM51A02 외주 탑승자 자동매칭) -->
 	<select id="selectVndrList" parameterType="Map" resultType="CamelMap">
 		SELECT
-			V.RSV_NO AS RSV_NO,
-			V.CO_CD AS CO_CD,
-			V.CLNT_CD AS CLNT_CD,
-			V.VNDR_NM AS VNDR_NM,
-			V.WORKER_NM AS WORKER_NM,
-			NVL(V.WORK_ST_DT, V.WORK_DT) AS WORK_ST_DT,
-			NVL(V.WORK_ED_DT, NVL(V.WORK_ST_DT, V.WORK_DT)) AS WORK_ED_DT,
-			NVL(V.WORK_ST_DT, V.WORK_DT) AS WORK_DT,
-			V.WORK_HOUR AS WORK_HOUR,
-			V.TRIP_PLACE AS TRIP_PLACE,
-			V.CLNT_PJT_CD AS CLNT_PJT_CD,
-			V.CLNT_PJT_NM AS CLNT_PJT_NM,
-			V.TRIP_TYPE_CDS AS TRIP_TYPE_CDS,
-			FN_CM05M01_CD_TO_NM(V.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
-			V.TRIP_DIV AS TRIP_DIV,
-			FN_CM05M01_CD_TO_NM(V.TRIP_DIV) AS TRIP_DIV_NM,
-			V.TRIP_COND_CD AS TRIP_COND_CD,
-			FN_CM05M01_CD_TO_NM(V.TRIP_COND_CD) AS TRIP_COND_CD_NM,
-			V.RSV_STS_CD AS RSV_STS_CD,
-			FN_CM05M01_CD_TO_NM(V.RSV_STS_CD) AS RSV_STS_CD_NM,
-			V.NIGHT_CNT AS NIGHT_CNT,
-			V.DAY_CNT AS DAY_CNT,
-			V.ETC AS ETC,
-			V.CREAT_ID AS CREAT_ID,
-			V.CREAT_DTTM AS CREAT_DTTM,
-			V.UDT_ID AS UDT_ID,
-			V.UDT_DTTM AS UDT_DTTM
-		FROM TB_PM60M02 V
-		WHERE V.CO_CD = 'GUN'
-		<if test="monthStDt != null and monthStDt != '' and monthEdDt != null and monthEdDt != ''">
-			AND NVL(V.WORK_ST_DT, V.WORK_DT) &lt;= #{monthEdDt}
-			AND NVL(V.WORK_ED_DT, NVL(V.WORK_ST_DT, V.WORK_DT)) &gt;= #{monthStDt}
-		</if>
-		ORDER BY V.VNDR_NM ASC, V.WORKER_NM ASC, NVL(V.WORK_ST_DT, V.WORK_DT) ASC
+			T.RSV_NO,
+			T.CO_CD,
+			T.CLNT_CD,
+			T.VNDR_NM,
+			T.WORKER_NM,
+			T.WORK_ST_DT,
+			T.WORK_ED_DT,
+			T.WORK_DT,
+			T.WORK_HOUR,
+			T.TRIP_PLACE,
+			T.SALES_CD,
+			T.CLNT_PJT_CD,
+			T.CLNT_PJT_NM,
+			T.ORDRS_NO,
+			T.ORDRS_CLNT_CD,
+			T.ORDRS_CLNT_NM,
+			T.TRIP_TYPE_CDS,
+			T.TRIP_TYPE_CDS_NM,
+			T.TRIP_DIV,
+			T.TRIP_DIV_NM,
+			T.TRIP_COND_CD,
+			T.TRIP_COND_CD_NM,
+			T.RSV_STS_CD,
+			T.RSV_STS_CD_NM,
+			T.NIGHT_CNT,
+			T.DAY_CNT,
+			T.ETC,
+			A.AIR_REQ_NO AS AIR_REQ_NO,
+			A.REQ_STS_CD AS AIR_STS_CD,
+			CASE A.REQ_STS_CD
+				WHEN 'AIRSTS01' THEN '요청'
+				WHEN 'AIRSTS02' THEN '진행중'
+				WHEN 'AIRSTS03' THEN '발권완료'
+				WHEN 'AIRSTS09' THEN '취소'
+				ELSE ''
+			END AS AIR_STS_NM,
+			A.ISSUE_NO AS AIR_ISSUE_NO,
+			T.CREAT_ID,
+			T.CREAT_DTTM,
+			T.UDT_ID,
+			T.UDT_DTTM
+		FROM (
+			SELECT
+				V.RSV_NO AS RSV_NO,
+				V.CO_CD AS CO_CD,
+				V.CLNT_CD AS CLNT_CD,
+				V.VNDR_NM AS VNDR_NM,
+				V.WORKER_NM AS WORKER_NM,
+				NVL(V.WORK_ST_DT, V.WORK_DT) AS WORK_ST_DT,
+				NVL(V.WORK_ED_DT, NVL(V.WORK_ST_DT, V.WORK_DT)) AS WORK_ED_DT,
+				NVL(V.WORK_ST_DT, V.WORK_DT) AS WORK_DT,
+				V.WORK_HOUR AS WORK_HOUR,
+				V.TRIP_PLACE AS TRIP_PLACE,
+				V.SALES_CD AS SALES_CD,
+				V.CLNT_PJT_CD AS CLNT_PJT_CD,
+				NVL(V.CLNT_PJT_NM, FN_CM05M01_CD_TO_NM(V.CLNT_PJT_CD)) AS CLNT_PJT_NM,
+				COALESCE(
+					(SELECT Y.ORDRS_NO
+					   FROM TB_CR02M01 Y
+					  WHERE Y.CO_CD = V.CO_CD AND Y.ORDRS_NO = V.SALES_CD AND ROWNUM = 1),
+					(SELECT Y.ORDRS_NO
+					   FROM TB_CR02D02 X
+					   INNER JOIN TB_CR02M01 Y ON X.CO_CD = Y.CO_CD AND X.ORDRS_NO = Y.ORDRS_NO
+					  WHERE X.CO_CD = V.CO_CD AND X.SALES_CD = V.SALES_CD AND ROWNUM = 1)
+				) AS ORDRS_NO,
+				COALESCE(
+					(SELECT Y.ORDRS_CLNT_CD
+					   FROM TB_CR02M01 Y
+					  WHERE Y.CO_CD = V.CO_CD AND Y.ORDRS_NO = V.SALES_CD AND ROWNUM = 1),
+					(SELECT Y.ORDRS_CLNT_CD
+					   FROM TB_CR02D02 X
+					   INNER JOIN TB_CR02M01 Y ON X.CO_CD = Y.CO_CD AND X.ORDRS_NO = Y.ORDRS_NO
+					  WHERE X.CO_CD = V.CO_CD AND X.SALES_CD = V.SALES_CD AND ROWNUM = 1)
+				) AS ORDRS_CLNT_CD,
+				COALESCE(
+					(SELECT BM.CLNT_NM
+					   FROM TB_CR02M01 Y
+					   LEFT OUTER JOIN TB_BM02M01 BM ON BM.CLNT_CD = Y.ORDRS_CLNT_CD
+					  WHERE Y.CO_CD = V.CO_CD AND Y.ORDRS_NO = V.SALES_CD AND ROWNUM = 1),
+					(SELECT BM.CLNT_NM
+					   FROM TB_CR02D02 X
+					   INNER JOIN TB_CR02M01 Y ON X.CO_CD = Y.CO_CD AND X.ORDRS_NO = Y.ORDRS_NO
+					   LEFT OUTER JOIN TB_BM02M01 BM ON BM.CLNT_CD = Y.ORDRS_CLNT_CD
+					  WHERE X.CO_CD = V.CO_CD AND X.SALES_CD = V.SALES_CD AND ROWNUM = 1)
+				) AS ORDRS_CLNT_NM,
+				V.TRIP_TYPE_CDS AS TRIP_TYPE_CDS,
+				FN_CM05M01_CD_TO_NM(V.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
+				V.TRIP_DIV AS TRIP_DIV,
+				FN_CM05M01_CD_TO_NM(V.TRIP_DIV) AS TRIP_DIV_NM,
+				V.TRIP_COND_CD AS TRIP_COND_CD,
+				FN_CM05M01_CD_TO_NM(V.TRIP_COND_CD) AS TRIP_COND_CD_NM,
+				V.RSV_STS_CD AS RSV_STS_CD,
+				FN_CM05M01_CD_TO_NM(V.RSV_STS_CD) AS RSV_STS_CD_NM,
+				V.NIGHT_CNT AS NIGHT_CNT,
+				V.DAY_CNT AS DAY_CNT,
+				V.ETC AS ETC,
+				COALESCE(
+					(SELECT A0.AIR_REQ_NO
+					   FROM TB_PM51A01 A0
+					  WHERE A0.AIR_REQ_NO = V.AIR_REQ_NO
+					    AND ROWNUM = 1),
+					(SELECT AIR_REQ_NO
+					   FROM (
+							SELECT A1.AIR_REQ_NO
+							  FROM TB_PM51A01 A1
+							 WHERE V.RSV_NO IS NOT NULL
+							   AND INSTR(NVL(A1.REQ_RMK, ''), V.RSV_NO) &gt; 0
+							 ORDER BY CASE WHEN A1.REQ_STS_CD = 'AIRSTS09' THEN 1 ELSE 0 END ASC, A1.CREAT_DTTM DESC, A1.AIR_REQ_NO DESC
+					   )
+					  WHERE ROWNUM = 1),
+					(SELECT AIR_REQ_NO
+					   FROM (
+							SELECT A2.AIR_REQ_NO
+							  FROM TB_PM51A01 A2
+							  INNER JOIN TB_PM51A02 P2 ON P2.AIR_REQ_NO = A2.AIR_REQ_NO
+							 WHERE P2.OUT_SRC_YN = 'Y'
+							   AND V.WORKER_NM IS NOT NULL
+							   AND TRIM(V.WORKER_NM) IS NOT NULL
+							   AND TRIM(P2.USER_NM) = TRIM(V.WORKER_NM)
+							   AND (
+									V.VNDR_NM IS NULL
+									OR TRIM(V.VNDR_NM) IS NULL
+									OR TRIM(P2.COMP_NM) = TRIM(V.VNDR_NM)
+									OR INSTR(TRIM(P2.COMP_NM), TRIM(V.VNDR_NM)) &gt; 0
+									OR INSTR(TRIM(V.VNDR_NM), TRIM(P2.COMP_NM)) &gt; 0
+							   )
+							   AND REGEXP_LIKE(REPLACE(NVL(V.WORK_ST_DT, V.WORK_DT), '-', ''), '^[0-9]{8}$')
+							   AND REGEXP_LIKE(REPLACE(NVL(V.WORK_ED_DT, NVL(V.WORK_ST_DT, V.WORK_DT)), '-', ''), '^[0-9]{8}$')
+							   AND SUBSTR(NVL(P2.OUT_DEP_DTM, '99999999'), 1, 8) &lt;= TO_CHAR(TO_DATE(REPLACE(NVL(V.WORK_ED_DT, NVL(V.WORK_ST_DT, V.WORK_DT)), '-', ''), 'YYYYMMDD') + 14, 'YYYYMMDD')
+							   AND SUBSTR(NVL(P2.IN_DEP_DTM, NVL(P2.OUT_DEP_DTM, '00000000')), 1, 8) &gt;= TO_CHAR(TO_DATE(REPLACE(NVL(V.WORK_ST_DT, V.WORK_DT), '-', ''), 'YYYYMMDD') - 14, 'YYYYMMDD')
+							 ORDER BY CASE WHEN A2.REQ_STS_CD = 'AIRSTS09' THEN 1 ELSE 0 END ASC, A2.CREAT_DTTM DESC, A2.AIR_REQ_NO DESC
+					   )
+					  WHERE ROWNUM = 1)
+				) AS MATCHED_AIR_REQ_NO,
+				V.CREAT_ID AS CREAT_ID,
+				V.CREAT_DTTM AS CREAT_DTTM,
+				V.UDT_ID AS UDT_ID,
+				V.UDT_DTTM AS UDT_DTTM
+			FROM TB_PM60M02 V
+			WHERE V.CO_CD = 'GUN'
+			<if test="monthStDt != null and monthStDt != '' and monthEdDt != null and monthEdDt != ''">
+				AND NVL(V.WORK_ST_DT, V.WORK_DT) &lt;= #{monthEdDt}
+				AND NVL(V.WORK_ED_DT, NVL(V.WORK_ST_DT, V.WORK_DT)) &gt;= #{monthStDt}
+			</if>
+			<if test="salesCd != null and salesCd != ''">
+				AND UPPER(NVL(V.SALES_CD, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
+			</if>
+		) T
+		LEFT OUTER JOIN TB_PM51A01 A ON A.AIR_REQ_NO = T.MATCHED_AIR_REQ_NO
+		ORDER BY T.VNDR_NM ASC, T.WORKER_NM ASC, T.WORK_ST_DT ASC
 	</select>
 
 	<!-- 외주 인력 투입 중복 체크 -->
@@ -376,13 +553,13 @@
 		</selectKey>
 		INSERT INTO TB_PM60M02 (
 			RSV_NO, CO_CD, CLNT_CD, VNDR_NM, WORKER_NM, WORK_ST_DT, WORK_ED_DT, WORK_DT, WORK_HOUR,
-			TRIP_PLACE, CLNT_PJT_CD, CLNT_PJT_NM, TRIP_TYPE_CDS, TRIP_DIV, TRIP_COND_CD, RSV_STS_CD, NIGHT_CNT, DAY_CNT,
+			TRIP_PLACE, SALES_CD, CLNT_PJT_CD, CLNT_PJT_NM, TRIP_TYPE_CDS, TRIP_DIV, TRIP_COND_CD, RSV_STS_CD, NIGHT_CNT, DAY_CNT,
 			ETC, CREAT_ID, CREAT_PGM, CREAT_DTTM
 		) VALUES (
 			#{rsvNo}, #{coCd, jdbcType=VARCHAR}, #{clntCd, jdbcType=VARCHAR}, #{vndrNm, jdbcType=VARCHAR}, #{workerNm, jdbcType=VARCHAR},
 			#{workStDt, jdbcType=VARCHAR}, #{workEdDt, jdbcType=VARCHAR}, #{workDt, jdbcType=VARCHAR},
 			#{workHour, jdbcType=NUMERIC},
-			#{tripPlace, jdbcType=VARCHAR}, #{clntPjtCd, jdbcType=VARCHAR}, #{clntPjtNm, jdbcType=VARCHAR},
+			#{tripPlace, jdbcType=VARCHAR}, #{salesCd, jdbcType=VARCHAR}, #{clntPjtCd, jdbcType=VARCHAR}, #{clntPjtNm, jdbcType=VARCHAR},
 			#{tripTypeCds, jdbcType=VARCHAR}, #{tripDiv, jdbcType=VARCHAR}, #{tripCondCd, jdbcType=VARCHAR}, #{rsvStsCd, jdbcType=VARCHAR},
 			#{nightCnt, jdbcType=NUMERIC}, #{dayCnt, jdbcType=NUMERIC},
 			#{etc, jdbcType=VARCHAR},
@@ -402,6 +579,7 @@
 			WORK_DT = #{workDt, jdbcType=VARCHAR},
 			WORK_HOUR = #{workHour, jdbcType=NUMERIC},
 			TRIP_PLACE = #{tripPlace, jdbcType=VARCHAR},
+			SALES_CD = #{salesCd, jdbcType=VARCHAR},
 			CLNT_PJT_CD = #{clntPjtCd, jdbcType=VARCHAR},
 			CLNT_PJT_NM = #{clntPjtNm, jdbcType=VARCHAR},
 			TRIP_TYPE_CDS = #{tripTypeCds, jdbcType=VARCHAR},
@@ -422,6 +600,25 @@
 		DELETE FROM TB_PM60M02
 		WHERE RSV_NO = #{rsvNo}
 	</delete>
+
+	<!-- 외주 투입 계획 ↔ 항공권 신청번호 연계 업데이트 (단건 rsvNo 또는 복수 콤마구분 rsvNos 일괄 지원) -->
+	<update id="updateVndrAirReqNo" parameterType="Map">
+		UPDATE TB_PM60M02
+		SET
+			AIR_REQ_NO = #{airReqNo, jdbcType=VARCHAR},
+			UDT_ID = #{userId, jdbcType=VARCHAR},
+			UDT_PGM = 'PM6001P01',
+			UDT_DTTM = SYSDATE
+		WHERE
+		<choose>
+			<when test="rsvNos != null and rsvNos != ''">
+				INSTR(',' || #{rsvNos} || ',', ',' || RSV_NO || ',') &gt; 0
+			</when>
+			<otherwise>
+				RSV_NO = #{rsvNo}
+			</otherwise>
+		</choose>
+	</update>
 
 	<!--
 		일자별 KPI 현황 조회 (계획/실적/가용인원).

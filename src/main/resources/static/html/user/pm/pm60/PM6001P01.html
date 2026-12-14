@@ -30,6 +30,7 @@
 			<input type="hidden" id="actionType" name="actionType">
 			<input type="hidden" id="vndrRsvNo" name="rsvNo">
 			<input type="hidden" id="vndrClntCd" name="clntCd">
+			<input type="hidden" id="vndrAirReqNo" name="airReqNo">
 
 			<table class="table_input">
 				<colgroup>
@@ -92,14 +93,18 @@
 					<td>
 						<input type="text" id="vndrTripPlace" name="tripPlace" class="form-control input-sm" placeholder="예: 서울 강남" style="width: 100%;" required msg="현장명">
 					</td>
-					<th class="hit">프로젝트</th>
+					<th class="hit">수주번호</th>
 					<td>
-						<input type="hidden" id="vndrClntPjtCd" name="clntPjtCd" required msg="프로젝트">
+						<input type="hidden" id="vndrClntPjtCd" name="clntPjtCd">
+						<input type="hidden" id="vndrClntPjtNm" name="clntPjtNm">
+						<input type="hidden" id="vndrOrdrsNo">
+						<input type="hidden" id="vndrOrdrsClntCd">
+						<input type="hidden" id="vndrOrdrsClntNm">
 						<div class="search_form">
-							<input type="text" id="vndrClntPjtNm" name="clntPjtNm" class="form-control input-sm" style="width: 100%;"
-								onkeyup="(event.keyCode == 8 || event.keyCode == 46) ? vndrClntPjtCd.value = '' : event.keyCode == 13 ? (this.value ? openVndrPjtSearch(this.value) : '') : ''">
-							<a onclick="openVndrPjtSearch($('#vndrClntPjtNm').val());"><i class="i_search_w"></i></a>
+							<input type="text" id="vndrSalesCd" name="salesCd" class="form-control input-sm" readonly required msg="수주번호" style="width: 100%; background: #fafafa; cursor: pointer;" onclick="openVndrOrdrsNoSearch();" onkeyup="if(event.keyCode == 8 || event.keyCode == 46){clearVndrSalesCode();}">
+							<a onclick="openVndrOrdrsNoSearch();" style="cursor: pointer;" title="수주번호 검색"><i class="i_search_w"></i></a>
 						</div>
+						<div id="vndrClntPjtHint" style="font-size: 11px; color: #555; margin-top: 2px; min-height: 14px;"></div>
 					</td>
 				</tr>
 				<tr>
@@ -130,12 +135,20 @@
 						<textarea id="vndrEtc" name="etc" class="form-control input-sm" style="width: 100%; height: 50px;" placeholder="기타 사항 입력"></textarea>
 					</td>
 				</tr>
+				<tr id="vndrAirStatusRow" style="display: none;">
+					<th>항공권 상태</th>
+					<td colspan="3" style="text-align: left; padding-left: 8px;">
+						<span id="vndrAirStatusBadge" onclick="openVndrAirTicketModal();" style="display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 700; cursor: pointer;">미신청</span>
+						<span id="vndrAirReqNoText" style="margin-left: 8px; font-size: 12px; color: #555;"></span>
+					</td>
+				</tr>
 			</table>
 		</div>
 	</form>
 
 	<!-- 하단 버튼 (gbsframe 표준 톤앤매너 버튼 적용) -->
 	<div class="popup_bottom_btn">
+		<button type="button" id="vndrAirTicketBtn" onclick="openVndrAirTicketModal();" style="display:none; background: #17a2b8; background-image: none; color: white; border-color: #138496; text-shadow: none;"><i class="fas fa-plane"></i> 항공권 신청</button>
 		<button type="button" class="btn btn-default btn-sm" id="actionBtn" authchk>등록</button>
 		<button type="button" class="btn btn-default btn-sm" id="deleteBtn" onclick="deleteVndr();" authchk style="display:none;">삭제</button>
 		<button type="button" class="btn btn-default btn-sm close_btn" onclick="modalStack.close();">닫기</button>
@@ -152,12 +165,24 @@
 		var $popForm = $('#popForm');
 		setCommonSelect($popForm.find('select[data-kind]'));
 
+		// 출장신청서(PM5101P01)와 동일: 영업활동(PM51TYPE10)/업무협의(PM51TYPE20)/기타(PM51TYPE90)이면 수주번호 선택 입력
+		var VNDR_SALES_INFO_OPTIONAL_TRIP_TYPES = ['PM51TYPE10', 'PM51TYPE20', 'PM51TYPE90'];
+		var updateVndrSalesRequiredByTripType = function() {
+			var tripTypeVal = $.trim($popForm.find('#vndrTripTypeCds').val() || '');
+			var isReq = $.inArray(tripTypeVal, VNDR_SALES_INFO_OPTIONAL_TRIP_TYPES) === -1;
+			var $salesField = $popForm.find('#vndrSalesCd');
+			$salesField.prop('required', isReq);
+			$salesField.closest('td').prev('th').toggleClass('hit', isReq);
+		};
+		$popForm.off('change.vndrTripType').on('change.vndrTripType', '#vndrTripTypeCds', updateVndrSalesRequiredByTripType);
+
 		var setComboVals = function() {
 			if (p.tripTypeCds) $popForm.find('#vndrTripTypeCds').val(p.tripTypeCds);
 			if (p.tripDiv) $popForm.find('#vndrTripDiv').val(p.tripDiv);
 			if (p.tripCondCd) $popForm.find('#vndrTripCondCd').val(p.tripCondCd);
 			if (p.rsvStsCd) $popForm.find('#vndrRsvStsCd').val(p.rsvStsCd);
 			$popForm.find('#vndrClntPjtCd').val(p.clntPjtCd || '');
+			updateVndrSalesRequiredByTripType();
 		};
 
 		if (actionType === 'U') {
@@ -165,10 +190,16 @@
 			$('#popTitle').text('외주 투입 수정');
 			$('#vndrRsvNo').val(p.rsvNo || '');
 			$('#vndrClntCd').val(p.clntCd || '');
+			$('#vndrAirReqNo').val(p.airReqNo || '');
 			$('#vndrNm').val(p.vndrNm || '');
 			$('#vndrTripPlace').val(p.tripPlace || '');
+			$('#vndrSalesCd').val(p.salesCd || '');
 			$('#vndrClntPjtCd').val(p.clntPjtCd || '');
 			$('#vndrClntPjtNm').val(p.clntPjtNm || '');
+			$('#vndrOrdrsNo').val(p.ordrsNo || '');
+			$('#vndrOrdrsClntCd').val(p.ordrsClntCd || '');
+			$('#vndrOrdrsClntNm').val(p.ordrsClntNm || '');
+			updateVndrClntPjtHint();
 
 			clearWorkerTags();
 			if (p.workerNm) {
@@ -195,15 +226,22 @@
 
 			$('#actionBtn').text('수 정');
 			$('#deleteBtn').show();
+			updateVndrAirTicketBtn(p.airReqNo || '', p.airStsCd || '', p.airStsNm || '');
 		} else {
 			// 신규 등록 모드 (시작~종료일 지정)
 			$('#popTitle').text('외주 투입 등록');
 			$('#vndrRsvNo').val('');
 			$('#vndrClntCd').val(p.clntCd || '');
+			$('#vndrAirReqNo').val('');
 			$('#vndrNm').val(p.vndrNm || '');
 			$('#vndrTripPlace').val(p.tripPlace || '');
+			$('#vndrSalesCd').val(p.salesCd || '');
 			$('#vndrClntPjtCd').val(p.clntPjtCd || '');
 			$('#vndrClntPjtNm').val(p.clntPjtNm || '');
+			$('#vndrOrdrsNo').val(p.ordrsNo || '');
+			$('#vndrOrdrsClntCd').val(p.ordrsClntCd || '');
+			$('#vndrOrdrsClntNm').val(p.ordrsClntNm || '');
+			updateVndrClntPjtHint();
 
 			clearWorkerTags();
 			if (p.workerNm) {
@@ -223,6 +261,7 @@
 
 			$('#actionBtn').text('등 록');
 			$('#deleteBtn').hide();
+			$('#vndrAirTicketBtn').hide();
 		}
 
 		$('#actionBtn').off('click').on('click', saveVndr);
@@ -336,9 +375,9 @@
 		var workStDt = $.trim($f.find('#vndrWorkStDt').val());
 		var workEdDt = $.trim($f.find('#vndrWorkEdDt').val()) || workStDt;
 		var tripPlace = $.trim($f.find('#vndrTripPlace').val());
+		var salesCd = $.trim($f.find('#vndrSalesCd').val());
 		var clntPjtCd = $.trim($f.find('#vndrClntPjtCd').val());
-		var $pjtOpt = $f.find('#vndrClntPjtCd option:selected');
-		var clntPjtNm = (clntPjtCd && $pjtOpt.length > 0 && $pjtOpt.text() !== '선택하세요') ? $.trim($pjtOpt.text()) : '';
+		var clntPjtNm = $.trim($f.find('#vndrClntPjtNm').val());
 		var tripTypeCds = $.trim($f.find('#vndrTripTypeCds').val());
 		var tripDiv = $.trim($f.find('#vndrTripDiv').val());
 		var tripCondCd = $.trim($f.find('#vndrTripCondCd').val());
@@ -364,9 +403,10 @@
 			$f.find('#vndrTripPlace').focus();
 			return;
 		}
-		if (!clntPjtCd) {
-			alert('프로젝트를 선택하세요.');
-			$f.find('#vndrClntPjtCd').focus();
+		var isSalesRequired = $.inArray(tripTypeCds, ['PM51TYPE10', 'PM51TYPE20', 'PM51TYPE90']) === -1;
+		if (isSalesRequired && !salesCd) {
+			alert('수주번호를 선택하세요.');
+			$f.find('#vndrSalesCd').focus();
 			return;
 		}
 		if (workEdDt < workStDt) {
@@ -464,6 +504,7 @@
 				workDt: stDayStr,
 				workHour: hourVal,
 				tripPlace: tripPlace,
+				salesCd: salesCd,
 				clntPjtCd: clntPjtCd,
 				clntPjtNm: clntPjtNm,
 				tripTypeCds: tripTypeCds,
@@ -513,16 +554,256 @@
 		});
 	}
 
-	// 프로젝트 팝업
-	function openVndrPjtSearch(inputValue) {
-		var paramObj = {
-			"searchValue" : inputValue
-		};
+	function formatVndrAirStsLabel(airStsCd, airStsNm) {
+		if (airStsCd === 'AIRSTS01') return '신청(요청)';
+		if (airStsCd === 'AIRSTS02') return '진행중';
+		if (airStsCd === 'AIRSTS03') return '발권완료';
+		if (airStsCd === 'AIRSTS09') return '취소';
+		return airStsNm || '';
+	}
 
-		openSecondModal("/static/html/cmn/modal/pjtSearch.html", 600, 700, "프로젝트 검색", paramObj, function (grid) {
-			var row = grid.target.getList("selected")[0];
-			$('#vndrClntPjtCd').val(row.codeId);
-			$('#vndrClntPjtNm').val(row.codeNm);
+	function updateVndrAirTicketBtn(airReqNo, airStsCd, airStsNm) {
+		var $btn = $('#vndrAirTicketBtn');
+		var $row = $('#vndrAirStatusRow');
+		var $badge = $('#vndrAirStatusBadge');
+		var $reqTxt = $('#vndrAirReqNoText');
+		var rsvNo = $.trim($('#vndrRsvNo').val() || '');
+		if (!rsvNo) {
+			$btn.hide();
+			$row.hide();
+			return;
+		}
+		$row.show();
+		if (airReqNo) {
+			var label = formatVndrAirStsLabel(airStsCd, airStsNm);
+			$btn.html('<i class="fas fa-plane"></i> ' + (label ? ('항공권 관리 (' + label + ')') : '항공권 관리')).show();
+			var badgeStyle = { background: '#e3f2fd', color: '#1565c0', border: '1px solid #90caf9' };
+			if (airStsCd === 'AIRSTS02') badgeStyle = { background: '#fff3cd', color: '#856404', border: '1px solid #ffe082' };
+			else if (airStsCd === 'AIRSTS03') badgeStyle = { background: '#d4edda', color: '#155724', border: '1px solid #a5d6a7' };
+			else if (airStsCd === 'AIRSTS09') badgeStyle = { background: '#f8d7da', color: '#721c24', border: '1px solid #ef9a9a' };
+			$badge.css(badgeStyle).text('✈ ' + (label || '신청')).attr('title', '클릭 시 항공권 상세 보기');
+			$reqTxt.text('신청번호: ' + airReqNo);
+		} else {
+			$btn.html('<i class="fas fa-plane"></i> 항공권 신청').show();
+			$badge.css({ background: '#f1f3f5', color: '#6c757d', border: '1px solid #ced4da' }).text('미신청').attr('title', '클릭 시 항공권 신청');
+			$reqTxt.text('');
+		}
+	}
+
+	function refreshVndrAirStatusFromServer(airReqNo) {
+		if (!airReqNo) {
+			updateVndrAirTicketBtn('', '', '');
+			return;
+		}
+		postAjax('/user/pm/pm51/selectAirTicketDetail', {
+			airReqNo: airReqNo,
+			tripReqNo: ''
+		}, null, function(d) {
+			var a01 = (d && d.a01) ? d.a01 : null;
+			if (a01 && a01.airReqNo) {
+				$('#vndrAirReqNo').val(a01.airReqNo);
+				updateVndrAirTicketBtn(a01.airReqNo, a01.reqStsCd || '', a01.reqStsNm || '');
+			}
+		});
+	}
+
+	function openVndrAirTicketModal() {
+		var rsvNo = $.trim($('#vndrRsvNo').val() || '');
+		if (!rsvNo) {
+			alert('외주 작업계획을 먼저 등록한 후 항공권을 신청해 주세요.');
+			return;
+		}
+		var existingAirReqNo = $.trim($('#vndrAirReqNo').val() || '');
+		var $f = $('#popForm');
+		var vndrNm = $.trim($f.find('#vndrNm').val() || '');
+		var workers = getWorkerTagList();
+		var pendingInput = $.trim($('#workerNmInput').val() || '');
+		if (pendingInput && workers.indexOf(pendingInput) === -1) {
+			workers.push(pendingInput);
+		}
+		var tripTypeCd = $.trim($f.find('#vndrTripTypeCds').val() || '');
+		var $tripTypeOpt = $f.find('#vndrTripTypeCds option:selected');
+		var tripTypeNm = (tripTypeCd && $tripTypeOpt.length > 0 && $tripTypeOpt.text() !== '선택하세요') ? $.trim($tripTypeOpt.text()) : '';
+		var tripPlace = $.trim($f.find('#vndrTripPlace').val() || '');
+		var salesCd = $.trim($f.find('#vndrSalesCd').val() || '');
+		var clntPjtNm = $.trim($f.find('#vndrClntPjtNm').val() || '');
+		var ordrsNo = $.trim($f.find('#vndrOrdrsNo').val() || '');
+		var ordrsClntCd = $.trim($f.find('#vndrOrdrsClntCd').val() || '');
+		var ordrsClntNm = $.trim($f.find('#vndrOrdrsClntNm').val() || '');
+		var workStDt = $.trim($f.find('#vndrWorkStDt').val() || '');
+		var workEdDt = $.trim($f.find('#vndrWorkEdDt').val() || workStDt);
+		var etc = $.trim($f.find('#vndrEtc').val() || '');
+		var purposeBase = [ordrsClntNm, clntPjtNm].filter(Boolean).join(' ');
+		var tripPurpose = purposeBase ? (purposeBase + ' 출장') : (vndrNm ? (vndrNm + ' 외주 출장') : '');
+
+		var airParam = {
+			airReqNo: existingAirReqNo,
+			tripReqNo: '',
+			pgmId: 'PM5104P01'
+		};
+		var linkedRsvNos = [rsvNo];
+		if (!existingAirReqNo) {
+			var paxList = [];
+			var baseWorkers = workers.length > 0 ? workers : [''];
+			$.each(baseWorkers, function(_, wNm) {
+				paxList.push({
+					vndrNm: vndrNm,
+					userNm: wNm,
+					workStDt: workStDt,
+					workEdDt: workEdDt,
+					etc: etc
+				});
+			});
+
+			// 동일 일정·현장(또는 동일 Sales Code)의 미연계 동행 외주인원 자동 탐색 및 일괄 신청 제안
+			var curSt8 = workStDt.replace(/-/g, '');
+			var curEd8 = workEdDt.replace(/-/g, '') || curSt8;
+			var allVndr = (typeof window.vndrList !== 'undefined' && Array.isArray(window.vndrList)) ? window.vndrList : [];
+			var peers = [];
+			var seenPeerKey = {};
+			$.each(paxList, function(_, px) {
+				seenPeerKey[$.trim(px.vndrNm) + '|' + $.trim(px.userNm)] = true;
+			});
+			$.each(allVndr, function(_, v) {
+				if (!v || !v.rsvNo || String(v.rsvNo) === String(rsvNo)) return;
+				if (v.airReqNo && v.airStsCd && v.airStsCd !== 'AIRSTS09') return;
+				var vNm = $.trim(v.workerNm || '');
+				if (!vNm) return;
+				var sameScope = (salesCd && $.trim(v.salesCd || '') === salesCd)
+					|| (tripPlace && $.trim(v.tripPlace || '') === tripPlace);
+				if (!sameScope) return;
+				var vSt = String(v.workStDt || v.workDt || '').replace(/-/g, '');
+				var vEd = String(v.workEdDt || vSt).replace(/-/g, '');
+				if (curSt8 && curEd8 && vSt && vEd && (vSt > curEd8 || vEd < curSt8)) return;
+				var pKey = $.trim(v.vndrNm || '') + '|' + vNm;
+				if (seenPeerKey[pKey]) return;
+				seenPeerKey[pKey] = true;
+				peers.push(v);
+			});
+			if (peers.length > 0) {
+				var peerLabels = $.map(peers, function(v) {
+					return (v.vndrNm ? (v.vndrNm + ' ') : '') + v.workerNm;
+				});
+				if (confirm('동일 일정·현장에 등록된 외주 인원이 추가로 있습니다.\n[' + peerLabels.join(', ') + ']\n\n함께 하나의 항공권으로 일괄 신청하시겠습니까?\n(확인: 함께 신청 / 취소: 현재 작업자만 신청)')) {
+					$.each(peers, function(_, v) {
+						linkedRsvNos.push(String(v.rsvNo));
+						paxList.push({
+							vndrNm: $.trim(v.vndrNm || ''),
+							userNm: $.trim(v.workerNm || ''),
+							workStDt: v.workStDt || v.workDt || workStDt,
+							workEdDt: v.workEdDt || v.workStDt || workEdDt,
+							etc: $.trim(v.etc || '')
+						});
+					});
+				}
+			}
+
+			var reqRmkParts = ['[외주작업계획 ' + linkedRsvNos.join(',') + ']'];
+			var vndrOrder = [];
+			var vndrMap = {};
+			$.each(paxList, function(_, px) {
+				var comp = $.trim((px && px.vndrNm) || '') || vndrNm;
+				var uNm = $.trim((px && px.userNm) || '');
+				if (!comp && !uNm) return;
+				if (!vndrMap[comp]) {
+					vndrMap[comp] = [];
+					vndrOrder.push(comp);
+				}
+				if (uNm && vndrMap[comp].indexOf(uNm) === -1) {
+					vndrMap[comp].push(uNm);
+				}
+			});
+			if (vndrOrder.length > 0) {
+				var vndrLabels = $.map(vndrOrder, function(comp) {
+					var names = vndrMap[comp];
+					return (comp || '외주') + (names.length ? ' (' + names.join(', ') + ')' : '');
+				});
+				reqRmkParts.push('외주업체: ' + vndrLabels.join(', '));
+			}
+			if (etc) reqRmkParts.push(etc);
+
+			airParam.prefill = {
+				rsvNo: rsvNo,
+				vndrNm: vndrNm,
+				workers: workers,
+				paxList: paxList,
+				tripTypeCd: tripTypeCd,
+				tripTypeNm: tripTypeNm,
+				repSalesCd: (salesCd && ordrsNo && salesCd !== ordrsNo) ? salesCd : '',
+				ordrsNo: ordrsNo || salesCd,
+				ordrsClntCd: ordrsClntCd,
+				ordrsClntNm: ordrsClntNm,
+				nationNm: '',
+				clntPjtNm: clntPjtNm,
+				workStDt: workStDt,
+				workEdDt: workEdDt,
+				etc: etc,
+				tripPurpose: tripPurpose,
+				reqRmk: reqRmkParts.join(' / ')
+			};
+		}
+
+		openSecondModal('/static/html/user/pm/pm51/PM5104P01.html', 1500, 860, '항공권 발권 신청 / 비용관리', airParam, function(res) {
+			var savedAirReqNo = (res && res.airReqNo) ? String(res.airReqNo) : '';
+			if (savedAirReqNo && savedAirReqNo !== existingAirReqNo) {
+				postAjaxSync('/user/pm/pm60/updateVndrAirReqNo', {
+					rsvNo: rsvNo,
+					rsvNos: linkedRsvNos.join(','),
+					airReqNo: savedAirReqNo,
+					userId: jwt.userId
+				}, null, function(linkRes) {
+					if (linkRes && (linkRes.resultCode === 200 || linkRes.resultCode === '200')) {
+						$('#vndrAirReqNo').val(savedAirReqNo);
+						updateVndrAirTicketBtn(savedAirReqNo, 'AIRSTS01', '요청');
+					} else {
+						alert((linkRes && linkRes.resultMessage) || '외주 작업계획과 항공권 신청번호 연계 저장 중 오류가 발생했습니다.');
+					}
+				});
+			}
+			var latestAirReqNo = savedAirReqNo || $.trim($('#vndrAirReqNo').val() || '');
+			if (latestAirReqNo) {
+				refreshVndrAirStatusFromServer(latestAirReqNo);
+			}
+			if (typeof window.loadVndrList === 'function') {
+				window.loadVndrList();
+			}
+		});
+	}
+
+	function updateVndrClntPjtHint() {
+		var pjt = $.trim($('#vndrClntPjtNm').val() || '');
+		var clnt = $.trim($('#vndrOrdrsClntNm').val() || '');
+		var parts = [];
+		if (clnt) parts.push(clnt);
+		if (pjt) parts.push('PJT: ' + pjt);
+		$('#vndrClntPjtHint').text(parts.join(' / '));
+	}
+
+	function clearVndrSalesCode() {
+		$('#vndrSalesCd, #vndrClntPjtCd, #vndrClntPjtNm, #vndrOrdrsNo, #vndrOrdrsClntCd, #vndrOrdrsClntNm').val('');
+		updateVndrClntPjtHint();
+	}
+
+	// 수주번호 검색 팝업 (프로젝트·고객사·수주번호 자동 연동)
+	function openVndrOrdrsNoSearch() {
+		var paramObj = {
+			coCd: 'GUN',
+			searchValue: $.trim($('#vndrSalesCd').val() || '')
+		};
+		openSecondModal('/static/html/cmn/modal/ordrsSearch.html', 1200, 700, '수주번호 검색', paramObj, function(grid) {
+			var row = (grid && grid.target && grid.target.getList('selected')) ? grid.target.getList('selected')[0] : null;
+			if (!row) return;
+			var clntNm = $.trim(row.clntNm || row.ordrsClntNm || '');
+			$('#vndrSalesCd').val(row.ordrsNo || '');
+			$('#vndrClntPjtCd').val(row.clntPjt || '');
+			$('#vndrClntPjtNm').val(row.clntPjtNm || '');
+			$('#vndrOrdrsNo').val(row.ordrsNo || '');
+			$('#vndrOrdrsClntCd').val(row.ordrsClntCd || '');
+			$('#vndrOrdrsClntNm').val(clntNm);
+			if (clntNm) {
+				$('#vndrTripPlace').val(clntNm);
+			}
+			updateVndrClntPjtHint();
 		});
 	}
 

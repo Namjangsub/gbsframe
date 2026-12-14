@@ -4367,7 +4367,11 @@ public class PM51SvcImpl implements PM51Svc {
 			}
 		}
 
-		// 3. 항공권 요청서 마스터 삭제
+		// 3. 외주 작업계획(TB_PM60M02) 연계 항공권 번호 정리
+		delParam.put("userId", loginUserId);
+		pm51Mapper.clearPm60VndrAirReqNo(delParam);
+
+		// 4. 항공권 요청서 마스터 삭제
 		return pm51Mapper.deleteAirTicketA01(delParam);
 	}
 

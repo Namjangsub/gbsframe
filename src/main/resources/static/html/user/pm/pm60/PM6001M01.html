@@ -271,6 +271,24 @@
 			opacity: 0.9;
 			box-shadow: 0 3px 6px rgba(0,0,0,0.18);
 		}
+		/* 간트바 내 항공권 신청/발권 상태 배지 */
+		.calendar-table .gantt-air-badge {
+			display: inline-block;
+			margin-right: 4px;
+			padding: 0 4px;
+			height: 15px;
+			line-height: 15px;
+			font-size: 9.5px;
+			font-weight: 700;
+			border-radius: 3px;
+			vertical-align: middle;
+			cursor: pointer;
+			border: 1px solid rgba(0,0,0,0.15);
+		}
+		.calendar-table .gantt-air-badge.air-sts-AIRSTS01 { background: #e3f2fd; color: #1565c0; border-color: #90caf9; }
+		.calendar-table .gantt-air-badge.air-sts-AIRSTS02 { background: #fff3cd; color: #856404; border-color: #ffe082; }
+		.calendar-table .gantt-air-badge.air-sts-AIRSTS03 { background: #d4edda; color: #155724; border-color: #a5d6a7; }
+		.calendar-table .gantt-air-badge.air-sts-AIRSTS09 { background: #f8d7da; color: #721c24; border-color: #ef9a9a; }
 		/* 리사이즈 핸들 */
 		.calendar-table .gantt-bar .resize-handle {
 			position: absolute;
@@ -825,6 +843,16 @@
 							</div>
 						</td>
 					</tr>
+					<tr>
+						<th>수주번호</th>
+						<td>
+							<div class="search_form">
+								<input type="text" id="salesCd_S" name="salesCd_S" data-search="salesCd" placeholder="수주번호 검색" onkeyup="if(event.keyCode == 13){searchData();}">
+								<a onclick="openOrdrsNoSearch();" title="수주번호 검색"><i class="i_search_w"></i></a>
+							</div>
+						</td>
+						<td colspan="6"></td>
+					</tr>
 				</table>
 			</div>
 		</div>
@@ -1157,6 +1185,7 @@
 			$('#zoomSlider').val(24);
 			setDayColWidth(24);
 			$('#attYn_S').val('');
+			$('#salesCd_S').val('');
 			if (jwt && jwt.deptId) {
 				$('#deptId_S').val(jwt.deptId);
 				postAjax("/admin/cm/cm04/selectDeptInfo", { "deptId": jwt.deptId }, null, function(data) {
@@ -1415,12 +1444,14 @@
 			var monthMoment = range.stMonthMoment;
 			var attYn = $.trim($('#attYn_S').val());
 			var deptId = $.trim($('#deptId_S').val());
+			var salesCd = $.trim($('#salesCd_S').val());
 
 			var commonParam = {
 				monthStDt: monthStDt,
 				monthEdDt: monthEdDt,
 				attYn: attYn,
-				deptId: deptId
+				deptId: deptId,
+				salesCd: salesCd
 			};
 
 			// 계획, 실적, 휴가 데이터 3개를 Promise.all 로 동시 병렬(Parallel) 조회 ➔ 네트워크 지연 70% 감소
@@ -1443,7 +1474,8 @@
 			postAjax("/user/pm/pm60/selectVndrList", {
 				monthStDt: monthStDt,
 				monthEdDt: monthEdDt,
-				deptId: deptId
+				deptId: deptId,
+				salesCd: salesCd
 			}, null, function(data) {
 				vndrList = (data && data.result) ? data.result : [];
 				renderVndrCalendar(monthStDt, monthEdDt);
@@ -1690,16 +1722,18 @@
 								isVacation: matchItem.isVacation,
 								suffix: actualBarSuffix
 							});
-							var actualTooltipText = matchItem.isVacation
+							var airBadgeHtml = buildGanttAirBadgeHtml(matchItem.airStsCd, matchItem.airStsNm, matchItem.airReqNo, matchItem.tripReqNo);
+							var airTipSuffix = matchItem.airStsNm ? (' [항공권: ' + matchItem.airStsNm + ']') : '';
+							var actualTooltipText = (matchItem.isVacation
 								? (matchItem.tripPlace + ' (더블클릭 시 휴가신청서 상세보기)')
 								: (actualBarTitle + (matchItem.isWorkRptTrip
 									? ' (더블클릭 시 출장 상세)'
-									: (isFromReport ? ' (더블클릭 시 출장복명서 상세보기)' : ' (더블클릭 시 출장신청서 상세보기)')));
+									: (isFromReport ? ' (더블클릭 시 출장복명서 상세보기)' : ' (더블클릭 시 출장신청서 상세보기)')))) + airTipSuffix;
 							var dblClickAttr = isFromWorkRpt
 								? "onWorkRptBarDblClick('" + matchItem.fileTrgtKey + "', '" + matchItem.coCd + "', event)"
 								: "onActualBarDblClick('" + matchItem.tripReqNo + "', event, '" + matchItem.tripRptNo + "')";
 							var cellHtml = '<div class="' + barClass + '" data-trip-req-no="' + matchItem.tripReqNo + '" data-user-id="' + member.userId + '" title="' + actualTooltipText + '" ondblclick="' + dblClickAttr + '">';
-							cellHtml += '<span class="bar-title">' + actualBarTitle + '</span>';
+							cellHtml += '<span class="bar-title">' + airBadgeHtml + actualBarTitle + '</span>';
 							cellHtml += '</div>';
 
 							var colspanAttr = actualSpan > 1 ? ' colspan="' + actualSpan + '"' : '';
@@ -2109,6 +2143,7 @@
 						tripCondCd: rsv.tripCondCd || '',
 						tripTypeCds: rsv.tripTypeCds || '',
 						tripPlace: rsv.tripPlace || '',
+						salesCd: rsv.salesCd || '',
 						clntPjtCd: rsv.clntPjtCd || '',
 						clntPjtNm: rsv.clntPjtNm || '',
 						tripStDtm: stDayStr + '000000',
@@ -2192,6 +2227,7 @@
 					tripStDtm: rsv.tripStDtm,
 					tripEdDtm: rsv.tripEdDtm,
 					tripPlace: rsv.tripPlace || '',
+					salesCd: rsv.salesCd || '',
 					clntPjtCd: rsv.clntPjtCd || '',
 					clntPjtNm: rsv.clntPjtNm || '',
 					tripTypeName: rsv.tripTypeCdsNm || '',
@@ -2274,7 +2310,10 @@
 							tripPlace: actual.tripPlace || '(미지정)',
 							clntPjtNm: actual.clntPjtNm || '',
 							tripTypeName: actual.tripTypeCdsNm || '(미지정)',
-							tripRptNo: actual.tripRptNo || ''
+							tripRptNo: actual.tripRptNo || '',
+							airReqNo: actual.airReqNo || '',
+							airStsCd: actual.airStsCd || '',
+							airStsNm: actual.airStsNm || ''
 						});
 					}
 				}
@@ -2380,6 +2419,7 @@
 						tripStDtm: rsv.tripStDtm,
 						tripEdDtm: rsv.tripEdDtm,
 						tripPlace: rsv.tripPlace || '',
+						salesCd: rsv.salesCd || '',
 						clntPjtCd: rsv.clntPjtCd || '',
 						clntPjtNm: rsv.clntPjtNm || '',
 						tripDiv: rsv.tripDiv || '',
@@ -2529,7 +2569,8 @@
 							statusNm: rec.rsvStsCdNm,
 							defaultName: rec.etc || (rowInfo.workerNm ? rowInfo.workerNm : rowInfo.vndrNm)
 						});
-						var tooltipText = rowInfo.label + ' / ' + barTitle + (rec.tripPlace ? ' / 현장: ' + rec.tripPlace : '') + (rec.etc ? ' (' + rec.etc + ')' : '');
+						var airBadgeHtml = buildGanttAirBadgeHtml(rec.airStsCd, rec.airStsNm, rec.airReqNo, '');
+						var tooltipText = rowInfo.label + ' / ' + barTitle + (rec.tripPlace ? ' / 현장: ' + rec.tripPlace : '') + (rec.etc ? ' (' + rec.etc + ')' : '') + (rec.airStsNm ? ' [항공권: ' + rec.airStsNm + ']' : '');
 
 						var barStDate = rec.workStDt || dayStr;
 						var barEdDate = rec.workEdDt || edDayStr;
@@ -2544,7 +2585,7 @@
 							'data-ed-date="' + barEdDate + '" ' +
 							'onclick="onVndrBarClick(\'' + rec.rsvNo + '\', event)" title="' + tooltipText + '">' +
 							'<div class="resize-handle handle-left" title="시작일 변경"></div>' +
-							'<span class="bar-title">' + barTitle + '</span>' +
+							'<span class="bar-title">' + airBadgeHtml + barTitle + '</span>' +
 							'<div class="resize-handle handle-right" title="종료일 변경"></div>' +
 							'</div>';
 
@@ -2818,6 +2859,7 @@
 
 			// 1. 외주 바 마우스 다운 (Ctrl 키 또는 Shift 키 + 드래그 시 복사 모드로 드래그)
 			$table.find('.gantt-bar').off('mousedown.vndrBar').on('mousedown.vndrBar', function(e) {
+				if ($(e.target).closest('.gantt-air-badge').length) return;
 				e.stopPropagation();
 				e.preventDefault();
 
@@ -3038,6 +3080,7 @@
 				workDt: stDayStr,
 				workHour: src ? src.workHour : undefined,
 				tripPlace: src ? (src.tripPlace || '') : '',
+				salesCd: src ? (src.salesCd || '') : '',
 				clntPjtCd: src ? (src.clntPjtCd || '') : '',
 				clntPjtNm: src ? (src.clntPjtNm || '') : '',
 				tripTypeCds: src ? (src.tripTypeCds || '') : '',
@@ -3091,6 +3134,7 @@
 				workDt: stDayStr,
 				workHour: src.workHour,
 				tripPlace: src.tripPlace || '',
+				salesCd: src.salesCd || '',
 				clntPjtCd: src.clntPjtCd || '',
 				clntPjtNm: src.clntPjtNm || '',
 				tripTypeCds: src.tripTypeCds || '',
@@ -3131,6 +3175,34 @@
 			}
 		}
 
+		function buildGanttAirBadgeHtml(airStsCd, airStsNm, airReqNo, tripReqNo) {
+			if (!airStsCd) return '';
+			var shortLabel = airStsNm || '';
+			if (airStsCd === 'AIRSTS01') shortLabel = '요청';
+			else if (airStsCd === 'AIRSTS02') shortLabel = '진행중';
+			else if (airStsCd === 'AIRSTS03') shortLabel = '발권';
+			else if (airStsCd === 'AIRSTS09') shortLabel = '취소';
+			var fullLabel = airStsNm || shortLabel;
+			var safeAirNo = String(airReqNo || '').replace(/'/g, '');
+			var safeTripNo = String(tripReqNo || '').replace(/'/g, '');
+			return '<span class="gantt-air-badge air-sts-' + airStsCd + '" '
+				+ 'onclick="event.stopPropagation(); openAirTicketFromGantt(\'' + safeAirNo + '\', \'' + safeTripNo + '\');" '
+				+ 'ondblclick="event.stopPropagation();" '
+				+ 'title="항공권 상태: ' + fullLabel + ' (클릭 시 항공권 상세)">✈ ' + shortLabel + '</span>';
+		}
+
+		function openAirTicketFromGantt(airReqNo, tripReqNo) {
+			if (!airReqNo && !tripReqNo) return;
+			openModal('/static/html/user/pm/pm51/PM5104P01.html', 1500, 860, '항공권 발권 신청 / 비용관리', {
+				airReqNo: airReqNo || '',
+				tripReqNo: tripReqNo || '',
+				pgmId: 'PM5104P01'
+			}, function() {
+				loadVndrList();
+				if (typeof searchData === 'function') searchData();
+			});
+		}
+
 		// ─ 외주 투입 등록/수정: 별도 파일(PM6001P01.html)을 openModal로 여는 방식으로 변경 ─
 		function openEditVndrModal(rowData) {
 			var paramObj = {
@@ -3144,15 +3216,22 @@
 				workDt: rowData.workStDt || rowData.workDt || '',
 				workHour: rowData.workHour || '',
 				tripPlace: rowData.tripPlace || '',
+				salesCd: rowData.salesCd || '',
 				clntPjtCd: rowData.clntPjtCd || '',
 				clntPjtNm: rowData.clntPjtNm || '',
+				ordrsNo: rowData.ordrsNo || '',
+				ordrsClntCd: rowData.ordrsClntCd || '',
+				ordrsClntNm: rowData.ordrsClntNm || '',
 				tripTypeCds: rowData.tripTypeCds || '',
 				tripDiv: rowData.tripDiv || '',
 				tripCondCd: rowData.tripCondCd || '',
 				rsvStsCd: rowData.rsvStsCd || '',
-				etc: rowData.etc || ''
+				etc: rowData.etc || '',
+				airReqNo: rowData.airReqNo || '',
+				airStsCd: rowData.airStsCd || '',
+				airStsNm: rowData.airStsNm || ''
 			};
-			openModal("/static/html/user/pm/pm60/PM6001P01.html", 680, 640, "", paramObj, function(result) {
+			openModal("/static/html/user/pm/pm60/PM6001P01.html", 680, 675, "", paramObj, function(result) {
 				if (result) {
 					loadVndrList();
 				}
@@ -3168,7 +3247,7 @@
 				stDt: stDt || '',
 				edDt: edDt || stDt || ''
 			};
-			openModal("/static/html/user/pm/pm60/PM6001P01.html", 680, 640, "", paramObj, function(result) {
+			openModal("/static/html/user/pm/pm60/PM6001P01.html", 680, 675, "", paramObj, function(result) {
 				if (result) {
 					loadVndrList();
 				}
@@ -3186,10 +3265,27 @@
 
 			postAjax("/user/pm/pm60/selectVndrList", {
 				monthStDt: monthStDt,
-				monthEdDt: monthEdDt
+				monthEdDt: monthEdDt,
+				deptId: $.trim($('#deptId_S').val()),
+				salesCd: $.trim($('#salesCd_S').val())
 			}, null, function(data) {
 				vndrList = (data && data.result) ? data.result : [];
 				renderVndrCalendar(monthStDt, monthEdDt);
+			});
+		}
+
+		// 수주번호 검색
+		function openOrdrsNoSearch() {
+			var paramObj = {
+				"coCd": (typeof jwt !== 'undefined' && jwt.coCd) ? jwt.coCd : 'GUN',
+				"searchValue": $.trim($('#salesCd_S').val())
+			};
+			openSecondModal("/static/html/cmn/modal/ordrsSearch.html", 1200, 700, "수주번호 검색", paramObj, function(grid) {
+				var row = (grid && grid.target && grid.target.getList("selected")) ? grid.target.getList("selected")[0] : null;
+				if (row && row.ordrsNo) {
+					$('#salesCd_S').val(row.ordrsNo);
+					searchData();
+				}
 			});
 		}
 

@@ -33,6 +33,7 @@ public interface PM60Mapper {
 	int insertVndr(Map<String, String> paramMap);
 
 	int updateVndr(Map<String, String> paramMap);
+	int updateVndrAirReqNo(Map<String, String> paramMap);
 
 	int deleteVndr(Map<String, String> paramMap);
 

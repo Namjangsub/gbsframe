@@ -49,14 +49,17 @@
 					</td>
 				</tr>
 				<tr>
-					<th>프로젝트</th>
-					<td colspan="3">
+					<th>수주번호</th>
+					<td>
 						<input type="hidden" id="rsvClntPjtCd" name="clntPjtCd">
 						<div class="search_form">
-							<input type="text" id="rsvClntPjtNm" name="clntPjtNm" class="form-control input-sm" style="width: 100%;"
-								onkeyup="(event.keyCode == 8 || event.keyCode == 46) ? rsvClntPjtCd.value = '' : event.keyCode == 13 ? (this.value ? openRsvPjtSearch(this.value) : '') : ''">
-							<a onclick="openRsvPjtSearch($('#rsvClntPjtNm').val());"><i class="i_search_w"></i></a>
+							<input type="text" id="rsvSalesCd" name="salesCd" class="form-control input-sm" readonly style="width: 100%; background: #fafafa; cursor: pointer;" onclick="openRsvOrdrsNoSearch();" onkeyup="if(event.keyCode == 8 || event.keyCode == 46){$('#rsvSalesCd, #rsvClntPjtCd, #rsvClntPjtNm').val('');}">
+							<a onclick="openRsvOrdrsNoSearch();" style="cursor: pointer;" title="수주번호 검색"><i class="i_search_w"></i></a>
 						</div>
+					</td>
+					<th>프로젝트</th>
+					<td>
+						<input type="text" id="rsvClntPjtNm" name="clntPjtNm" class="form-control input-sm" readonly style="width: 100%; background: #fafafa;" placeholder="수주번호 선택 시 자동 입력">
 					</td>
 				</tr>
 				<tr>
@@ -122,7 +125,9 @@
 			if (p.tripDiv) $f.find('#rsvTripDiv').val(p.tripDiv);
 			if (p.tripCondCd) $f.find('#rsvTripCondCd').val(p.tripCondCd);
 			if (p.rsvStsCd) $f.find('#rsvRsvStsCd').val(p.rsvStsCd);
+			$f.find('#rsvSalesCd').val(p.salesCd || '');
 			$f.find('#rsvClntPjtCd').val(p.clntPjtCd || '');
+			$f.find('#rsvClntPjtNm').val(p.clntPjtNm || '');
 		};
 
 		if (actionType === 'U') {
@@ -269,9 +274,9 @@
 		var stDtm = stDt.replace(/-/g, '') + '000000';
 		var edDtm = edDt.replace(/-/g, '') + '235959';
 
+		var salesCd = $.trim($f.find('#rsvSalesCd').val());
 		var clntPjtCd = $.trim($f.find('#rsvClntPjtCd').val());
-		var $pjtOpt = $f.find('#rsvClntPjtCd option:selected');
-		var clntPjtNm = (clntPjtCd && $pjtOpt.length > 0 && $pjtOpt.text() !== '선택하세요') ? $.trim($pjtOpt.text()) : '';
+		var clntPjtNm = $.trim($f.find('#rsvClntPjtNm').val());
 
 		var endpoint = rsvNo ? '/user/pm/pm60/updateRsv' : '/user/pm/pm60/insertRsv';
 		var payload = {
@@ -282,6 +287,7 @@
 			tripCondCd: tripCondCd,
 			tripTypeCds: tripTypeCds,
 			tripPlace: tripPlace,
+			salesCd: salesCd,
 			clntPjtCd: clntPjtCd,
 			clntPjtNm: clntPjtNm,
 			tripStDtm: stDtm,
@@ -326,16 +332,22 @@
 		});
 	}
 
-	// 프로젝트 팝업
-	function openRsvPjtSearch(inputValue) {
+	// 수주번호 검색 팝업 (프로젝트 자동 연동)
+	function openRsvOrdrsNoSearch() {
 		var paramObj = {
-			"searchValue" : inputValue
+			coCd: jwt.coCd || 'GUN',
+			searchValue: $.trim($('#rsvSalesCd').val() || '')
 		};
-
-		openSecondModal("/static/html/cmn/modal/pjtSearch.html", 600, 700, "프로젝트 검색", paramObj, function (grid) {
-			var row = grid.target.getList("selected")[0];
-			$('#rsvClntPjtCd').val(row.codeId);
-			$('#rsvClntPjtNm').val(row.codeNm);
+		openSecondModal('/static/html/cmn/modal/ordrsSearch.html', 1200, 700, '수주번호 검색', paramObj, function(grid) {
+			var row = (grid && grid.target && grid.target.getList('selected')) ? grid.target.getList('selected')[0] : null;
+			if (!row) return;
+			var clntNm = $.trim(row.clntNm || row.ordrsClntNm || '');
+			$('#rsvSalesCd').val(row.ordrsNo || '');
+			$('#rsvClntPjtCd').val(row.clntPjt || '');
+			$('#rsvClntPjtNm').val(row.clntPjtNm || '');
+			if (clntNm) {
+				$('#rsvTripPlace').val(clntNm);
+			}
 		});
 	}
 

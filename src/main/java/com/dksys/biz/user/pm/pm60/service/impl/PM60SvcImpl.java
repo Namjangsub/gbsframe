@@ -99,6 +99,16 @@ public class PM60SvcImpl implements PM60Svc {
 	}
 
 	@Override
+	public int updateVndrAirReqNo(Map<String, String> paramMap) throws Exception {
+		String rsvNo = paramMap.get("rsvNo");
+		String rsvNos = paramMap.get("rsvNos");
+		if ((rsvNo == null || rsvNo.trim().isEmpty()) && (rsvNos == null || rsvNos.trim().isEmpty())) {
+			throw new RuntimeException("연계할 외주 작업계획 번호가 없습니다.");
+		}
+		return pm60Mapper.updateVndrAirReqNo(paramMap);
+	}
+
+	@Override
 	public List<Map<String, String>> selectRsvStatDaily(Map<String, String> paramMap) {
 		return pm60Mapper.selectRsvStatDaily(paramMap);
 	}

@@ -30,6 +30,7 @@ public interface PM60Svc {
 	int insertVndr(Map<String, String> paramMap) throws Exception;
 
 	int updateVndr(Map<String, String> paramMap) throws Exception;
+	int updateVndrAirReqNo(Map<String, String> paramMap) throws Exception;
 
 	int deleteVndr(Map<String, String> paramMap) throws Exception;
 
