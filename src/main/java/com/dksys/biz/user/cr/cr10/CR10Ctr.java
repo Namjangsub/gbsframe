@@ -467,4 +467,20 @@ public class CR10Ctr {
 		return "jsonView";
 	}
 
+	@PostMapping("/updateLgistCost")
+	public String updateLgistCost(@RequestBody List<Map<String, String>> paramList, ModelMap model) throws Exception {
+		try {
+			cr10Svc.updateLgistCost(paramList);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "포장비·물류비 수정이 완료되었습니다.");
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", "비용 수정 처리 중 오류가 발생했습니다: " + e.getMessage());
+		}
+		return "jsonView";
+	}
+
 }

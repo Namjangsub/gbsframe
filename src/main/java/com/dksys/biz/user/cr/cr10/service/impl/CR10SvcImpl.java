@@ -1315,14 +1315,53 @@ public class CR10SvcImpl implements CR10Svc {
         saveRow.put("overYn", anyOver ? "Y" : "N");
       }
       result += cr10Mapper.updateLgistCompl(saveRow);
+      syncSm22ChecklistForLgist(lgistNo, saveRow.get("lgistComplYn"), saveRow.get("userId"), saveRow.get("pgmId"));
     }
     return result;
+  }
+
+  private void syncSm22ChecklistForLgist(String lgistNo, String status, String userId, String pgmId) {
+    Map<String, String> qParam = new HashMap<String, String>();
+    qParam.put("lgistNo", lgistNo);
+    List<Map<String, Object>> targets = cr10Mapper.selectSm22SyncTargetsByLgistNo(qParam);
+    if (targets == null || targets.isEmpty()) {
+      return;
+    }
+    for (Map<String, Object> t : targets) {
+      String coCd = t.get("coCd") == null ? "" : String.valueOf(t.get("coCd")).trim();
+      String reqNo = t.get("reqNo") == null ? "" : String.valueOf(t.get("reqNo")).trim();
+      if (coCd.isEmpty() || reqNo.isEmpty()) {
+        continue;
+      }
+      long totCnt = toLongSafe(t.get("totCnt"));
+      long complCnt = toLongSafe(t.get("complCnt"));
+
+      String syncAction;
+      if (totCnt > 0L && complCnt >= totCnt) {
+        syncAction = "DELIVERED";
+      } else if (complCnt > 0L) {
+        syncAction = "SHIPPED";
+      } else {
+        if ("Y".equalsIgnoreCase(status)) {
+          continue;
+        }
+        syncAction = "CANCEL";
+      }
+
+      Map<String, String> syncParam = new HashMap<String, String>();
+      syncParam.put("coCd", coCd);
+      syncParam.put("reqNo", reqNo);
+      syncParam.put("syncAction", syncAction);
+      syncParam.put("userId", userId);
+      syncParam.put("pgmId", (pgmId == null || pgmId.trim().isEmpty()) ? "CR1001M01" : pgmId);
+      cr10Mapper.syncSm22ChecklistOnLgistCompl(syncParam);
+    }
   }
 
   private long parseNonNegativeLong(String raw, String label, String lgistNo) {
     String s = raw == null ? "" : raw.replace(",", "").trim();
     if (s.isEmpty()) {
-      return 0L;
+      throw new IllegalArgumentException(label + "를 반드시 입력해 주세요. (비용이 없는 경우 0 입력, 물류번호: " + lgistNo + ")");
     }
     try {
       long val = Long.parseLong(s);
@@ -1345,6 +1384,125 @@ public class CR10SvcImpl implements CR10Svc {
     } catch (NumberFormatException e) {
       return 0L;
     }
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public int updateLgistCost(List<Map<String, String>> paramList) throws Exception {
+    if (paramList == null || paramList.isEmpty()) {
+      throw new IllegalArgumentException("비용을 수정할 물류요청 항목이 없습니다.");
+    }
+
+    // Final Pre-Check 1: 물류담당자(SPECRTS03) 실시간 권한 검증
+    String allowedRaw = cr10Mapper.selectSpecrts03UserIds();
+    Set<String> allowedUsers = new HashSet<String>();
+    if (allowedRaw != null) {
+      for (String token : allowedRaw.replace(" ", "").split(",")) {
+        if (!token.trim().isEmpty()) {
+          allowedUsers.add(token.trim());
+        }
+      }
+    }
+
+    List<String> lgistNoList = new ArrayList<String>();
+    for (Map<String, String> item : paramList) {
+      String userId = item == null || item.get("userId") == null ? "" : item.get("userId").trim();
+      if (userId.isEmpty() || (!allowedUsers.isEmpty() && !allowedUsers.contains(userId))) {
+        throw new IllegalStateException("물류담당자만 포장비·물류비를 수정할 수 있습니다.");
+      }
+      String lgistNo = item.get("lgistNo") == null ? "" : item.get("lgistNo").trim();
+      if (lgistNo.isEmpty()) {
+        throw new IllegalArgumentException("물류번호가 누락된 항목이 있습니다.");
+      }
+      if (!lgistNoList.contains(lgistNo)) {
+        lgistNoList.add(lgistNo);
+      }
+    }
+
+    // Final Pre-Check 2: 대상 물류요청(배송완료 상태) 및 수주 목표/타 완료건 누적 실적 실시간 DB 재조회
+    Map<String, Object> budgetParam = new HashMap<String, Object>();
+    budgetParam.put("lgistNoList", lgistNoList);
+    List<Map<String, Object>> dbRows = cr10Mapper.selectLgistComplBudgetList(budgetParam);
+    Map<String, Map<String, Object>> dbMap = new HashMap<String, Map<String, Object>>();
+    for (Map<String, Object> r : dbRows) {
+      String key = r.get("lgistNo") == null ? "" : String.valueOf(r.get("lgistNo")).trim();
+      dbMap.put(key, r);
+    }
+
+    Map<String, Long> batchPackAdd = new HashMap<String, Long>();
+    Map<String, Long> batchLgistAdd = new HashMap<String, Long>();
+    List<Map<String, String>> prepared = new ArrayList<Map<String, String>>();
+
+    for (Map<String, String> raw : paramList) {
+      String lgistNo = raw.get("lgistNo").trim();
+      Map<String, Object> dbRow = dbMap.get(lgistNo);
+      if (dbRow == null) {
+        throw new IllegalStateException("물류요청서(" + lgistNo + ")가 존재하지 않거나 삭제되었습니다. 재조회 후 확인해 주세요.");
+      }
+      String currentYn = dbRow.get("lgistComplYn") == null ? "N" : String.valueOf(dbRow.get("lgistComplYn")).trim().toUpperCase();
+      if (!"Y".equals(currentYn)) {
+        throw new IllegalStateException("배송완료 처리된 물류요청서만 비용수정이 가능합니다. (" + lgistNo + ")");
+      }
+
+      long packAmt = parseNonNegativeLong(raw.get("packAmt"), "포장비", lgistNo);
+      long lgistAmt = parseNonNegativeLong(raw.get("lgistAmt"), "물류비", lgistNo);
+      String coCd = dbRow.get("coCd") == null ? "" : String.valueOf(dbRow.get("coCd"));
+      String ordrsNo = dbRow.get("ordrsNo") == null ? "" : String.valueOf(dbRow.get("ordrsNo"));
+      String orderKey = coCd + "|" + ordrsNo;
+
+      batchPackAdd.put(orderKey, (batchPackAdd.containsKey(orderKey) ? batchPackAdd.get(orderKey) : 0L) + packAmt);
+      batchLgistAdd.put(orderKey, (batchLgistAdd.containsKey(orderKey) ? batchLgistAdd.get(orderKey) : 0L) + lgistAmt);
+
+      Map<String, String> saveRow = new HashMap<String, String>(raw);
+      saveRow.put("lgistNo", lgistNo);
+      saveRow.put("packAmt", String.valueOf(packAmt));
+      saveRow.put("lgistAmt", String.valueOf(lgistAmt));
+      if (saveRow.get("pgmId") == null || saveRow.get("pgmId").trim().isEmpty()) {
+        saveRow.put("pgmId", "CR1001P01");
+      }
+      saveRow.put("_orderKey", orderKey);
+      prepared.add(saveRow);
+    }
+
+    // Final Pre-Check 3: 수주별 목표 대비 누적(타 완료건 + 금회 수정액) 초과 점검
+    int result = 0;
+    for (Map<String, String> saveRow : prepared) {
+      String lgistNo = saveRow.get("lgistNo");
+      Map<String, Object> dbRow = dbMap.get(lgistNo);
+      String ordrsNo = dbRow.get("ordrsNo") == null ? "" : String.valueOf(dbRow.get("ordrsNo"));
+      String orderKey = saveRow.get("_orderKey");
+
+      long trgtPack = toLongSafe(dbRow.get("trgtPackAmt"));
+      long trgtLgist = toLongSafe(dbRow.get("trgtLgistAmt"));
+      long trgtTot = toLongSafe(dbRow.get("trgtTotAmt"));
+      if (trgtTot <= 0L) {
+        trgtTot = trgtPack + trgtLgist;
+      }
+      long prevPack = toLongSafe(dbRow.get("prevPackAmt"));
+      long prevLgist = toLongSafe(dbRow.get("prevLgistAmt"));
+      long cumPack = prevPack + (batchPackAdd.containsKey(orderKey) ? batchPackAdd.get(orderKey) : 0L);
+      long cumLgist = prevLgist + (batchLgistAdd.containsKey(orderKey) ? batchLgistAdd.get(orderKey) : 0L);
+
+      boolean packOver = (trgtPack > 0L) && (cumPack > trgtPack);
+      boolean lgistOver = (trgtLgist > 0L) && (cumLgist > trgtLgist);
+      boolean totOver = (trgtTot > 0L) && ((cumPack + cumLgist) > trgtTot);
+      boolean anyOver = packOver || lgistOver || totOver;
+
+      String rmk = saveRow.get("lgistComplRmk") == null ? "" : saveRow.get("lgistComplRmk").trim();
+      if (anyOver && rmk.isEmpty()) {
+        List<String> overParts = new ArrayList<String>();
+        if (packOver) overParts.add("포장비 +" + String.format("%,d", (cumPack - trgtPack)) + "원");
+        if (lgistOver) overParts.add("물류비 +" + String.format("%,d", (cumLgist - trgtLgist)) + "원");
+        if (totOver) overParts.add("합계 +" + String.format("%,d", ((cumPack + cumLgist) - trgtTot)) + "원");
+        throw new IllegalArgumentException(
+            "수주(" + ordrsNo + ") / 물류번호(" + lgistNo + ")의 목표비용을 초과했습니다("
+            + String.join(", ", overParts) + "). 초과 사유를 반드시 입력해 주세요.");
+      }
+      saveRow.put("lgistComplRmk", rmk);
+      saveRow.put("overYn", anyOver ? "Y" : "N");
+      result += cr10Mapper.updateLgistCost(saveRow);
+    }
+    return result;
   }
 
   @Override

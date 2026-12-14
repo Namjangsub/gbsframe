@@ -27,7 +27,7 @@
 	<div class="contents no_bg" style="padding: 2px 10px 0 10px;">
 		<div class="contents_tit" style="padding: 4px 0;">
 			<div style="float: left;">
-				<span style="font-size: 12px; color: #555; margin-left: 4px;">행을 더블클릭하거나 선택 후 [상세보기] 버튼을 클릭하세요.</span>
+				<span id="sm22PickerGuide" style="font-size: 12px; color: #555; margin-left: 4px;">행을 더블클릭하거나 선택 후 [상세보기] 버튼을 클릭하세요.</span>
 			</div>
 			<div style="float: right;">
 				<span style="font-size: 12px; color: #333; margin-right: 4px;">총 <b id="pickerTotalCnt">0</b>건</span>
@@ -93,10 +93,23 @@
 	}
 
 	var pickerGrid = new ax5.ui.grid();
+	var isComplPick = (mode === "LGIST_COMPL");
 
 	function openPickedRow(row) {
 		if (!row) {
 			alert("상세 조회할 행을 선택해 주세요.");
+			return;
+		}
+		if (isComplPick) {
+			if (String(row.lgistComplYn || "N").toUpperCase() === "Y") {
+				alert("이미 배송완료 처리된 물류요청서입니다. (" + row.lgistNo + ")\n미완료 물류요청서를 선택해 주세요.");
+				return;
+			}
+			var cbSingle = modalStack.last() ? modalStack.last().callback : null;
+			if (typeof cbSingle === "function") {
+				// 선택 팝업을 유지한 채 2차 모달(openSecondModal)로 비용등록 팝업 오픈
+				cbSingle([row]);
+			}
 			return;
 		}
 		var cb = modalStack.last() ? modalStack.last().callback : null;
@@ -109,15 +122,37 @@
 	window.sm22PickerSelectRow = function() {
 		var sel = pickerGrid.getList("selected");
 		if (!sel || sel.length === 0) {
-			alert("상세 조회할 행을 선택해 주세요.");
+			alert(isComplPick ? "배송완료 처리할 물류요청서를 선택해 주세요." : "상세 조회할 행을 선택해 주세요.");
+			return;
+		}
+		if (isComplPick) {
+			for (var i = 0; i < sel.length; i++) {
+				if (String(sel[i].lgistComplYn || "N").toUpperCase() === "Y") {
+					alert("이미 배송완료 처리된 물류요청서가 포함되어 있습니다. (" + sel[i].lgistNo + ")\n미완료 물류요청서만 선택해 주세요.");
+					return;
+				}
+			}
+			var cb = modalStack.last() ? modalStack.last().callback : null;
+			if (typeof cb === "function") {
+				// 선택 팝업을 유지한 채 2차 모달(openSecondModal)로 비용등록 팝업 오픈
+				cb(sel);
+			}
 			return;
 		}
 		openPickedRow(sel[0]);
 	};
 
 	$(document).ready(function() {
-		var titlePrefix = mode === "ORDER" ? "발주 내역 선택" : (mode === "IN" ? "입고 내역 선택" : "물류요청 내역 선택");
+		var titlePrefix = mode === "ORDER"
+			? "발주 내역 선택"
+			: (mode === "IN"
+				? "입고 내역 선택"
+				: (isComplPick ? "배송완료 처리할 물류요청서 선택" : "물류요청 내역 선택"));
 		$pop.find("#sm22PickerTitle").text(titlePrefix);
+		if (isComplPick) {
+			$pop.find("#sm22PickerGuide").text("배송완료 처리할 미완료 물류요청서를 체크박스로 선택(다건 가능) 후 [배송완료 선택] 버튼을 클릭하세요.");
+			$pop.find("#sm22PickerOpenBtn").text("배송완료 선택");
+		}
 		$pop.find("#pickerReqNo").val(parentItem.reqNo || "");
 		$pop.find("#pickerSalesCd").val(parentItem.salesCd || "");
 		$pop.find("#pickerClntNm").val(parentItem.ordrsClntNm || "");
@@ -126,13 +161,13 @@
 		pickerGrid.setConfig({
 			showLineNumber: true,
 			lineNumberColumnWidth: 38,
-			showRowSelector: false,
-			multipleSelect: false,
+			showRowSelector: isComplPick,
+			multipleSelect: isComplPick,
 			sortable: true,
 			target: $pop.find('[data-ax5grid="sm22-picker-grid"]'),
 			header: {
 				align: "center",
-				selector: false
+				selector: isComplPick
 			},
 			body: {
 				onClick: function() {
@@ -149,7 +184,14 @@
 			list: rows,
 			page: { pageSize: rows.length }
 		});
-		if (rows.length > 0) {
+		if (isComplPick) {
+			// 미완료 물류요청서만 기본 체크 선택
+			for (var i = 0; i < rows.length; i++) {
+				if (String(rows[i].lgistComplYn || "N").toUpperCase() !== "Y") {
+					pickerGrid.select(i);
+				}
+			}
+		} else if (rows.length > 0) {
 			pickerGrid.select(0);
 		}
 	});

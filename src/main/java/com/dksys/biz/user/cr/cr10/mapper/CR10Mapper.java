@@ -84,6 +84,12 @@ public interface CR10Mapper {
 
   int updateLgistCompl(Map<String, String> param);
 
+  int updateLgistCost(Map<String, String> param);
+
+  List<Map<String, Object>> selectSm22SyncTargetsByLgistNo(Map<String, String> param);
+
+  int syncSm22ChecklistOnLgistCompl(Map<String, String> param);
+
   int deleteLgistPartDetailAll(Map<String, String> paramMap);
 
   List<Map<String, String>> selectLgistItemPartList(Map<String, String> paramMap);

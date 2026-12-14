@@ -2145,6 +2145,97 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		WHERE LGIST_NO = #{lgistNo}
 	</update>
 
+	<!-- 배송완료 상태 유지 + 포장비/물류비/초과사유 정산 수정 -->
+	<update id="updateLgistCost" parameterType="map">
+		UPDATE TB_CR11M01
+		SET PACK_AMT         = NVL(TO_NUMBER(NULLIF(REPLACE(TRIM(#{packAmt, jdbcType=VARCHAR}), ',', ''), '')), 0),
+		    LGIST_AMT        = NVL(TO_NUMBER(NULLIF(REPLACE(TRIM(#{lgistAmt, jdbcType=VARCHAR}), ',', ''), '')), 0),
+		    OVER_YN          = NVL(#{overYn, jdbcType=VARCHAR}, 'N'),
+		    LGIST_COMPL_RMK  = #{lgistComplRmk, jdbcType=VARCHAR},
+		    UDT_DTTM         = SYSDATE,
+		    UDT_ID           = #{userId},
+		    UDT_PGM          = #{pgmId}
+		WHERE LGIST_NO = #{lgistNo}
+		  AND LGIST_COMPL_YN = 'Y'
+	</update>
+
+	<!-- 물류요청서 완료/취소 시 SM22 체크리스트(TB_SM22M01) 자동 동기화 대상 조회 (물류요청서 번호 단위 키 사용) -->
+	<select id="selectSm22SyncTargetsByLgistNo" parameterType="Map" resultType="CamelMap">
+		SELECT M.CO_CD
+		     , M.LGIST_NO AS REQ_NO
+		     , 'LGIST' AS SRC_TYPE
+		     , 1 AS TOT_CNT
+		     , CASE WHEN NVL(M.LGIST_COMPL_YN, 'N') = 'Y' THEN 1 ELSE 0 END AS COMPL_CNT
+		  FROM TB_CR11M01 M
+		 WHERE M.LGIST_NO = #{lgistNo}
+	</select>
+
+	<!-- 물류요청서 배송완료/취소 -> SM22 체크리스트(TB_SM22M01) 상태/완료일/담당자 자동 동기화 -->
+	<update id="syncSm22ChecklistOnLgistCompl" parameterType="Map">
+		MERGE INTO TB_SM22M01 T
+		USING DUAL
+		   ON (T.CO_CD = #{coCd} AND T.REQ_NO = #{reqNo})
+		WHEN MATCHED THEN
+		    UPDATE SET
+		          T.LGIST_STS_CD = CASE
+		                               WHEN #{syncAction} = 'DELIVERED' THEN 'LGISTSTS05'
+		                               WHEN #{syncAction} = 'SHIPPED'   THEN
+		                                   CASE WHEN NVL(TRIM(T.LGIST_STS_CD), 'X') IN ('X', 'LGISTSTS01', 'LGISTSTS02', 'LGISTSTS03', 'LGISTSTS05')
+		                                        THEN 'LGISTSTS04'
+		                                        ELSE T.LGIST_STS_CD
+		                                   END
+		                               WHEN #{syncAction} = 'CANCEL'    THEN
+		                                   CASE WHEN T.LGIST_STS_CD = 'LGISTSTS05' THEN '' ELSE T.LGIST_STS_CD END
+		                               ELSE T.LGIST_STS_CD
+		                           END
+		        , T.SEND_DT      = CASE
+		                               WHEN #{syncAction} = 'SHIPPED' THEN NVL(NULLIF(TRIM(T.SEND_DT), ''), TO_CHAR(SYSDATE, 'YYYY-MM-DD'))
+		                               ELSE T.SEND_DT
+		                           END
+		        , T.DLVRY_DT     = CASE
+		                               WHEN #{syncAction} = 'DELIVERED' THEN NVL(NULLIF(TRIM(T.DLVRY_DT), ''), TO_CHAR(SYSDATE, 'YYYY-MM-DD'))
+		                               WHEN #{syncAction} IN ('CANCEL', 'SHIPPED') THEN
+		                                   CASE WHEN T.LGIST_STS_CD = 'LGISTSTS05' THEN '' ELSE T.DLVRY_DT END
+		                               ELSE T.DLVRY_DT
+		                           END
+		        , T.MNG_ID       = CASE
+		                               WHEN #{syncAction} IN ('DELIVERED', 'SHIPPED') THEN NVL(NULLIF(TRIM(T.MNG_ID), ''), #{userId, jdbcType=VARCHAR})
+		                               ELSE T.MNG_ID
+		                           END
+		        , T.VER_NO       = NVL(T.VER_NO, 0) + 1
+		        , T.UDT_ID       = #{userId, jdbcType=VARCHAR}
+		        , T.UDT_PGM      = #{pgmId, jdbcType=VARCHAR}
+		        , T.UDT_DTTM     = SYSDATE
+		WHEN NOT MATCHED THEN
+		    INSERT (
+		          CO_CD
+		        , REQ_NO
+		        , LGIST_STS_CD
+		        , SEND_DT
+		        , DLVRY_DT
+		        , MNG_ID
+		        , VER_NO
+		        , CREAT_ID
+		        , CREAT_PGM
+		        , CREAT_DTTM
+		    ) VALUES (
+		          #{coCd}
+		        , #{reqNo}
+		        , CASE
+		              WHEN #{syncAction} = 'DELIVERED' THEN 'LGISTSTS05'
+		              WHEN #{syncAction} = 'SHIPPED'   THEN 'LGISTSTS04'
+		              ELSE ''
+		          END
+		        , CASE WHEN #{syncAction} = 'SHIPPED'   THEN TO_CHAR(SYSDATE, 'YYYY-MM-DD') ELSE '' END
+		        , CASE WHEN #{syncAction} = 'DELIVERED' THEN TO_CHAR(SYSDATE, 'YYYY-MM-DD') ELSE '' END
+		        , CASE WHEN #{syncAction} IN ('DELIVERED', 'SHIPPED') THEN #{userId, jdbcType=VARCHAR} ELSE '' END
+		        , 1
+		        , #{userId, jdbcType=VARCHAR}
+		        , #{pgmId, jdbcType=VARCHAR}
+		        , SYSDATE
+		    )
+	</update>
+
 	<!-- 물류요청-발주요청 M:N 매핑 목록 조회 (TB_CR11D04 우선 + 기존 TB_CR11M01.REQ_NO Fallback) -->
 	<select id="selectLgistReqMapList" parameterType="Map" resultType="CamelMap">
 		SELECT R.LGIST_NO

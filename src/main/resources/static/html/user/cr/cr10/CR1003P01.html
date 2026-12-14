@@ -147,8 +147,8 @@
 	</div>
 
 	<div class="cr10-compl-guide">
-		<div>• 배송완료 시점의 <b>포장비·물류비</b>를 입력하면 수주 부대비용(<code>TB_CR02D02</code> 목표구매원가 → 견적예상재료비 → 수주가) 대비 기완료 누적 실적과 합산하여 초과 여부를 자동 점검합니다.</div>
-		<div>• <b>개별 항목(포장비/물류비) 또는 합계</b>가 목표를 초과하는 경우 <b>초과 사유(완료 비고)를 필수 입력</b>해야 완료 처리할 수 있습니다. (수주 부대비용 목표가 0원인 항목은 <b>목표 미설정</b>으로 분류)</div>
+		<div>• 배송완료 시 <b>포장비·물류비는 필수 입력</b>입니다. (비용이 없는 경우에도 <b>0</b>을 직접 입력해 주세요.)</div>
+		<div>• 입력한 비용은 수주 부대비용(<code>TB_CR02D02</code> 목표구매원가 → 견적예상재료비 → 수주가) 대비 기완료 누적 실적과 합산하여 초과 여부를 자동 점검하며, <b>개별 또는 합계 초과 시 초과 사유(완료 비고) 필수 입력</b> 후 처리됩니다.</div>
 	</div>
 
 	<div class="cr10-summary-bar">
@@ -177,9 +177,15 @@
 	var $pop = $("#cr10ComplPop");
 	var paramObj = (modalStack.last() && modalStack.last().paramObj) ? modalStack.last().paramObj : {};
 	var inputRows = Array.isArray(paramObj.rows) ? paramObj.rows : [];
-	var apiUrl = paramObj.apiUrl || "/user/cr/cr10/updateLgistCompl";
+	var isEditCostMode = String(paramObj.mode || "").toUpperCase() === "EDIT_COST";
+	var apiUrl = paramObj.apiUrl || (isEditCostMode ? "/user/cr/cr10/updateLgistCost" : "/user/cr/cr10/updateLgistCompl");
 	var reqUserId = paramObj.userId || (typeof jwt !== "undefined" ? jwt.userId : "");
 	var reqPgmId = paramObj.pgmId || "CR1001M01";
+
+	if (isEditCostMode) {
+		$pop.find(".tit_contents .tit").text("포장비·물류비 정산 수정 (배송완료 건)");
+		$pop.find("#cr10ComplSaveBtn").text("비용 수정 저장");
+	}
 
 	var budgetItems = [];
 	var isSubmitting = false;
@@ -245,14 +251,19 @@
 			budgetItems = [];
 			var missingNos = [];
 			var alreadyComplNos = [];
+			var notComplNos = [];
 			lgistNoList.forEach(function(no) {
 				var row = dbMap[no];
 				if (!row) {
 					missingNos.push(no);
 					return;
 				}
-				if (String(row.lgistComplYn || "N").toUpperCase() === "Y") {
+				var isCompl = String(row.lgistComplYn || "N").toUpperCase() === "Y";
+				if (!isEditCostMode && isCompl) {
 					alreadyComplNos.push(no);
+				}
+				if (isEditCostMode && !isCompl) {
+					notComplNos.push(no);
 				}
 				budgetItems.push(row);
 			});
@@ -264,6 +275,11 @@
 			}
 			if (alreadyComplNos.length > 0) {
 				alert("이미 배송완료 처리된 물류요청서가 포함되어 있습니다: " + alreadyComplNos.join(", ") + "\n목록을 재조회 후 다시 시도해 주세요.");
+				modalStack.close();
+				return;
+			}
+			if (notComplNos.length > 0) {
+				alert("배송완료 처리되지 않은 물류요청서는 비용수정을 할 수 없습니다: " + notComplNos.join(", "));
 				modalStack.close();
 				return;
 			}
@@ -284,6 +300,9 @@
 			var salesCdList = escHtml(item.salesCdList || "-");
 			var initPack = parseAmt(item.packAmt);
 			var initLgist = parseAmt(item.lgistAmt);
+			var initPackStr = isEditCostMode ? fmtAmt(initPack) : "";
+			var initLgistStr = isEditCostMode ? fmtAmt(initLgist) : "";
+			var initCurTotStr = isEditCostMode ? fmtAmt(initPack + initLgist) : "0";
 			var initRmk = escHtml(item.lgistComplRmk || "");
 
 			html.push('<div class="cr10-compl-card" data-idx="' + idx + '" data-lgist-no="' + lgistNo + '">');
@@ -310,12 +329,12 @@
 			html.push('          <col width="22%">');
 			html.push('        </colgroup>');
 			html.push('        <tr>');
-			html.push('          <th>포장비 (원)</th>');
-			html.push('          <td><input type="text" class="form-control input-sm js-pack-amt" data-idx="' + idx + '" value="' + (initPack > 0 ? fmtAmt(initPack) : '0') + '" maxlength="15" style="text-align:right;" placeholder="0"></td>');
-			html.push('          <th>물류비 (원)</th>');
-			html.push('          <td><input type="text" class="form-control input-sm js-lgist-amt" data-idx="' + idx + '" value="' + (initLgist > 0 ? fmtAmt(initLgist) : '0') + '" maxlength="15" style="text-align:right;" placeholder="0"></td>');
+			html.push('          <th class="hit">포장비 (원)</th>');
+			html.push('          <td><input type="text" class="form-control input-sm js-pack-amt" data-idx="' + idx + '" value="' + initPackStr + '" maxlength="15" style="text-align:right;" placeholder="필수 입력 (0원 시 0)"></td>');
+			html.push('          <th class="hit">물류비 (원)</th>');
+			html.push('          <td><input type="text" class="form-control input-sm js-lgist-amt" data-idx="' + idx + '" value="' + initLgistStr + '" maxlength="15" style="text-align:right;" placeholder="필수 입력 (0원 시 0)"></td>');
 			html.push('          <th>금회 합계</th>');
-			html.push('          <td><input type="text" class="form-control input-sm js-cur-tot" readonly style="text-align:right; background:#fafafa; font-weight:700;" value="' + fmtAmt(initPack + initLgist) + '"></td>');
+			html.push('          <td><input type="text" class="form-control input-sm js-cur-tot" readonly style="text-align:right; background:#fafafa; font-weight:700;" value="' + initCurTotStr + '"></td>');
 			html.push('        </tr>');
 			html.push('        <tr>');
 			html.push('          <th>완료 비고 <span class="cr10-req-star js-req-star">*</span></th>');
@@ -388,6 +407,9 @@
 		$pop.find("#cr10ComplCardList").html(html.join(""));
 		$pop.find("#complTotalCnt").text(budgetItems.length);
 		bindCardEvents();
+		if (!isEditCostMode) {
+			$pop.find(".js-pack-amt").first().focus();
+		}
 	}
 
 	function bindCardEvents() {
@@ -400,8 +422,12 @@
 			$(this).val(formatted);
 			recalcAll();
 		}).on("change", function() {
-			var n = parseAmt($(this).val());
-			$(this).val(fmtAmt(n));
+			var raw = $.trim($(this).val()).replace(/,/g, "");
+			if (raw === "") {
+				$(this).val("");
+			} else {
+				$(this).val(fmtAmt(parseAmt(raw)));
+			}
 			recalcAll();
 		});
 
@@ -551,19 +577,29 @@
 
 			var rawPack = $.trim($pack.val()).replace(/,/g, "");
 			var rawLgist = $.trim($lgist.val()).replace(/,/g, "");
-			if (rawPack && !/^\d+$/.test(rawPack)) {
+			if (rawPack === "") {
+				alert("물류번호(" + item.lgistNo + ")의 포장비를 입력해 주세요.\n(포장비가 없는 경우에도 0을 입력해야 합니다.)");
+				$pack.focus();
+				return;
+			}
+			if (!/^\d+$/.test(rawPack)) {
 				alert("포장비는 0 이상의 숫자만 입력해 주세요. (" + item.lgistNo + ")");
 				$pack.focus();
 				return;
 			}
-			if (rawLgist && !/^\d+$/.test(rawLgist)) {
+			if (rawLgist === "") {
+				alert("물류번호(" + item.lgistNo + ")의 물류비를 입력해 주세요.\n(물류비가 없는 경우에도 0을 입력해야 합니다.)");
+				$lgist.focus();
+				return;
+			}
+			if (!/^\d+$/.test(rawLgist)) {
 				alert("물류비는 0 이상의 숫자만 입력해 주세요. (" + item.lgistNo + ")");
 				$lgist.focus();
 				return;
 			}
 
-			var packAmt = rawPack ? parseInt(rawPack, 10) : 0;
-			var lgistAmt = rawLgist ? parseInt(rawLgist, 10) : 0;
+			var packAmt = parseInt(rawPack, 10);
+			var lgistAmt = parseInt(rawLgist, 10);
 			var rmk = $.trim($rmk.val());
 			var isOver = !!$card.data("isOver");
 
@@ -587,9 +623,13 @@
 			});
 		}
 
-		var confirmMsg = payload.length + "건의 물류요청서를 배송완료 처리하시겠습니까?";
+		var confirmMsg = isEditCostMode
+			? (payload.length + "건의 포장비·물류비를 수정 저장하시겠습니까?")
+			: (payload.length + "건의 물류요청서를 배송완료 처리하시겠습니까?");
 		if (overCount > 0) {
-			confirmMsg = "목표비용 초과 건이 " + overCount + "건 포함되어 있습니다.\n입력한 초과 사유로 배송완료 처리하시겠습니까?";
+			confirmMsg = isEditCostMode
+				? ("목표비용 초과 건이 " + overCount + "건 포함되어 있습니다.\n입력한 초과 사유로 비용을 수정 저장하시겠습니까?")
+				: ("목표비용 초과 건이 " + overCount + "건 포함되어 있습니다.\n입력한 초과 사유로 배송완료 처리하시겠습니까?");
 		}
 		if (!confirm(confirmMsg)) return;
 

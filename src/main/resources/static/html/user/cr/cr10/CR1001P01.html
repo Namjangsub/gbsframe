@@ -541,6 +541,9 @@
 		<!-- <button type="button" id="fileUpBtn" form="popForm" onclick="fileUpload($(this.form));" authChk>첨부파일저장</button> -->
 		<button type="button" id="fileUpBtn" onclick="$('#coCd_hidden').val($('#coCd').val()); fileUpload($('#popForm'));" authChk>첨부파일저장</button>
 		<button type="button" id="actionBtn" authChk>등록</button>
+		<button type="button" id="btnPopLgistCompl" class="js-lgist-cost-btn" style="display:none; width:auto; padding:0 14px; background:#337ab7; color:#fff;" onclick="openPopLgistComplModal();"><i class="fas fa-shipping-fast"></i> 배송완료/비용등록</button>
+		<button type="button" id="btnPopLgistCostEdit" class="js-lgist-cost-btn" style="display:none; width:auto; padding:0 14px; background:#5bc0de; color:#fff;" onclick="openPopLgistCostEditModal();"><i class="fas fa-won-sign"></i> 비용수정</button>
+		<button type="button" id="btnPopLgistComplCancel" class="js-lgist-cost-btn" style="display:none; width:auto; padding:0 14px; background:#d9534f; color:#fff;" onclick="cancelPopLgistCompl();"><i class="fas fa-undo"></i> 완료취소</button>
 		<button type="button" id="printBtn" onclick="setReportPopup();" style="display:none;"><i class="fas fa-print"></i> 출력</button>
 		<button type="button" class="close_btn"
 			onclick="modalStack.close();">닫기</button>
@@ -557,6 +560,7 @@
 	var grid_onDataChanged = true;
 	var linkedReqList = [];
 	var pendingAutoSelectSalesCds = [];
+	var popSpecrts03Raw = null;
 
 	// key: workRptNoSeq(또는 data-idx), value: { file: File, meta: {...} }
 	window.tripImageStore = window.tripImageStore || new Map();
@@ -1355,6 +1359,10 @@
 // 		console.log(actionType);
 
 		if (actionType == "C") {
+			lgistComplYn = "N";
+			appStatus = "N";
+			lgistNo = "";
+			fileTrgtKey = "";
 			$("#staPlace").val(modalStack.last().paramObj.staPlace);
 			$("#arvlPlace").val(modalStack.last().paramObj.ordrsClntNm);
 			$("#staAddr").val(modalStack.last().paramObj.coAddr);
@@ -1648,6 +1656,8 @@
 			}
 
 			loadFormData("#popForm", data.result, function(res){
+				lgistComplYn = res.lgistComplYn;
+				appStatus = res.appStatus;
 				renderLinkedReqChips();
 				// 배송완료 포장비/물류비 및 목표초과 배지 표시
 				var packVal = Number(res.packAmt || 0);
@@ -1684,6 +1694,7 @@
 				if (appStatus == "Y") {
 					setDisplayLock();
 			    }
+				updateLgistCostActionButtons();
 
 				// 품목내용 크기 자동조절
 				txtareaHeightResize($('#prdlstCont'));
@@ -2399,6 +2410,8 @@
 		$popup.find('[data-ax5grid="salescd-grid"]').addClass("locked-grid");
 		$('#addReqNoBtn').prop('disabled', true).hide();
 		$('#reqNoChipList .cr10-req-chip-del').hide();
+		// 결재 잠금 상태에서도 물류담당자(SPECRTS03)의 배송완료/비용처리 버튼은 제어 유지
+		updateLgistCostActionButtons();
 	}
 
 	function setDisplayAppendLock(){
@@ -2418,6 +2431,145 @@
 		// locked-grid: row selector(체크박스) 클릭으로 useYn이 바뀌는 것 방지
 		$(document).find('.popup_area').first().find('[data-ax5grid="salescd-grid"]').addClass("locked-grid");
 		applyBomLockState();
+		updateLgistCostActionButtons();
+	}
+
+	// 물류담당자(SPECRTS03) 여부 확인 및 팝업 내 배송완료/비용처리 버튼 상태 갱신
+	function isPopLgistCostManager() {
+		if (popSpecrts03Raw === null) {
+			popSpecrts03Raw = "";
+			try {
+				postAjaxSync("/admin/cm/cm05/selectChildCodeList", { "codeId": "SPECRTS03" }, null, function(data) {
+					if (data && data.childCodeList && data.childCodeList[0]) {
+						popSpecrts03Raw = data.childCodeList[0].codeEtc || "";
+					}
+				});
+			} catch (e) {
+				popSpecrts03Raw = "";
+			}
+		}
+		if (!popSpecrts03Raw || typeof jwt === "undefined" || !jwt.userId) return false;
+		var users = popSpecrts03Raw.replace(/\s+/g, "").split(",");
+		return users.indexOf(jwt.userId) !== -1;
+	}
+
+	function updateLgistCostActionButtons() {
+		var curLgistNo = $.trim($("#lgistNo").val() || lgistNo || "");
+		var canManage = (actionType === "U") && !!curLgistNo && isPopLgistCostManager();
+		var $btnCompl = $("#btnPopLgistCompl");
+		var $btnEdit = $("#btnPopLgistCostEdit");
+		var $btnCancel = $("#btnPopLgistComplCancel");
+
+		if (!canManage) {
+			$btnCompl.hide();
+			$btnEdit.hide();
+			$btnCancel.hide();
+			return;
+		}
+		if (String(lgistComplYn || "N").toUpperCase() === "Y") {
+			$btnCompl.hide();
+			$btnEdit.prop("disabled", false).css("pointer-events", "").show();
+			$btnCancel.prop("disabled", false).css("pointer-events", "").show();
+		} else {
+			$btnCompl.prop("disabled", false).css("pointer-events", "").show();
+			$btnEdit.hide();
+			$btnCancel.hide();
+		}
+	}
+
+	function refreshParentAfterPopCostChange() {
+		try {
+			var curModal = (typeof modalStack !== "undefined" && modalStack.last) ? modalStack.last() : null;
+			if (curModal && typeof curModal.callback === "function") {
+				curModal.callback();
+			} else if (typeof gridView !== "undefined" && gridView && typeof gridView.setData === "function") {
+				gridView.setData(0);
+			}
+		} catch (e) {
+			// 부모 목록 갱신 실패 시 팝업 자체 갱신은 유지
+		}
+	}
+
+	function openPopLgistComplModal() {
+		if (!isPopLgistCostManager()) {
+			customAlert("물류담당자만 배송완료 및 비용등록을 처리할 수 있습니다.");
+			return;
+		}
+		var curLgistNo = $.trim($("#lgistNo").val() || lgistNo || "");
+		if (!curLgistNo) {
+			customAlert("저장된 물류요청서만 배송완료 및 비용등록이 가능합니다.");
+			return;
+		}
+		if (String(lgistComplYn || "N").toUpperCase() === "Y") {
+			customAlert("이미 배송완료 처리된 물류요청서입니다. [비용수정] 버튼을 이용해 주세요.");
+			return;
+		}
+		var openFn = (typeof openAutoModal === "function") ? openAutoModal : openSecondModal;
+		openFn("/static/html/user/cr/cr10/CR1003P01.html", 1080, 620, "배송완료 및 비용등록", {
+			mode: "COMPLETE",
+			rows: [{ lgistNo: curLgistNo }],
+			userId: jwt.userId,
+			pgmId: "CR1001P01",
+			apiUrl: "/user/cr/cr10/updateLgistCompl"
+		}, function() {
+			selectLgistMastInfo();
+			refreshParentAfterPopCostChange();
+		});
+	}
+
+	function openPopLgistCostEditModal() {
+		if (!isPopLgistCostManager()) {
+			customAlert("물류담당자만 포장비·물류비를 수정할 수 있습니다.");
+			return;
+		}
+		var curLgistNo = $.trim($("#lgistNo").val() || lgistNo || "");
+		if (!curLgistNo) {
+			customAlert("물류번호가 존재하지 않습니다.");
+			return;
+		}
+		if (String(lgistComplYn || "N").toUpperCase() !== "Y") {
+			customAlert("배송완료 처리된 물류요청서만 비용수정이 가능합니다.");
+			return;
+		}
+		var openFn = (typeof openAutoModal === "function") ? openAutoModal : openSecondModal;
+		openFn("/static/html/user/cr/cr10/CR1003P01.html", 1080, 620, "포장비·물류비 정산 수정", {
+			mode: "EDIT_COST",
+			rows: [{ lgistNo: curLgistNo }],
+			userId: jwt.userId,
+			pgmId: "CR1001P01",
+			apiUrl: "/user/cr/cr10/updateLgistCost"
+		}, function() {
+			selectLgistMastInfo();
+			refreshParentAfterPopCostChange();
+		});
+	}
+
+	function cancelPopLgistCompl() {
+		if (!isPopLgistCostManager()) {
+			customAlert("물류담당자만 완료취소 처리를 할 수 있습니다.");
+			return;
+		}
+		var curLgistNo = $.trim($("#lgistNo").val() || lgistNo || "");
+		if (!curLgistNo) return;
+		if (String(lgistComplYn || "N").toUpperCase() !== "Y") {
+			customAlert("배송완료 처리되지 않은 항목입니다.");
+			return;
+		}
+		if (!confirm("물류요청서(" + curLgistNo + ")를 완료취소 처리하시겠습니까?\n(등록된 포장비·물류비 실적도 함께 초기화됩니다.)")) {
+			return;
+		}
+		postAjax("/user/cr/cr10/updateLgistCompl", [{
+			lgistNo: curLgistNo,
+			lgistComplYn: "N",
+			userId: jwt.userId,
+			pgmId: "CR1001P01"
+		}], null, function(data) {
+			alert((data && data.resultMessage) ? data.resultMessage : "처리 중 오류가 발생했습니다.");
+			if (data && data.resultCode == 200) {
+				selectLgistMastInfo();
+				refreshParentAfterPopCostChange();
+			}
+		});
 	}
 
 	//  업체명 검색 //

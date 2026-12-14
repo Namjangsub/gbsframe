@@ -173,6 +173,22 @@ public class SM22SvcImpl implements SM22Svc {
                         "다른 사용자가 먼저 상태를 변경하였습니다. 화면을 재조회한 뒤 다시 저장해 주세요. (요청번호: " + reqNo + ")");
             }
 
+            // Final Pre-Check 4: 물류요청서 배송완료(LGIST_COMPL_YN = 'Y') 건은 물류상태/포장일자/발송일자/배송완료일 변경 차단
+            if ("Y".equalsIgnoreCase(trimToEmpty(qmRow.get("lgistComplYn")))) {
+                String dbStsCd = (existingChk != null) ? trimToEmpty(existingChk.get("lgistStsCd")) : "LGISTSTS05";
+                String dbPackDt = (existingChk != null) ? trimToEmpty(existingChk.get("packDt")) : trimToEmpty(qmRow.get("legacyPackDt"));
+                String dbSendDt = (existingChk != null) ? trimToEmpty(existingChk.get("sendDt")) : trimToEmpty(qmRow.get("legacySendDt"));
+                String dbDlvryDt = (existingChk != null) ? trimToEmpty(existingChk.get("dlvryDt")) : trimToEmpty(qmRow.get("lgistComplDt"));
+
+                if (!dbStsCd.equals(lgistStsCd)
+                        || !dbPackDt.equals(packDt)
+                        || !dbSendDt.equals(sendDt)
+                        || !dbDlvryDt.equals(dlvryDt)) {
+                    throw new IllegalStateException(
+                            "물류요청서(" + reqNo + ")는 배송완료 처리되어 물류상태·포장일자·발송일자·배송완료일자를 변경할 수 없습니다. 완료취소 후 변경해 주세요.");
+                }
+            }
+
             Map<String, Object> saveParam = new HashMap<String, Object>();
             saveParam.put("coCd", coCd);
             saveParam.put("reqNo", reqNo);

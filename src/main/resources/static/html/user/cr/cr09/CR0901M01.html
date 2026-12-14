@@ -164,7 +164,7 @@
                     <a class="btn btn-default btn-sm" onclick="excelDown();">
                         <i class="fas fa-file-excel"></i>엑셀다운로드
                     </a>
-                    <a class="btn btn-primary btn-sm" onclick="onDBLClickRow();" authchk>
+                    <a class="btn btn-primary btn-sm" onclick="openNewLgistModal();" authchk title="선택한 항목으로 신규 물류요청서 작성 (기존 물류 조회/수정은 행 더블클릭)">
                         <i class="fas fa-edit"></i>물류요청작성
                     </a>
                     <a class="btn btn-primary btn-sm" onclick="updateLgistCompl('Y');" authchk>
@@ -348,6 +348,45 @@
 		gridView.initView().setData(0);
 	});
 
+	// 상단 [물류요청작성] 버튼: 기존 묶음/완료 이력이 있어도 선택한 항목 단독으로 별도 신규 물류요청서(분할/추가 출하) 작성 허용
+	function openNewLgistModal() {
+		var selList = gridView.target.getList("selected") || [];
+		if (selList.length === 0) {
+			customAlert("처리할 항목을 선택해주세요.");
+			return;
+		}
+		var item = selList[0];
+		if (!item || !item.salesCd) {
+			customAlert("Sales Code 정보가 없어 물류요청서를 작성할 수 없습니다.");
+			return;
+		}
+		var confirmMsg = item.lgistNo
+			? "이미 물류요청서(" + item.lgistNo + ")가 연결된 항목입니다.\n선택한 항목(" + (item.reqNo || item.salesCd) + ")만으로 별도 신규 물류요청서(분할/추가 출하)를 작성하시겠습니까?\n\n※ 기존 물류요청서 조회/수정은 해당 행을 더블클릭하세요."
+			: "물류요청서 신규 작성 하시겠습니까?";
+		if (!confirm(confirmMsg)) {
+			return false;
+		}
+		var paramObj = $.extend({}, item, {
+			actionType: "C",
+			lgistNo: "",
+			fileTrgtKey: "",
+			reqId: jwt.userId,
+			reqIdNm: jwt.userNm,
+			reqList: item.reqNo ? [{
+				reqNo: item.reqNo,
+				coCd: item.coCd || "",
+				ordrsNo: item.ordrsNo || "",
+				salesCd: item.salesCd || "",
+				clntCd: item.ordrsClntCd || "",
+				clntNm: item.ordrsClntNm || "",
+				partNm: ""
+			}] : []
+		});
+		openModal("/static/html/user/cr/cr10/CR1001P01.html", 1900, 880, "물류진행요청", paramObj, function() {
+			gridView.setData(0);
+		});
+	}
+
 	function onDBLClickRow(item, key) {
 		if(!item){
 			const selList = gridView.target.getList("selected");
@@ -367,8 +406,8 @@
 // 			openModal("/static/html/user/cr/cr02/CR0202P01.html", 1400, 880, "수주내역 조회", paramObj);
 		} else {
 			if (item.salesCd) {
-				// 더블클릭 시 물류진행요청 팝업
-				var paramObj = item;
+				// 더블클릭 시 물류진행요청 팝업 (원본 그리드 행 변이 방지 복사)
+				var paramObj = $.extend({}, item);
 				paramObj.reqId = jwt.userId;
 				paramObj.reqIdNm = jwt.userNm;
 
@@ -380,7 +419,8 @@
 						return false;
 					}
 					paramObj.actionType = "C";
-
+					paramObj.lgistNo = "";
+					paramObj.fileTrgtKey = "";
 				}
 
 				openModal("/static/html/user/cr/cr10/CR1001P01.html", 1900, 880, "물류진행요청", paramObj, function() {

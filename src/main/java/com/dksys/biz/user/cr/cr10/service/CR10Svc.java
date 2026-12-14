@@ -50,6 +50,8 @@ public interface CR10Svc {
   
   int updateLgistCompl(List<Map<String, String>> paramList) throws Exception;
 
+  int updateLgistCost(List<Map<String, String>> paramList) throws Exception;
+
   List<Map<String, String>> selectLgistItemPartList(Map<String, String> paramMap);
 
   List<Map<String, String>> selectLgistReqMapList(Map<String, String> paramMap);

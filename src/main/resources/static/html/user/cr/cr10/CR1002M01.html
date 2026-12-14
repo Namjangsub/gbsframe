@@ -246,7 +246,11 @@
 							<span style="font-size:13px; font-weight:bold;">선택 수주 물류요청서별 비용 실적</span>
 							<span id="selectedOrdrsLabel" style="margin-left:8px; font-size:12px; color:#1f3a60;"></span>
 						</div>
-						<div style="float:right; font-size:11px; color:#666;">※ 행 더블클릭 시 물류요청서 상세 팝업 열기</div>
+						<div style="float:right; display:flex; align-items:center; gap:4px;">
+							<a class="btn btn-primary btn-xs" id="btnCr1002Compl" style="display:none;" onclick="handleCr1002LgistCompl('Y');"><i class="fas fa-shipping-fast"></i> 배송완료</a>
+							<a class="btn btn-default btn-xs" id="btnCr1002CostEdit" style="display:none;" onclick="handleCr1002LgistCostEdit();"><i class="fas fa-won-sign"></i> 비용수정</a>
+							<a class="btn btn-danger btn-xs" id="btnCr1002Cancel" style="display:none;" onclick="handleCr1002LgistCompl('N');"><i class="fas fa-undo"></i> 완료취소</a>
+						</div>
 					</div>
 					<div class="ax5_grid" data-ax5grid="cr1002-lgist-grid" data-ax5grid-config="{}" style="height: 220px; width: 100%;"></div>
 				</div>
@@ -267,6 +271,17 @@
 
 <script type="text/javascript">
 var selectedOrdrsRow = null;
+var SPECRTS03 = "";
+postAjaxSync("/admin/cm/cm05/selectChildCodeList", { "codeId": "SPECRTS03" }, null, function(data) {
+	if (data && data.childCodeList && data.childCodeList[0]) {
+		SPECRTS03 = data.childCodeList[0].codeEtc || "";
+	}
+});
+
+function isCr1002CostManager() {
+	if (!SPECRTS03 || typeof jwt === "undefined" || !jwt.userId) return false;
+	return SPECRTS03.replace(/\s+/g, "").split(",").indexOf(jwt.userId) !== -1;
+}
 
 function fmtNum(v) {
 	var n = Number(v);
@@ -409,12 +424,15 @@ var lgistDetailGrid = {
 	initView: function() {
 		this.target = new ax5.ui.grid();
 		this.target.setConfig({
-			showRowSelector: false,
-			multipleSelect: false,
+			showRowSelector: true,
+			multipleSelect: true,
 			sortable: true,
 			target: $('[data-ax5grid="cr1002-lgist-grid"]'),
-			header: { align: "center", selector: false },
+			header: { align: "center", selector: true },
 			body: {
+				onClick: function() {
+					this.self.select(this.dindex);
+				},
 				onDBLClick: function() {
 					openLgistPopup(this.item);
 				}
@@ -536,6 +554,88 @@ function openLgistPopup(item) {
 	});
 }
 
+function handleCr1002LgistCompl(status) {
+	if (!isCr1002CostManager()) {
+		alert("물류담당자만 배송완료/완료취소 처리를 할 수 있습니다.");
+		return;
+	}
+	var selList = lgistDetailGrid.target.getList("selected") || [];
+	if (selList.length === 0) {
+		alert("처리할 물류요청서를 선택해 주세요.");
+		return;
+	}
+	for (var i = 0; i < selList.length; i++) {
+		if (!selList[i].lgistNo) {
+			alert("물류번호가 없는 항목이 포함되어 있습니다.");
+			return;
+		}
+		if (status === "Y" && selList[i].lgistComplYn === "Y") {
+			alert("이미 배송완료 처리된 물류요청서가 포함되어 있습니다. (" + selList[i].lgistNo + ")");
+			return;
+		}
+		if (status === "N" && selList[i].lgistComplYn !== "Y") {
+			alert("배송완료 처리되지 않은 물류요청서가 포함되어 있습니다. (" + selList[i].lgistNo + ")");
+			return;
+		}
+	}
+	if (status === "Y") {
+		openModal("/static/html/user/cr/cr10/CR1003P01.html", 1080, 650, "배송완료 및 비용등록", {
+			mode: "COMPLETE",
+			rows: selList,
+			userId: jwt.userId,
+			pgmId: "CR1002M01",
+			apiUrl: "/user/cr/cr10/updateLgistCompl"
+		}, function() {
+			summaryGrid.setData();
+		});
+		return;
+	}
+	if (!confirm(selList.length + "건의 물류요청서를 완료취소 처리하시겠습니까?\n(등록된 포장비·물류비 실적도 함께 초기화됩니다.)")) {
+		return;
+	}
+	var payload = selList.map(function(item) {
+		return {
+			lgistNo: item.lgistNo,
+			lgistComplYn: "N",
+			userId: jwt.userId,
+			pgmId: "CR1002M01"
+		};
+	});
+	postAjax("/user/cr/cr10/updateLgistCompl", payload, null, function(data) {
+		alert((data && data.resultMessage) ? data.resultMessage : "처리 중 오류가 발생했습니다.");
+		if (data && data.resultCode == 200) {
+			summaryGrid.setData();
+		}
+	});
+}
+
+function handleCr1002LgistCostEdit() {
+	if (!isCr1002CostManager()) {
+		alert("물류담당자만 포장비·물류비를 수정할 수 있습니다.");
+		return;
+	}
+	var selList = lgistDetailGrid.target.getList("selected") || [];
+	if (selList.length === 0) {
+		alert("비용을 수정할 배송완료 물류요청서를 선택해 주세요.");
+		return;
+	}
+	for (var i = 0; i < selList.length; i++) {
+		if (selList[i].lgistComplYn !== "Y") {
+			alert("배송완료 처리된 물류요청서만 비용수정이 가능합니다. (" + selList[i].lgistNo + ")");
+			return;
+		}
+	}
+	openModal("/static/html/user/cr/cr10/CR1003P01.html", 1080, 650, "포장비·물류비 정산 수정", {
+		mode: "EDIT_COST",
+		rows: selList,
+		userId: jwt.userId,
+		pgmId: "CR1002M01",
+		apiUrl: "/user/cr/cr10/updateLgistCost"
+	}, function() {
+		summaryGrid.setData();
+	});
+}
+
 function exportSummaryExcel() {
 	var todayStr = moment(new Date()).format("YYYYMMDD");
 	summaryGrid.target.exportExcel("수주별_물류포장비_목표실적현황_" + todayStr + ".xls");
@@ -652,6 +752,10 @@ $(document).ready(function() {
 	$(window).on("resize", function() {
 		resizeGrids();
 	});
+
+	if (isCr1002CostManager()) {
+		$("#btnCr1002Compl, #btnCr1002CostEdit, #btnCr1002Cancel").show();
+	}
 
 	summaryGrid.setData();
 });
