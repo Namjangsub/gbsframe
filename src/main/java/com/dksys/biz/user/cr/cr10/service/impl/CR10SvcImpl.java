@@ -5,8 +5,11 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -56,7 +59,59 @@ public class CR10SvcImpl implements CR10Svc {
 
   @Override
   public List<Map<String, String>> selectSelesCdList(Map<String, String> paramMap) {
-    return cr10Mapper.selectSelesCdList(paramMap);
+    Map<String, Object> queryParam = new HashMap<String, Object>();
+    if (paramMap != null) {
+      queryParam.putAll(paramMap);
+      String extraRaw = paramMap.get("extraSalesCds");
+      if (extraRaw != null && !extraRaw.trim().isEmpty()) {
+        List<String> extraList = new ArrayList<String>();
+        for (String token : extraRaw.split(",")) {
+          String s = token.trim();
+          if (!s.isEmpty() && !extraList.contains(s)) {
+            extraList.add(s);
+          }
+        }
+        if (!extraList.isEmpty()) {
+          queryParam.put("extraSalesCdList", extraList);
+        }
+      }
+    }
+    return cr10Mapper.selectSelesCdList(queryParam);
+  }
+
+  @Override
+  public List<Map<String, String>> selectLgistReqMapList(Map<String, String> paramMap) {
+    return cr10Mapper.selectLgistReqMapList(paramMap);
+  }
+
+  @Override
+  @SuppressWarnings("unchecked")
+  public List<Map<String, Object>> selectLgistComplBudgetList(Map<String, Object> paramMap) {
+    List<String> lgistNoList = new ArrayList<String>();
+    if (paramMap != null) {
+      Object rawList = paramMap.get("lgistNoList");
+      if (rawList instanceof List) {
+        for (Object o : (List<?>) rawList) {
+          String s = o == null ? "" : String.valueOf(o).trim();
+          if (!s.isEmpty() && !lgistNoList.contains(s)) {
+            lgistNoList.add(s);
+          }
+        }
+      } else if (paramMap.get("lgistNo") != null) {
+        for (String token : String.valueOf(paramMap.get("lgistNo")).split(",")) {
+          String s = token.trim();
+          if (!s.isEmpty() && !lgistNoList.contains(s)) {
+            lgistNoList.add(s);
+          }
+        }
+      }
+    }
+    if (lgistNoList.isEmpty()) {
+      return new ArrayList<Map<String, Object>>();
+    }
+    Map<String, Object> queryParam = new HashMap<String, Object>();
+    queryParam.put("lgistNoList", lgistNoList);
+    return cr10Mapper.selectLgistComplBudgetList(queryParam);
   }
 
   @Override
@@ -163,11 +218,16 @@ public class CR10SvcImpl implements CR10Svc {
 		//---------------------------------------------------------------
 		//첨부 화일 권한체크  끝
 		//---------------------------------------------------------------
+		List<Map<String, Object>> validatedReqList = parseAndValidateReqList(paramMap, gsonDtl, dtlMap);
+		paramMap.put("reqNo", validatedReqList.isEmpty() ? "" : String.valueOf(validatedReqList.get(0).get("reqNo")));
+
 		String  lgistNo = String.valueOf(cr10Mapper.selectLgistNoNext(paramMap));
 		paramMap.put("lgistNo", lgistNo);
 		int result = cr10Mapper.insertLgistMast(paramMap);
 		rtnMap.put("result", String.valueOf(result));
 		rtnMap.put("lgistNo", lgistNo);
+
+		saveLgistReqMappings(lgistNo, validatedReqList, paramMap);
 
 	    List<Map<String, String>> salesCdList = gsonDtl.fromJson(paramMap.get("salesCdArr"), dtlMap);
 	    for (Map<String, String> dtl : salesCdList) {
@@ -435,8 +495,12 @@ public class CR10SvcImpl implements CR10Svc {
 	//첨부 화일 권한체크  끝
 	//---------------------------------------------------------------
 
+	List<Map<String, Object>> validatedReqList = parseAndValidateReqList(paramMap, gsonDtl, dtlMap);
+	paramMap.put("reqNo", validatedReqList.isEmpty() ? "" : String.valueOf(validatedReqList.get(0).get("reqNo")));
+
 	int result = cr10Mapper.deleteLgistDetailAll(paramMap);
 		result = cr10Mapper.updateLgistMast(paramMap);
+	saveLgistReqMappings(paramMap.get("lgistNo"), validatedReqList, paramMap);
 
 
     List<Map<String, String>> salesCdList = gsonDtl.fromJson(paramMap.get("salesCdArr"), dtlMap);
@@ -928,6 +992,7 @@ public class CR10SvcImpl implements CR10Svc {
 		//---------------------------------------------------------------
 
 		int result = cr10Mapper.deleteLgistDetailAll(paramMap);		// 물류상세삭제
+		result += cr10Mapper.deleteLgistReqMapAll(paramMap);		// 발주요청 매핑(TB_CR11D04) 삭제
 		result += cr10Mapper.deleteLgistMast(paramMap);				// 물류마스터삭제
 		result += cr10Mapper.deleteTodoDetail(paramMap);			// 결재삭제
 		result += cr10Mapper.deleteLgistItemDetailAll(paramMap);	// 출하설비List 삭제
@@ -1037,14 +1102,264 @@ public class CR10SvcImpl implements CR10Svc {
     return result;
   }
 
+  private List<Map<String, Object>> parseAndValidateReqList(Map<String, String> paramMap, Gson gsonDtl, Type dtlMap) {
+    Map<String, Map<String, Object>> ordered = new LinkedHashMap<String, Map<String, Object>>();
+    String rawArr = paramMap.get("reqNoArr");
+    if (rawArr != null && !rawArr.trim().isEmpty() && !"\"\"".equals(rawArr.trim())) {
+      List<Map<String, String>> parsed = gsonDtl.fromJson(rawArr, dtlMap);
+      if (parsed != null) {
+        for (Map<String, String> item : parsed) {
+          if (item == null) continue;
+          String reqNo = item.get("reqNo") == null ? "" : item.get("reqNo").trim();
+          if (reqNo.isEmpty() || ordered.containsKey(reqNo)) continue;
+          Map<String, Object> row = new HashMap<String, Object>();
+          row.put("reqNo", reqNo);
+          row.put("coCd", item.get("coCd"));
+          row.put("ordrsNo", item.get("ordrsNo"));
+          row.put("salesCd", item.get("salesCd"));
+          ordered.put(reqNo, row);
+        }
+      }
+    } else {
+      String singleReqNo = paramMap.get("reqNo") == null ? "" : paramMap.get("reqNo").trim();
+      if (!singleReqNo.isEmpty()) {
+        for (String token : singleReqNo.split(",")) {
+          String reqNo = token.trim();
+          if (reqNo.isEmpty() || ordered.containsKey(reqNo)) continue;
+          Map<String, Object> row = new HashMap<String, Object>();
+          row.put("reqNo", reqNo);
+          row.put("coCd", paramMap.get("coCd"));
+          row.put("ordrsNo", paramMap.get("ordrsNo"));
+          row.put("salesCd", paramMap.get("salesCd"));
+          ordered.put(reqNo, row);
+        }
+      }
+    }
+
+    // Final Pre-Check: 연결된 각 발주요청서(TB_QM01M01) 실시간 존재 확인 및 메타 보강
+    List<Map<String, Object>> validated = new ArrayList<Map<String, Object>>();
+    int seq = 1;
+    for (Map.Entry<String, Map<String, Object>> entry : ordered.entrySet()) {
+      String reqNo = entry.getKey();
+      Map<String, String> qParam = new HashMap<String, String>();
+      qParam.put("reqNo", reqNo);
+      Map<String, String> meta = cr10Mapper.selectQmReqMetaForLgist(qParam);
+      if (meta == null) {
+        throw new IllegalStateException("연결하려는 발주요청서(" + reqNo + ")가 존재하지 않거나 삭제되었습니다. 확인 후 다시 시도해 주세요.");
+      }
+      Map<String, Object> row = entry.getValue();
+      row.put("reqSeq", seq++);
+      if (row.get("coCd") == null || String.valueOf(row.get("coCd")).trim().isEmpty()) {
+        row.put("coCd", meta.get("coCd") != null ? meta.get("coCd") : paramMap.get("coCd"));
+      }
+      if (row.get("salesCd") == null || String.valueOf(row.get("salesCd")).trim().isEmpty()) {
+        row.put("salesCd", meta.get("salesCd"));
+      }
+      if (row.get("ordrsNo") == null || String.valueOf(row.get("ordrsNo")).trim().isEmpty()) {
+        row.put("ordrsNo", meta.get("ordrsNo") != null ? meta.get("ordrsNo") : paramMap.get("ordrsNo"));
+      }
+      validated.add(row);
+    }
+    return validated;
+  }
+
+  private void saveLgistReqMappings(String lgistNo, List<Map<String, Object>> validatedReqList, Map<String, String> paramMap) {
+    if (lgistNo == null || lgistNo.trim().isEmpty()) {
+      return;
+    }
+    Map<String, String> delParam = new HashMap<String, String>();
+    delParam.put("lgistNo", lgistNo);
+    cr10Mapper.deleteLgistReqMapAll(delParam);
+
+    if (validatedReqList == null || validatedReqList.isEmpty()) {
+      return;
+    }
+    for (Map<String, Object> row : validatedReqList) {
+      row.put("lgistNo", lgistNo);
+      row.put("userId", paramMap.get("userId"));
+      row.put("pgmId", paramMap.get("pgmId"));
+      cr10Mapper.insertLgistReqMap(row);
+    }
+  }
+
   @Override
   @Transactional(rollbackFor = Exception.class)
   public int updateLgistCompl(List<Map<String, String>> paramList) throws Exception {
+    if (paramList == null || paramList.isEmpty()) {
+      throw new IllegalArgumentException("처리할 물류요청 항목이 없습니다.");
+    }
+
+    // Final Pre-Check 1: 물류담당자(SPECRTS03) 실시간 권한 검증
+    String allowedRaw = cr10Mapper.selectSpecrts03UserIds();
+    Set<String> allowedUsers = new HashSet<String>();
+    if (allowedRaw != null) {
+      for (String token : allowedRaw.replace(" ", "").split(",")) {
+        if (!token.trim().isEmpty()) {
+          allowedUsers.add(token.trim());
+        }
+      }
+    }
+
+    List<String> lgistNoList = new ArrayList<String>();
+    for (Map<String, String> item : paramList) {
+      String userId = item == null || item.get("userId") == null ? "" : item.get("userId").trim();
+      if (userId.isEmpty() || (!allowedUsers.isEmpty() && !allowedUsers.contains(userId))) {
+        throw new IllegalStateException("물류담당자만 배송완료/완료취소 처리를 할 수 있습니다.");
+      }
+      String lgistNo = item.get("lgistNo") == null ? "" : item.get("lgistNo").trim();
+      if (lgistNo.isEmpty()) {
+        throw new IllegalArgumentException("물류번호가 누락된 항목이 있습니다.");
+      }
+      if (!lgistNoList.contains(lgistNo)) {
+        lgistNoList.add(lgistNo);
+      }
+    }
+
+    // Final Pre-Check 2: 대상 물류요청 및 수주 목표/기완료 누적 실적 실시간 DB 재조회
+    Map<String, Object> budgetParam = new HashMap<String, Object>();
+    budgetParam.put("lgistNoList", lgistNoList);
+    List<Map<String, Object>> dbRows = cr10Mapper.selectLgistComplBudgetList(budgetParam);
+    Map<String, Map<String, Object>> dbMap = new HashMap<String, Map<String, Object>>();
+    for (Map<String, Object> r : dbRows) {
+      String key = r.get("lgistNo") == null ? "" : String.valueOf(r.get("lgistNo")).trim();
+      dbMap.put(key, r);
+    }
+
+    // 동일 배치 내 같은 수주(CO_CD|ORDRS_NO) 다건 완료 시 배치 합산 누적 추적
+    Map<String, Long> batchPackAdd = new HashMap<String, Long>();
+    Map<String, Long> batchLgistAdd = new HashMap<String, Long>();
+    List<Map<String, String>> prepared = new ArrayList<Map<String, String>>();
+
+    for (Map<String, String> raw : paramList) {
+      String lgistNo = raw.get("lgistNo").trim();
+      String status = raw.get("lgistComplYn") == null ? "" : raw.get("lgistComplYn").trim().toUpperCase();
+      if (!"Y".equals(status) && !"N".equals(status)) {
+        throw new IllegalArgumentException("잘못된 배송완료 상태값입니다. (" + lgistNo + ")");
+      }
+      Map<String, Object> dbRow = dbMap.get(lgistNo);
+      if (dbRow == null) {
+        throw new IllegalStateException("물류요청서(" + lgistNo + ")가 존재하지 않거나 삭제되었습니다. 재조회 후 확인해 주세요.");
+      }
+      String currentYn = dbRow.get("lgistComplYn") == null ? "N" : String.valueOf(dbRow.get("lgistComplYn")).trim().toUpperCase();
+      if ("Y".equals(status) && "Y".equals(currentYn)) {
+        throw new IllegalStateException("이미 배송완료 처리된 물류요청서입니다. (" + lgistNo + ") 재조회 후 확인해 주세요.");
+      }
+      if ("N".equals(status) && !"Y".equals(currentYn)) {
+        throw new IllegalStateException("아직 배송완료 처리되지 않은 물류요청서입니다. (" + lgistNo + ") 재조회 후 확인해 주세요.");
+      }
+
+      Map<String, String> saveRow = new HashMap<String, String>(raw);
+      saveRow.put("lgistNo", lgistNo);
+      saveRow.put("lgistComplYn", status);
+      if (saveRow.get("pgmId") == null || saveRow.get("pgmId").trim().isEmpty()) {
+        saveRow.put("pgmId", "CR1001M01");
+      }
+
+      if ("Y".equals(status)) {
+        long packAmt = parseNonNegativeLong(raw.get("packAmt"), "포장비", lgistNo);
+        long lgistAmt = parseNonNegativeLong(raw.get("lgistAmt"), "물류비", lgistNo);
+        String coCd = dbRow.get("coCd") == null ? "" : String.valueOf(dbRow.get("coCd"));
+        String ordrsNo = dbRow.get("ordrsNo") == null ? "" : String.valueOf(dbRow.get("ordrsNo"));
+        String orderKey = coCd + "|" + ordrsNo;
+
+        batchPackAdd.put(orderKey, (batchPackAdd.containsKey(orderKey) ? batchPackAdd.get(orderKey) : 0L) + packAmt);
+        batchLgistAdd.put(orderKey, (batchLgistAdd.containsKey(orderKey) ? batchLgistAdd.get(orderKey) : 0L) + lgistAmt);
+        saveRow.put("packAmt", String.valueOf(packAmt));
+        saveRow.put("lgistAmt", String.valueOf(lgistAmt));
+        saveRow.put("_orderKey", orderKey);
+      } else {
+        saveRow.put("packAmt", "0");
+        saveRow.put("lgistAmt", "0");
+        saveRow.put("overYn", "N");
+        saveRow.put("lgistComplRmk", "");
+      }
+      prepared.add(saveRow);
+    }
+
+    // Final Pre-Check 3: 수주별 목표 대비 누적(기완료 + 금회배치) 초과 점검 (개별 + 합계, 목표 0원 = 목표 미설정 제외)
     int result = 0;
-    for (Map<String, String> param : paramList) {
-        result += cr10Mapper.updateLgistCompl(param);
+    for (Map<String, String> saveRow : prepared) {
+      String lgistNo = saveRow.get("lgistNo");
+      if ("Y".equals(saveRow.get("lgistComplYn"))) {
+        Map<String, Object> dbRow = dbMap.get(lgistNo);
+        String ordrsNo = dbRow.get("ordrsNo") == null ? "" : String.valueOf(dbRow.get("ordrsNo"));
+        String orderKey = saveRow.get("_orderKey");
+
+        long trgtPack = toLongSafe(dbRow.get("trgtPackAmt"));
+        long trgtLgist = toLongSafe(dbRow.get("trgtLgistAmt"));
+        long trgtTot = toLongSafe(dbRow.get("trgtTotAmt"));
+        if (trgtTot <= 0L) {
+          trgtTot = trgtPack + trgtLgist;
+        }
+        long prevPack = toLongSafe(dbRow.get("prevPackAmt"));
+        long prevLgist = toLongSafe(dbRow.get("prevLgistAmt"));
+        long cumPack = prevPack + (batchPackAdd.containsKey(orderKey) ? batchPackAdd.get(orderKey) : 0L);
+        long cumLgist = prevLgist + (batchLgistAdd.containsKey(orderKey) ? batchLgistAdd.get(orderKey) : 0L);
+
+        boolean packOver = (trgtPack > 0L) && (cumPack > trgtPack);
+        boolean lgistOver = (trgtLgist > 0L) && (cumLgist > trgtLgist);
+        boolean totOver = (trgtTot > 0L) && ((cumPack + cumLgist) > trgtTot);
+        boolean anyOver = packOver || lgistOver || totOver;
+
+        String rmk = saveRow.get("lgistComplRmk") == null ? "" : saveRow.get("lgistComplRmk").trim();
+        if (anyOver && rmk.isEmpty()) {
+          List<String> overParts = new ArrayList<String>();
+          if (packOver) overParts.add("포장비 +" + String.format("%,d", (cumPack - trgtPack)) + "원");
+          if (lgistOver) overParts.add("물류비 +" + String.format("%,d", (cumLgist - trgtLgist)) + "원");
+          if (totOver) overParts.add("합계 +" + String.format("%,d", ((cumPack + cumLgist) - trgtTot)) + "원");
+          throw new IllegalArgumentException(
+              "수주(" + ordrsNo + ") / 물류번호(" + lgistNo + ")의 목표비용을 초과했습니다("
+              + String.join(", ", overParts) + "). 초과 사유를 반드시 입력해 주세요.");
+        }
+        saveRow.put("lgistComplRmk", rmk);
+        saveRow.put("overYn", anyOver ? "Y" : "N");
+      }
+      result += cr10Mapper.updateLgistCompl(saveRow);
     }
     return result;
+  }
+
+  private long parseNonNegativeLong(String raw, String label, String lgistNo) {
+    String s = raw == null ? "" : raw.replace(",", "").trim();
+    if (s.isEmpty()) {
+      return 0L;
+    }
+    try {
+      long val = Long.parseLong(s);
+      if (val < 0L) {
+        throw new IllegalArgumentException(label + "는 0 이상이어야 합니다. (" + lgistNo + ")");
+      }
+      return val;
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException(label + "는 숫자만 입력해 주세요. (" + lgistNo + ")");
+    }
+  }
+
+  private long toLongSafe(Object val) {
+    if (val == null) return 0L;
+    if (val instanceof Number) return ((Number) val).longValue();
+    String s = String.valueOf(val).replace(",", "").trim();
+    if (s.isEmpty()) return 0L;
+    try {
+      return Long.parseLong(s);
+    } catch (NumberFormatException e) {
+      return 0L;
+    }
+  }
+
+  @Override
+  public List<Map<String, Object>> selectOrdrsLgistCostSummary(Map<String, String> paramMap) {
+    return cr10Mapper.selectOrdrsLgistCostSummary(paramMap);
+  }
+
+  @Override
+  public List<Map<String, Object>> selectOrdrsLgistCostDetail(Map<String, String> paramMap) {
+    return cr10Mapper.selectOrdrsLgistCostDetail(paramMap);
+  }
+
+  @Override
+  public List<Map<String, Object>> selectOrdrsLgistTargetDetail(Map<String, String> paramMap) {
+    return cr10Mapper.selectOrdrsLgistTargetDetail(paramMap);
   }
 
 }

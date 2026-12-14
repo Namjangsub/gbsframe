@@ -162,8 +162,13 @@
 							   <option value="">전체</option>
 							</select>
 						</td>
-						<th></th>
-						<td></td>
+						<th>목표초과</th>
+						<td style="text-align:left; padding-left:6px;">
+							<label style="font-weight:normal; cursor:pointer; margin:0;">
+								<input type="checkbox" id="overOnly_S" name="overOnly_S" onchange="gridView.setData(0);" style="vertical-align:middle; margin:0 4px 0 0;">
+								목표초과만
+							</label>
+						</td>
 					</tr>
 	            </table>
             </div>
@@ -181,6 +186,9 @@
         		</div>
 	            <div>
 	                <div style="float:right">
+	                    <a class="btn btn-default btn-sm" onclick="window.open('/static/html/user/cr/cr10/CR1002M01.html', '_blank');">
+	                    	<i class="fas fa-chart-bar"></i>물류비용 현황
+	                    </a>
 	                    <a class="btn btn-default btn-sm" onclick="excelDown();">
 	                    	<i class="fas fa-file-excel"></i>엑셀다운로드
 	                    </a>
@@ -272,6 +280,13 @@
 			default: return ' ';
 		}
 	};
+	ax5.ui.grid.formatter["budgetSts"] = function () {
+		var cd = this.item && this.item.budgetStsCd;
+		if (cd === "OVER") return '<span style="display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;font-weight:700;background:#fdecea;color:#c62828;border:1px solid #f5b5b0;">목표초과</span>';
+		if (cd === "OK") return '<span style="display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;font-weight:700;background:#e6f4ea;color:#1e7e34;border:1px solid #b7dfc2;">정상</span>';
+		if (cd === "UNSET") return '<span style="display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;background:#f1f3f5;color:#666;border:1px solid #d5dbe0;">목표 미설정</span>';
+		return "";
+	};
 
 
 	var defaultColumns = [
@@ -284,10 +299,16 @@
 	                {key: "ordrsNo",			label: "수주번호",		width:  60, 	align: "center"},
 	                {key: "title",  			label: "수주물류현황", 	width: 130, 	align: "left",  treeControl: true},
 	                {key: "lgistNo", 			label: "물류번호", 		width: 90,		align: "center"},
+	                {key: "reqNoDisp", 			label: "발주요청", 		width: 115,		align: "center"},
 					{key: "rowStatusColor", 	label: "결재",			width:  50,		align: "center", formatter: "rowStatusColor"},
 					{key: "lgistComplYn", 		label: "배송",			width:  50,		align: "center", formatter: "chkYn"},
 					{key: "lgistComplDttm", 	label: "배송일시",		width: 130,		align: "center"},
 					{key: "lgistComplIdNm", 	label: "처리자",		width:  60,		align: "center"},
+					{key: "packAmt", 			label: "포장비",		width:  85,		align: "right", formatter: "money"},
+					{key: "lgistAmt", 			label: "물류비",		width:  85,		align: "right", formatter: "money"},
+					{key: "trgtPackAmt", 		label: "목표포장비",	width:  85,		align: "right", formatter: "money"},
+					{key: "trgtLgistAmt", 		label: "목표물류비",	width:  85,		align: "right", formatter: "money"},
+					{key: "budgetStsNm", 		label: "목표점검",		width:  82,		align: "center", formatter: "budgetSts"},
 					{key: "appStatus", 			label: "결재",			width:  50,		align: "center", hidden: true},
 					{key: "salesCdCnt", 		label: "salesCdCnt", 	width:  80,		align: "center", hidden: true},
 					{key: "salesCdList", 		label: "SALES CD LIST", width: 120,		align: "left"  , hidden: true},
@@ -396,6 +417,7 @@
         	if (inputValidation($('.table_input [required]'))) {
 
         		var paramObj = getSearchParam(".table_input", 1, 99999999);
+        		paramObj.overOnly = $("#overOnly_S").is(":checked") ? "Y" : "N";
 				//debugger;
                 postAjax("/user/cr/cr10/selectLgistReqList", paramObj, null, function(data){
 					try {
@@ -449,6 +471,7 @@
         // datepicker를 제외한 select, input 값 모두 초기화
         $(".contents.search select").val("");
         $(".contents.search input[type='text']:not(.input_calendar)").val("");
+        $("#overOnly_S").prop("checked", false);
 
         // 회사 초기화
         $("#coCd_S").val("GUN");
@@ -745,37 +768,49 @@
 			customAlert("물류담당자만 완료/취소처리 가능합니다.");
 			return;
 		}
-		// 배송요청서가 작성되지 않은 항목
-		if(!selList[0].lgistNo){
-			customAlert("배송요청서가 작성되지 않은 항목입니다.");
+
+		// 선택된 모든 행 검증
+		for (var i = 0; i < selList.length; i++) {
+			if (!selList[i].lgistNo) {
+				customAlert("배송요청서가 작성되지 않은 항목이 포함되어 있습니다.");
+				return;
+			}
+			if (status === 'Y' && selList[i].lgistComplYn === 'Y') {
+				customAlert("이미 배송완료 처리된 항목이 포함되어 있습니다. (" + selList[i].lgistNo + ")");
+				return;
+			}
+			if (status === 'N' && selList[i].lgistComplYn !== 'Y') {
+				customAlert("배송완료 처리되지 않은 항목이 포함되어 있습니다. (" + selList[i].lgistNo + ")");
+				return;
+			}
+		}
+
+		// 배송완료(Y): 공용 포장비·물류비 등록 및 수주목표 초과점검 팝업 호출
+		if (status === 'Y') {
+			openModal("/static/html/user/cr/cr10/CR1003P01.html", 1080, 680, "배송완료 및 비용등록", {
+				rows: selList,
+				userId: jwt.userId,
+				pgmId: "CR1001M01",
+				apiUrl: "/user/cr/cr10/updateLgistCompl"
+			}, function() {
+				gridView.setData(0);
+			});
 			return;
 		}
 
-		// 이미 배송완료 처리된 항목
-		if(status === 'Y' && selList[0].lgistComplYn === 'Y'){
-			customAlert("이미 배송완료 처리된 항목입니다.");
-			return;
-		}
-
-		// 배송완료 처리되지 않은 항목
-		if(status === 'N' && selList[0].lgistComplYn === 'N'){
-			customAlert("배송완료 처리되지 않은 항목입니다.");
-			return;
-		}
-
-		const msg = status === 'Y' ? "배송완료 처리하시겠습니까?" : "완료취소 처리하시겠습니까?";
-		if (!confirm(selList.length + "건의 항목을 " + msg)) return;
+		// 완료취소(N)
+		if (!confirm(selList.length + "건의 항목을 완료취소 처리하시겠습니까?\n(등록된 포장비·물류비 실적도 함께 초기화됩니다.)")) return;
 
 		const paramList = selList.map(item => ({
 			lgistNo: item.lgistNo,
-			lgistComplYn: status,
+			lgistComplYn: 'N',
 			userId: jwt.userId,
 			pgmId: "CR1001M01"
 		}));
 
 		postAjax("/user/cr/cr10/updateLgistCompl", paramList, null, function(data) {
-			customAlert(data.resultMessage);
-			if (data.resultCode === 200) {
+			alert(data.resultMessage);
+			if (data.resultCode == 200) {
 				gridView.setData(0);
 			}
 		});

@@ -119,6 +119,64 @@
     resize: none;
     height: auto;
 }
+.cr10-req-chip-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 4px;
+    background: #fafafa;
+    border: 1px solid #d5dbe3;
+    border-radius: 3px;
+    flex: 1;
+}
+.cr10-req-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    background: #e8f1fb;
+    border: 1px solid #b3d1f2;
+    border-radius: 10px;
+    font-size: 11px;
+    color: #1f3a60;
+    line-height: 1.5;
+}
+.cr10-req-chip.is-diff-ordrs {
+    background: #fff4e5;
+    border-color: #f0c36d;
+    color: #8a5300;
+}
+.cr10-req-chip-del {
+    cursor: pointer;
+    color: #c62828;
+    font-weight: 700;
+    margin-left: 2px;
+    border: 0;
+    background: transparent;
+    padding: 0 2px;
+    line-height: 1;
+}
+.cr10-over-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    margin-left: 6px;
+    white-space: nowrap;
+}
+.cr10-over-badge.is-over {
+    background: #fdecea;
+    color: #c62828;
+    border: 1px solid #f5b5b0;
+}
+.cr10-over-badge.is-ok {
+    background: #e6f4ea;
+    color: #1e7e34;
+    border: 1px solid #b7dfc2;
+}
 </style>
 <div class="popup_area of_a" style="width: 100%; height: 100%;">
     <div class="tit_contents">
@@ -186,13 +244,14 @@
 			<td>
 				<input id="pblicteDt" name="pblicteDt" class="form-control" readonly="readonly" required msg="발행일자" date="today">
 			</td>
-			<th>발주요청번호</th>
+			<th>발주요청번호<br><span style="font-size:10px; font-weight:normal; color:#666;">(다건·타수주 가능)</span></th>
 			<td>
-				<div style="display: flex; gap: 5px; align-items: center;">
-					<div class="search_form" style="flex: 1;">
-						<input type="text" id="reqNo" name="reqNo" class="form-control" readonly msg="발주요청번호" onchange="fetchDefaultTrnsDiv();">
-						<a onclick="openPurchaseSearch();"><i class="i_search_w"></i></a>
+				<div style="display: flex; gap: 4px; align-items: flex-start;">
+					<input type="hidden" id="reqNo" name="reqNo" msg="발주요청번호">
+					<div id="reqNoChipList" class="cr10-req-chip-wrap">
+						<span style="color:#999; font-size:11px;">연결 없음</span>
 					</div>
+					<button type="button" id="addReqNoBtn" class="btn btn-default btn-xs" style="height: 26px; white-space: nowrap;" onclick="openPurchaseSearch();">+ 추가</button>
 				</div>
 			</td>
         </tr>
@@ -395,11 +454,16 @@
         <tr>
 			<th>배송완료 정보</th>
 			<td colspan="7">
-				<div style="display: flex; align-items: center;">
-                    <input type="text" id="lgistComplYn" name="lgistComplYn" style="width: 40px; text-align: center; background-color: #f0f0f0;" readonly>
-                    <input type="text" id="lgistComplDttm" name="lgistComplDttm" style="width: 140px; text-align: center; background-color: #f0f0f0; margin-left: 5px;" readonly>
-                    <input type="text" id="lgistComplIdNm" name="lgistComplIdNm" style="width: 80px; text-align: center; background-color: #f0f0f0; margin-left: 5px;" readonly placeholder="처리자">
-                    <input type="text" id="lgistComplRmk" name="lgistComplRmk" class="form-control" style="flex: 1; margin-left: 10px;" placeholder="배송완료 비고" readonly>
+				<div style="display: flex; align-items: center; gap: 5px;">
+                    <input type="text" id="lgistComplYn" name="lgistComplYn" style="width: 38px; text-align: center; background-color: #f0f0f0;" readonly>
+                    <input type="text" id="lgistComplDttm" name="lgistComplDttm" style="width: 135px; text-align: center; background-color: #f0f0f0;" readonly>
+                    <input type="text" id="lgistComplIdNm" name="lgistComplIdNm" style="width: 72px; text-align: center; background-color: #f0f0f0;" readonly placeholder="처리자">
+                    <span style="font-size:11px; color:#555; white-space:nowrap;">포장비</span>
+                    <input type="text" id="packAmtDisp" style="width: 92px; text-align: right; background-color: #f0f0f0;" readonly value="0">
+                    <span style="font-size:11px; color:#555; white-space:nowrap;">물류비</span>
+                    <input type="text" id="lgistAmtDisp" style="width: 92px; text-align: right; background-color: #f0f0f0;" readonly value="0">
+                    <span id="overYnBadge" class="cr10-over-badge" style="display:none;"></span>
+                    <input type="text" id="lgistComplRmk" name="lgistComplRmk" class="form-control" style="flex: 1;" placeholder="배송완료 비고 / 목표초과 사유" readonly>
                 </div>
 			</td>
         </tr>
@@ -491,6 +555,8 @@
 
 	var appStatus = "N";// 결재상태
 	var grid_onDataChanged = true;
+	var linkedReqList = [];
+	var pendingAutoSelectSalesCds = [];
 
 	// key: workRptNoSeq(또는 data-idx), value: { file: File, meta: {...} }
 	window.tripImageStore = window.tripImageStore || new Map();
@@ -630,12 +696,20 @@
 
 			setData: function(_page){
 				var target = this.target;
+				// 재조회 전 현재 선택되어 있는 salesCd 보존
+				var prevSelectedMap = {};
+				if (target && typeof target.getList === "function") {
+					$.each(target.getList("selected") || [], function(_, r) {
+						if (r && r.salesCd) prevSelectedMap[r.salesCd] = true;
+					});
+				}
 				var formData = {
 					"coCd" 		 : $("#coCd").val(),
 					"ordrsNo" 	 : $("#ordrsNo").val(),
 					"fileTrgtKey": $("#fileTrgtKey").val(),
 					"lgistNo"    : $("#lgistNo").val(),
 					"clasDiv"    : $("#clasDiv").val(),
+					"extraSalesCds": getExtraSalesCdsParam()
 				}
 	    		postAjax("/user/cr/cr10/selectSelesCdList", formData, null, function(data) {
 					try {
@@ -647,25 +721,33 @@
 							}
 						});
 						gridResize(list.length); //그리드 높이 조정
+						var autoSelectMap = {};
 						if (actionType === "C") {
-							// 신규 등록(C) 모드: CR0901에서 더블클릭 시 전달된 salesCd 자동 선택
-							var paramSalesCd = modalStack.last().paramObj.salesCd;
-							if (typeof paramSalesCd !== "undefined" && paramSalesCd !== "") {
-								$.each(list, function (idx, elem) {
-									if (elem.salesCd === paramSalesCd) {
-										salescdGridView.target.select(Number(idx));
-										return false; // 첫 번째 일치 항목만 선택 후 루프 종료
-									}
-								});
+							var paramObj = modalStack.last() ? modalStack.last().paramObj : {};
+							if (paramObj && paramObj.salesCd) {
+								autoSelectMap[paramObj.salesCd] = true;
 							}
-						} else if (actionType === "U") {
-							// 수정(U) 모드: TB_CR11D01에 등록된 데이터(chkYn === 'Y')만 그리드 체크 표시, 파라미터는 무시
-							$.each(list, function (idx, elem) {
-								if (elem.chkYn === "Y") {
-									salescdGridView.target.select(Number(idx));
-								}
+							$.each(linkedReqList || [], function(_, r) {
+								if (r && r.salesCd) autoSelectMap[r.salesCd] = true;
 							});
 						}
+						$.each(pendingAutoSelectSalesCds || [], function(_, sc) {
+							if (sc) autoSelectMap[sc] = true;
+						});
+						pendingAutoSelectSalesCds = [];
+
+						$.each(list, function (idx, elem) {
+							var shouldSelect = false;
+							if (actionType === "U" && elem.chkYn === "Y") {
+								shouldSelect = true;
+							}
+							if (autoSelectMap[elem.salesCd] || prevSelectedMap[elem.salesCd]) {
+								shouldSelect = true;
+							}
+							if (shouldSelect) {
+								salescdGridView.target.select(Number(idx));
+							}
+						});
 					} catch (error) {
 						customAlert("오류 발생!! 전산실 연락 바랍니다", error.message);
 						return null; // 오류 발생 시 null 반환
@@ -737,7 +819,7 @@
 	                    }
 	                    postAjax("/user/qm/qm01/selectShareUserlst", formData, null, function(data){
 							try {
-								if (data.result.length > 0) {
+								if (data && Array.isArray(data.result) && data.result.length > 0) {
 									var list = data.result;
 									targetObj.setData({
 										list : list,
@@ -1288,23 +1370,28 @@
 			//initLoadForm("#popForm");
 			//initLoadForm(".popup_area");//input,select,textarea 기능활성화
 
+			var initParamObj = modalStack.last().paramObj || {};
+			initLinkedReqListFromParam(initParamObj);
+			var firstReqNo = linkedReqList.length > 0 ? linkedReqList[0].reqNo : (initParamObj.reqNo || "");
+
 			let loadData = {
 					"pblicteDt" : dateToStr(new Date()),
 					"reqFxDt" : dateToStr(new Date()),
 					"shipmntDt" : dateToStr(new Date()),
 					"hopeArvlDt" : dateToStr(new Date()),
-					"fileTrgtKey" : modalStack.last().paramObj.fileTrgtKey,
-					"coCd" : modalStack.last().paramObj.coCd,
-					"ordrsNo" : modalStack.last().paramObj.ordrsNo,
-					"clntPjt" : modalStack.last().paramObj.clntPjt,
-					"reqId" : modalStack.last().paramObj.reqId,
-					"reqIdNm" : modalStack.last().paramObj.reqIdNm,
-					"ordrsClntNm" : modalStack.last().paramObj.ordrsClntNm,
-					"ordrsClntCd" : modalStack.last().paramObj.ordrsClntCd,
-					"reqNo" : modalStack.last().paramObj.reqNo,
+					"fileTrgtKey" : initParamObj.fileTrgtKey,
+					"coCd" : initParamObj.coCd,
+					"ordrsNo" : initParamObj.ordrsNo,
+					"clntPjt" : initParamObj.clntPjt,
+					"reqId" : initParamObj.reqId,
+					"reqIdNm" : initParamObj.reqIdNm,
+					"ordrsClntNm" : initParamObj.ordrsClntNm,
+					"ordrsClntCd" : initParamObj.ordrsClntCd,
+					"reqNo" : firstReqNo,
 					"clasDiv" : "LGISTDIV0101", //출고를 기본으로 한다. 출고(LGISTDIV0101),입고(LGISTDIV0102)
 			};
 			loadFormData("#popForm", loadData , function(){
+				renderLinkedReqChips();
 				/**
 				 * grid 초기화
 				*/
@@ -1312,11 +1399,11 @@
 				salescdGridView.initView().setData(0);
 				gridViewPop2.initView();
 
-				// 선택된 발주요청서 데이터 객체 구성
+				// 선택된 발주요청서 데이터 객체 구성 (대표 1건 기준 기본 물류정보 세팅)
 				var selectedReqData = {
-					reqNo: modalStack.last().paramObj.reqNo,
-					ordrsNo: modalStack.last().paramObj.ordrsNo, // 팝업 그리드에 해당 필드가 있어야 함
-					clntCd: modalStack.last().paramObj.ordrsClntCd,   // 팝업 그리드에 해당 필드가 있어야 함
+					reqNo: firstReqNo,
+					ordrsNo: initParamObj.ordrsNo,
+					clntCd: initParamObj.ordrsClntCd
 				};
 				// 기본 물류정보(TRNS_DIV) 우선순위 연동 세팅
 				fetchDefaultTrnsDiv(selectedReqData);
@@ -1342,9 +1429,13 @@
 
 
 
-		//고객사PJT 비활성화
+		//고객사PJT 비활성화 (값이 정상 바인딩된 경우에만 잠금, 미등록 수주 등은 선택 허용)
 		$('#popForm .clntPjt').removeClass('hit');
-		$('#clntPjt').css({'background-color':'#e6e6e6', 'pointer-events':'none'});
+		if ($('#clntPjt').val()) {
+			$('#clntPjt').css({'background-color':'#e6e6e6', 'pointer-events':'none'});
+		} else {
+			$('#clntPjt').removeAttr('readonly').css({'background-color':'', 'pointer-events':''});
+		}
 
 		var header_col0_check_box = $('[data-ax5grid="salescd-grid"] [data-ax5grid-container="header"] table tr td[data-ax5grid-column-attr="rowSelector"][data-ax5grid-column-row="0"][data-ax5grid-column-col="0"][data-ax5grid-column-key="__checkbox_header__"]');
 		header_col0_check_box.on("click", function() {
@@ -1529,23 +1620,67 @@
 				modalStack.close();
 				return;
 			}
-			loadFormData("#popForm", data.result, function(data){
+			var serverReqList = Array.isArray(data.lgistReqList) ? data.lgistReqList : [];
+			if (serverReqList.length > 0) {
+				linkedReqList = serverReqList.map(function(r) {
+					return {
+						reqNo: r.reqNo || "",
+						coCd: r.coCd || (data.result ? data.result.coCd : ""),
+						ordrsNo: r.ordrsNo || (data.result ? data.result.ordrsNo : ""),
+						salesCd: r.salesCd || "",
+						clntCd: r.clntCd || "",
+						clntNm: r.clntNm || "",
+						partNm: r.partNm || ""
+					};
+				});
+			} else if (data.result && data.result.reqNo) {
+				linkedReqList = [{
+					reqNo: data.result.reqNo,
+					coCd: data.result.coCd || "",
+					ordrsNo: data.result.ordrsNo || "",
+					salesCd: "",
+					clntCd: data.result.ordrsClntCd || "",
+					clntNm: data.result.ordrsClntNm || "",
+					partNm: ""
+				}];
+			} else {
+				linkedReqList = [];
+			}
+
+			loadFormData("#popForm", data.result, function(res){
+				renderLinkedReqChips();
+				// 배송완료 포장비/물류비 및 목표초과 배지 표시
+				var packVal = Number(res.packAmt || 0);
+				var lgistVal = Number(res.lgistAmt || 0);
+				$("#packAmtDisp").val(isNaN(packVal) ? "0" : Math.round(packVal).toLocaleString("ko-KR"));
+				$("#lgistAmtDisp").val(isNaN(lgistVal) ? "0" : Math.round(lgistVal).toLocaleString("ko-KR"));
+				var $overBadge = $("#overYnBadge");
+				if (res.lgistComplYn === "Y") {
+					if (res.overYn === "Y") {
+						$overBadge.removeClass("is-ok").addClass("is-over").text("목표초과").show();
+					} else {
+						$overBadge.removeClass("is-over").addClass("is-ok").text("정상").show();
+					}
+				} else {
+					$overBadge.hide();
+				}
+
 				salescdGridView.setData(0);//입고,출고 에 따라 그리드 데이타 변경
 
 				$('#trnsDiv').trigger('change');
 				//발송조건구분기타 활성/비활성
-				changeSetEtc(data.dmsSendCndDiv,"dmsSendCndDiv");
-				changeSetEtc(data.ovsSendCndDiv,"ovsSendCndDiv");
+				changeSetEtc(res.dmsSendCndDiv,"dmsSendCndDiv");
+				changeSetEtc(res.ovsSendCndDiv,"ovsSendCndDiv");
 
 
-				lgistComplYn = data.lgistComplYn;
+				lgistComplYn = res.lgistComplYn;
 				updateLgistPopupTitle();
 				//배송완료처리되었으면 출하설비LIST, 부품LIST, 첨부파일 수정금지 처리
 				if (lgistComplYn == "Y") {
 					setDisplayAppendLock();
 				}
 				//결재진행상태코드
-				appStatus = data.appStatus;
+				appStatus = res.appStatus;
 				if (appStatus == "Y") {
 					setDisplayLock();
 			    }
@@ -1872,6 +2007,13 @@
 		formData.append("ordrsNo", $('#ordrsNo').val());
 		formData.append("prjctCd", $('#clntPjt').val());
 		formData.append("pgmId",   'CR1001P01');
+		// 다건 발주요청서(1:N / M:N) 매핑 배열 전송 및 대표 reqNo 동기화
+		var firstReq = linkedReqList.length > 0 ? linkedReqList[0].reqNo : "";
+		if (typeof formData.delete === "function") {
+			formData.delete("reqNo");
+		}
+		formData.append("reqNo", firstReq);
+		formData.append("reqNoArr", JSON.stringify(linkedReqList));
 
 		//-------itemarr  --첨부화일 처리를 위한 부분 시작
 		formData.append("comonCd", treeModule.getFileNodeId());	//첨부화일용
@@ -2255,6 +2397,8 @@
 
 		// locked-grid: row selector disabled
 		$popup.find('[data-ax5grid="salescd-grid"]').addClass("locked-grid");
+		$('#addReqNoBtn').prop('disabled', true).hide();
+		$('#reqNoChipList .cr10-req-chip-del').hide();
 	}
 
 	function setDisplayAppendLock(){
@@ -2264,6 +2408,8 @@
 		$('#partListSaveButton').hide();   // 부품LIST 저장 버튼 숨김
 		$('#addPartListButton').hide();   // 부품LIST 추가 버튼 숨김
 		$('#fileUpBtn').hide();              // 공통 첨부파일 버튼 숨김
+		$('#addReqNoBtn').prop('disabled', true).hide();
+		$('#reqNoChipList .cr10-req-chip-del').hide();
 
 		// 일괄붙여넣기 텍스트 박스 비활성화
 		$('#bulkPasteBox').prop('disabled', true);
@@ -4110,36 +4256,148 @@
 
 	// ======================================이미지 함수 로직 End======================================
 
-	// tbody 기준으로 현재 최대 seq를 스캔해서 초기화
-	// 발주요청번호 돋보기 검색 팝업
+	// ====================================== 다건 발주요청서(1:N / M:N) 칩 관리 ======================================
+	function initLinkedReqListFromParam(pObj) {
+		linkedReqList = [];
+		if (pObj && Array.isArray(pObj.reqList) && pObj.reqList.length > 0) {
+			$.each(pObj.reqList, function(_, item) {
+				var rNo = item && item.reqNo ? String(item.reqNo).trim() : "";
+				if (!rNo) return;
+				if (linkedReqList.some(function(x) { return x.reqNo === rNo; })) return;
+				linkedReqList.push({
+					reqNo: rNo,
+					coCd: item.coCd || pObj.coCd || "",
+					ordrsNo: item.ordrsNo || pObj.ordrsNo || "",
+					salesCd: item.salesCd || "",
+					clntCd: item.clntCd || pObj.ordrsClntCd || "",
+					clntNm: item.clntNm || pObj.ordrsClntNm || "",
+					partNm: item.partNm || ""
+				});
+			});
+		} else if (pObj && pObj.reqNo && String(pObj.reqNo).trim() !== "") {
+			linkedReqList.push({
+				reqNo: String(pObj.reqNo).trim(),
+				coCd: pObj.coCd || "",
+				ordrsNo: pObj.ordrsNo || "",
+				salesCd: pObj.salesCd || "",
+				clntCd: pObj.ordrsClntCd || "",
+				clntNm: pObj.ordrsClntNm || "",
+				partNm: ""
+			});
+		}
+	}
+
+	function getExtraSalesCdsParam() {
+		var arr = [];
+		$.each(linkedReqList, function(_, r) {
+			var sc = r && r.salesCd ? String(r.salesCd).trim() : "";
+			if (sc && arr.indexOf(sc) === -1) {
+				arr.push(sc);
+			}
+		});
+		return arr.join(",");
+	}
+
+	function renderLinkedReqChips() {
+		var $wrap = $("#reqNoChipList");
+		var baseOrdrsNo = $("#ordrsNo").val() || "";
+		var locked = isApprovalLocked() || isLgistCompleted();
+
+		// 대표 reqNo 동기화 (첫 번째 항목)
+		$("#reqNo").val(linkedReqList.length > 0 ? linkedReqList[0].reqNo : "");
+
+		if (linkedReqList.length === 0) {
+			$wrap.html('<span style="color:#999; font-size:11px;">연결 없음</span>');
+			return;
+		}
+		var html = [];
+		$.each(linkedReqList, function(idx, item) {
+			var isDiff = baseOrdrsNo && item.ordrsNo && item.ordrsNo !== baseOrdrsNo;
+			var tip = "발주요청: " + item.reqNo
+				+ (item.ordrsNo ? " / 수주: " + item.ordrsNo : "")
+				+ (item.salesCd ? " / SalesCD: " + item.salesCd : "")
+				+ (item.clntNm ? " / 고객사: " + item.clntNm : "");
+			var label = item.reqNo + (isDiff ? " [" + item.ordrsNo + "]" : "");
+			html.push('<span class="cr10-req-chip' + (isDiff ? ' is-diff-ordrs' : '') + '" title="' + tip.replace(/"/g, '&quot;') + '">');
+			html.push('<span>' + label + '</span>');
+			if (!locked) {
+				html.push('<button type="button" class="cr10-req-chip-del" onclick="removeLinkedReq(\'' + item.reqNo.replace(/'/g, "\\'") + '\');" title="연결 해제">&times;</button>');
+			}
+			html.push('</span>');
+		});
+		$wrap.html(html.join(""));
+	}
+
+	function removeLinkedReq(reqNo) {
+		if (isApprovalLocked() || isLgistCompleted()) {
+			customAlert("결재진행 또는 배송완료 상태에서는 변경할 수 없습니다.");
+			return;
+		}
+		linkedReqList = linkedReqList.filter(function(x) { return x.reqNo !== reqNo; });
+		renderLinkedReqChips();
+		salescdGridView.setData(0);
+	}
+
+	// 발주요청번호 추가 검색 팝업 (1:N / M:N, 타 수주 합적 허용)
 	function openPurchaseSearch() {
 		if (isApprovalLocked()) {
 			customAlert(getApprovalLockMessage());
 			return false;
 		}
-
-		let searchCheckVal = $("#reqNo").val()
-		let searchNameVal = (searchCheckVal == undefined || searchCheckVal == '') ? "T.SALES_CD" : "T.REQ_NO" ;
-		searchCheckVal = (searchCheckVal == undefined || searchCheckVal == '') ? $("#ordrsNo").val() || "" : "" ;
-		var paramObj = {
-				"coCd" : $("#coCd").val(),
-				"searchValue" : searchCheckVal,
-				"searchName" : searchNameVal,
+		if (isLgistCompleted()) {
+			customAlert("배송완료된 물류요청서는 변경할 수 없습니다.");
+			return false;
 		}
 
+		var paramObj = {
+				"coCd" : $("#coCd").val(),
+				"searchValue" : $("#ordrsNo").val() || "",
+				"searchName" : "T.SALES_CD"
+		};
 		paramObj.orderFlag = "Y";
-		openSecondModal("/static/html/cmn/modal/purchaseSearch.html", 1200, 680, "요인별요청번호 검색", paramObj, function (grid) {
-			var row = grid.target.getList("selected")[0];
 
-			// 선택된 발주요청서 데이터 객체 구성
-			var selectedReqData = {
+		openSecondModal("/static/html/cmn/modal/purchaseSearch.html", 1200, 680, "요인별요청번호 검색 (다건 추가)", paramObj, function (grid) {
+			var selRows = grid.target.getList("selected") || [];
+			if (selRows.length === 0) return;
+			var row = selRows[0];
+			if (!row || !row.reqNo) return;
+
+			if (linkedReqList.some(function(x) { return x.reqNo === row.reqNo; })) {
+				customAlert("이미 연결된 발주요청번호입니다. (" + row.reqNo + ")");
+				return;
+			}
+
+			var formClntCd = $("#ordrsClntCd").val();
+			if (formClntCd && row.clntCd && String(row.clntCd) !== String(formClntCd)) {
+				if (!confirm("고객사가 다른 발주요청서입니다 (" + (row.clntNm || row.clntCd) + "). 함께 묶으시겠습니까?")) {
+					return;
+				}
+			}
+
+			var wasEmpty = (linkedReqList.length === 0);
+			linkedReqList.push({
 				reqNo: row.reqNo,
-				ordrsNo: row.ordrsNo, // 팝업 그리드에 해당 필드가 있어야 함
-				clntCd: row.clntCd    // 팝업 그리드에 해당 필드가 있어야 함
-			};
+				coCd: row.coCd || $("#coCd").val(),
+				ordrsNo: row.ordrsNo || "",
+				salesCd: row.salesCd || "",
+				clntCd: row.clntCd || "",
+				clntNm: row.clntNm || "",
+				partNm: row.partNm || ""
+			});
+			renderLinkedReqChips();
 
-			// 기본 물류정보(TRNS_DIV) 연계 조회 호출 (팝업 선택 데이터 전달)
-			fetchDefaultTrnsDiv(selectedReqData);
+			if (row.salesCd) {
+				pendingAutoSelectSalesCds.push(row.salesCd);
+			}
+			salescdGridView.setData(0);
+
+			if (wasEmpty) {
+				fetchDefaultTrnsDiv({
+					reqNo: row.reqNo,
+					ordrsNo: row.ordrsNo || $("#ordrsNo").val(),
+					clntCd: row.clntCd || $("#ordrsClntCd").val()
+				});
+			}
 		});
 	}
 
@@ -4147,20 +4405,7 @@
 	function fetchDefaultTrnsDiv(selectedReqData) {
 		var formOrdrsNo = $("#ordrsNo").val();       // 현재 수주번호
 		var formClntCd = $("#ordrsClntCd").val();    // 현재 고객사
-		var reqNoVal = $("#reqNo").val();            // 현재 발주요청번호 (수기입력용)
-
-		// 1. 발주요청서 팝업을 통해 값이 전달된 경우 검증
-		if (selectedReqData) {
-			// 화면의 수주번호/고객사와 팝업의 데이터가 다르면 거부
-			if (selectedReqData.ordrsNo !== formOrdrsNo || selectedReqData.clntCd !== formClntCd) {
-				customAlert("선택하신 발주요청번호는 현재 수주번호 및 고객사와 일치하지 않아 물류정보가 변경되지 않습니다.");
-				 $("#reqNo").val("");
-				return;
-			}
-			// 일치하면 값 적용
-			$("#reqNo").val(selectedReqData.reqNo);
-			reqNoVal = selectedReqData.reqNo;
-		}
+		var reqNoVal = (selectedReqData && selectedReqData.reqNo) ? selectedReqData.reqNo : $("#reqNo").val();
 
 		// 요청번호가 비어있으면 백엔드 호출 전 기본 처리
 		if (!reqNoVal && !formOrdrsNo && !formClntCd) return;

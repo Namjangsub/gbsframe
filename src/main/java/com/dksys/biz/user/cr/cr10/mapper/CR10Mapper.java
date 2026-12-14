@@ -14,7 +14,7 @@ public interface CR10Mapper {
 
   List<Map<String, String>> selectLgistReqList(Map<String, String> paramMap);
 
-  List<Map<String, String>> selectSelesCdList(Map<String, String> paramMap);
+  List<Map<String, String>> selectSelesCdList(Map<String, Object> paramMap);
 
   List<Map<String, String>> selectSelesCdViewList(Map<String, String> paramMap);
 
@@ -95,5 +95,23 @@ public interface CR10Mapper {
   int deleteLgistItemPartImageDetail(Map<String, String> paramMap);
 
   int deleteLgistItemPartDetailAll(Map<String, String> paramMap);
+
+  List<Map<String, String>> selectLgistReqMapList(Map<String, String> paramMap);
+
+  int deleteLgistReqMapAll(Map<String, String> paramMap);
+
+  int insertLgistReqMap(Map<String, Object> paramMap);
+
+  Map<String, String> selectQmReqMetaForLgist(Map<String, String> paramMap);
+
+  String selectSpecrts03UserIds();
+
+  List<Map<String, Object>> selectLgistComplBudgetList(Map<String, Object> paramMap);
+
+  List<Map<String, Object>> selectOrdrsLgistCostSummary(Map<String, String> paramMap);
+
+  List<Map<String, Object>> selectOrdrsLgistCostDetail(Map<String, String> paramMap);
+
+  List<Map<String, Object>> selectOrdrsLgistTargetDetail(Map<String, String> paramMap);
 
 }

@@ -52,4 +52,14 @@ public interface CR10Svc {
 
   List<Map<String, String>> selectLgistItemPartList(Map<String, String> paramMap);
 
+  List<Map<String, String>> selectLgistReqMapList(Map<String, String> paramMap);
+
+  List<Map<String, Object>> selectLgistComplBudgetList(Map<String, Object> paramMap);
+
+  List<Map<String, Object>> selectOrdrsLgistCostSummary(Map<String, String> paramMap);
+
+  List<Map<String, Object>> selectOrdrsLgistCostDetail(Map<String, String> paramMap);
+
+  List<Map<String, Object>> selectOrdrsLgistTargetDetail(Map<String, String> paramMap);
+
 }

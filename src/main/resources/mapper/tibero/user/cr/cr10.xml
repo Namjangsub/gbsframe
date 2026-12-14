@@ -45,6 +45,103 @@
 	         WHERE 1=1 
 	         GROUP BY LGIST_NO		   
 	      )
+	    , REQ_MAP AS
+	      (SELECT LGIST_NO
+	             , COUNT(*) AS REQ_NO_CNT
+	             , MIN(REQ_NO) KEEP (DENSE_RANK FIRST ORDER BY REQ_SEQ ASC, REQ_NO ASC) AS REP_REQ_NO
+	             , CASE
+	                   WHEN COUNT(*) = 0 THEN ''
+	                   WHEN COUNT(*) = 1 THEN MIN(REQ_NO) KEEP (DENSE_RANK FIRST ORDER BY REQ_SEQ ASC, REQ_NO ASC)
+	                   ELSE MIN(REQ_NO) KEEP (DENSE_RANK FIRST ORDER BY REQ_SEQ ASC, REQ_NO ASC) || ' 외 ' || TO_CHAR(COUNT(*) - 1) || '건'
+	               END AS REQ_NO_DISP
+	          FROM (
+	                SELECT LGIST_NO, REQ_NO, REQ_SEQ FROM TB_CR11D04
+	                UNION
+	                SELECT M.LGIST_NO, TRIM(M.REQ_NO) AS REQ_NO, 1 AS REQ_SEQ
+	                  FROM TB_CR11M01 M
+	                 WHERE M.REQ_NO IS NOT NULL
+	                   AND TRIM(M.REQ_NO) IS NOT NULL
+	                   AND NOT EXISTS (SELECT 1 FROM TB_CR11D04 D WHERE D.LGIST_NO = M.LGIST_NO)
+	               )
+	         GROUP BY LGIST_NO
+	      )
+	    , ORD_BUDGET AS
+	      (SELECT S.CO_CD
+	             , S.ORDRS_NO
+	             , NVL(TRGT.TRGT_PACK_AMT, 0) AS TRGT_PACK_AMT
+	             , NVL(TRGT.TRGT_LGIST_AMT, 0) AS TRGT_LGIST_AMT
+	             , NVL(TRGT.TRGT_MIX_AMT, 0) AS TRGT_MIX_AMT
+	             , NVL(TRGT.TRGT_TOT_AMT, 0) AS TRGT_TOT_AMT
+	             , NVL(ACT.ACT_PACK_AMT, 0) AS ACT_PACK_AMT
+	             , NVL(ACT.ACT_LGIST_AMT, 0) AS ACT_LGIST_AMT
+	             , CASE
+	                   WHEN NVL(TRGT.TRGT_TOT_AMT, 0) &lt;= 0 THEN 'UNSET'
+	                   WHEN (NVL(TRGT.TRGT_PACK_AMT, 0) &gt; 0 AND NVL(ACT.ACT_PACK_AMT, 0) &gt; NVL(TRGT.TRGT_PACK_AMT, 0))
+	                     OR (NVL(TRGT.TRGT_LGIST_AMT, 0) &gt; 0 AND NVL(ACT.ACT_LGIST_AMT, 0) &gt; NVL(TRGT.TRGT_LGIST_AMT, 0))
+	                     OR (NVL(TRGT.TRGT_TOT_AMT, 0) &gt; 0
+	                         AND (NVL(ACT.ACT_PACK_AMT, 0) + NVL(ACT.ACT_LGIST_AMT, 0)) &gt; NVL(TRGT.TRGT_TOT_AMT, 0))
+	                   THEN 'OVER'
+	                   ELSE 'OK'
+	               END AS BUDGET_STS_CD
+	          FROM SJD S
+	          LEFT OUTER JOIN (
+	                SELECT CO_CD
+	                     , ORDRS_NO
+	                     , SUM(CASE WHEN IS_PACK = 1 AND IS_LGIST = 0 THEN TRGT_AMT ELSE 0 END) AS TRGT_PACK_AMT
+	                     , SUM(CASE WHEN IS_LGIST = 1 AND IS_PACK = 0 THEN TRGT_AMT ELSE 0 END) AS TRGT_LGIST_AMT
+	                     , SUM(CASE WHEN IS_PACK = 1 AND IS_LGIST = 1 THEN TRGT_AMT ELSE 0 END) AS TRGT_MIX_AMT
+	                     , SUM(CASE WHEN IS_PACK = 1 OR  IS_LGIST = 1 THEN TRGT_AMT ELSE 0 END) AS TRGT_TOT_AMT
+	                  FROM (
+	                        SELECT CO_CD
+	                             , ORDRS_NO
+	                             , CASE
+	                                   WHEN UPPER(NVL(EQP_NM, '')) LIKE '%PACK%'
+	                                     OR NVL(EQP_NM, '') LIKE '%포장%'
+	                                   THEN 1 ELSE 0
+	                               END AS IS_PACK
+	                             , CASE
+	                                   WHEN NVL(EQP_NM, '') LIKE '%운송%'
+	                                     OR NVL(EQP_NM, '') LIKE '%물류%'
+	                                     OR NVL(EQP_NM, '') LIKE '%운반%'
+	                                     OR NVL(EQP_NM, '') LIKE '%항송%'
+	                                     OR NVL(EQP_NM, '') LIKE '%해상%'
+	                                     OR NVL(EQP_NM, '') LIKE '%선적%'
+	                                     OR NVL(EQP_NM, '') LIKE '%통관%'
+	                                     OR UPPER(NVL(EQP_NM, '')) LIKE '%FREIGHT%'
+	                                     OR UPPER(NVL(EQP_NM, '')) LIKE '%SHIPPING%'
+	                                     OR UPPER(NVL(EQP_NM, '')) LIKE '%LOGIST%'
+	                                   THEN 1 ELSE 0
+	                               END AS IS_LGIST
+	                             , CASE
+	                                   WHEN (NVL(TRGT_PCHS_PCOST_MACH, 0) + NVL(TRGT_PCHS_PCOST_ELCTY, 0)) &gt; 0
+	                                       THEN (NVL(TRGT_PCHS_PCOST_MACH, 0) + NVL(TRGT_PCHS_PCOST_ELCTY, 0))
+	                                   WHEN NVL(EST_EPCT_MAT_PRC, 0) &gt; 0
+	                                       THEN NVL(EST_EPCT_MAT_PRC, 0)
+	                                   WHEN NVL(ORDRS_PRC, 0) &gt; 0
+	                                       THEN NVL(ORDRS_PRC, 0)
+	                                   ELSE (NVL(ORDRS_PRC_MACH, 0) + NVL(ORDRS_PRC_ELCTY, 0))
+	                               END AS TRGT_AMT
+	                          FROM TB_CR02D02
+	                         WHERE CO_CD = #{coCd}
+	                           AND ORDRS_DTL_DIV10 = 'ORDRSDTLDIV1020'
+	                       )
+	                 GROUP BY CO_CD, ORDRS_NO
+	               ) TRGT
+	            ON TRGT.CO_CD = S.CO_CD
+	           AND TRGT.ORDRS_NO = S.ORDRS_NO
+	          LEFT OUTER JOIN (
+	                SELECT CO_CD
+	                     , ORDRS_NO
+	                     , SUM(NVL(PACK_AMT, 0)) AS ACT_PACK_AMT
+	                     , SUM(NVL(LGIST_AMT, 0)) AS ACT_LGIST_AMT
+	                  FROM TB_CR11M01
+	                 WHERE CO_CD = #{coCd}
+	                   AND LGIST_COMPL_YN = 'Y'
+	                 GROUP BY CO_CD, ORDRS_NO
+	               ) ACT
+	            ON ACT.CO_CD = S.CO_CD
+	           AND ACT.ORDRS_NO = S.ORDRS_NO
+	      )
 	   , SCR AS
 	     (
 	      SELECT TO_CHAR(A.ORDRS_CLNT_CD)||T.ORDRS_NO  AS UPPER_CD
@@ -108,8 +205,21 @@
 	           , FN_CM06M01_ID_TO_NM(T.LGIST_COMPL_ID) AS LGIST_COMPL_ID_NM
 	           , T.LGIST_COMPL_RMK
 	           , T.STA_CHRG_CONT
+	           , NVL(RM.REQ_NO_DISP, T.REQ_NO) AS REQ_NO_DISP
+	           , NVL(T.PACK_AMT, 0) AS PACK_AMT
+	           , NVL(T.LGIST_AMT, 0) AS LGIST_AMT
+	           , NVL(T.OVER_YN, 'N') AS OVER_YN
+	           , NVL(OB.TRGT_PACK_AMT, 0) AS TRGT_PACK_AMT
+	           , NVL(OB.TRGT_LGIST_AMT, 0) AS TRGT_LGIST_AMT
+	           , CASE
+	                 WHEN NVL(OB.BUDGET_STS_CD, 'UNSET') = 'UNSET' THEN 'UNSET'
+	                 WHEN NVL(T.OVER_YN, 'N') = 'Y' OR NVL(OB.BUDGET_STS_CD, 'OK') = 'OVER' THEN 'OVER'
+	                 ELSE 'OK'
+	             END AS BUDGET_STS_CD
 	        FROM TB_CR11M01 T
 	              LEFT OUTER JOIN LGIST_LIST L ON T.LGIST_NO = L.LGIST_NO
+	              LEFT OUTER JOIN REQ_MAP    RM ON T.LGIST_NO = RM.LGIST_NO
+	              LEFT OUTER JOIN ORD_BUDGET OB ON T.CO_CD = OB.CO_CD AND T.ORDRS_NO = OB.ORDRS_NO
 	              INNER      JOIN SJD        A ON T.CO_CD = A.CO_CD AND T.ORDRS_NO = A.ORDRS_NO
 	       WHERE  T.CO_CD = #{coCd}
 	       <if test="reqIdNm != null and !reqIdNm.equals('')">
@@ -131,6 +241,9 @@
 	       	 <if test='lgistComplYn == "N"'>
 	         AND NVL(T.LGIST_COMPL_YN, 'N') = 'N'
 	       	 </if>
+	       </if>
+	       <if test='overOnly == "Y"'>
+	         AND (NVL(T.OVER_YN, 'N') = 'Y' OR NVL(OB.BUDGET_STS_CD, 'UNSET') = 'OVER')
 	       </if>
 	      )
 	    , CO_ADDR AS
@@ -228,8 +341,25 @@
 	             , ''                                    AS LGIST_COMPL_RMK
 	             , CLNT_ADDR                             AS CLNT_ADDR
 	             , ''									 AS STA_CHRG_CONT
+	             , ''                                    AS REQ_NO_DISP
+	             , NVL(OB.ACT_PACK_AMT, 0)               AS PACK_AMT
+	             , NVL(OB.ACT_LGIST_AMT, 0)              AS LGIST_AMT
+	             , CASE WHEN NVL(OB.BUDGET_STS_CD, 'UNSET') = 'OVER' THEN 'Y' ELSE 'N' END AS OVER_YN
+	             , NVL(OB.TRGT_PACK_AMT, 0)              AS TRGT_PACK_AMT
+	             , NVL(OB.TRGT_LGIST_AMT, 0)             AS TRGT_LGIST_AMT
+	             , NVL(OB.BUDGET_STS_CD, 'UNSET')        AS BUDGET_STS_CD
+	             , CASE NVL(OB.BUDGET_STS_CD, 'UNSET')
+	                   WHEN 'OVER' THEN '목표초과'
+	                   WHEN 'OK'   THEN '정상'
+	                   ELSE '목표미설정'
+	               END                                   AS BUDGET_STS_NM
 	          FROM SJD X
+	          LEFT OUTER JOIN ORD_BUDGET OB ON OB.CO_CD = X.CO_CD AND OB.ORDRS_NO = X.ORDRS_NO
 	         WHERE 1=1
+	         <if test='overOnly == "Y"'>
+	           AND (NVL(OB.BUDGET_STS_CD, 'UNSET') = 'OVER'
+	                OR EXISTS (SELECT 1 FROM SCR R2 WHERE R2.CO_CD = X.CO_CD AND R2.ORDRS_NO = X.ORDRS_NO))
+	         </if>
 	        UNION ALL
 	        SELECT R.UPPER_CD         
 	             , R.LOWER_CD
@@ -289,6 +419,18 @@
 	             , R.LGIST_COMPL_RMK
 	             , R.CLNT_ADDR
 	             , R.STA_CHRG_CONT
+	             , R.REQ_NO_DISP
+	             , R.PACK_AMT
+	             , R.LGIST_AMT
+	             , R.OVER_YN
+	             , R.TRGT_PACK_AMT
+	             , R.TRGT_LGIST_AMT
+	             , R.BUDGET_STS_CD
+	             , CASE R.BUDGET_STS_CD
+	                   WHEN 'OVER' THEN '목표초과'
+	                   WHEN 'OK'   THEN '정상'
+	                   ELSE '목표미설정'
+	               END                                   AS BUDGET_STS_NM
 	        FROM  SCR R
 	        WHERE 1=1
 	       ) T
@@ -924,8 +1066,20 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		            ON Y.CO_CD = X.CO_CD
 		           AND Y.ORDRS_NO = X.ORDRS_NO
 		    WHERE X.CO_CD = #{coCd}
-		      AND X.ORDRS_NO = #{ordrsNo}
 		      AND X.SALES_CD IS NOT NULL
+		      AND (
+		            X.ORDRS_NO = #{ordrsNo}
+		            <if test="lgistNo != null and lgistNo != ''">
+		            OR X.SALES_CD IN (SELECT SALES_CD FROM TB_CR11D01 WHERE LGIST_NO = #{lgistNo})
+		            OR X.SALES_CD IN (SELECT SALES_CD FROM TB_CR11D04 WHERE LGIST_NO = #{lgistNo} AND SALES_CD IS NOT NULL)
+		            </if>
+		            <if test="extraSalesCdList != null and extraSalesCdList.size() &gt; 0">
+		            OR X.SALES_CD IN
+		                <foreach collection="extraSalesCdList" item="sc" open="(" separator="," close=")">
+		                    #{sc}
+		                </foreach>
+		            </if>
+		          )
 		)
 		SELECT
 		      '' AS DTA_CHK
@@ -1067,6 +1221,9 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 			, T.LGIST_COMPL_ID
 			, FN_CM06M01_ID_TO_NM(T.LGIST_COMPL_ID) AS LGIST_COMPL_ID_NM
 			, T.LGIST_COMPL_RMK
+			, NVL(T.PACK_AMT, 0) AS PACK_AMT
+			, NVL(T.LGIST_AMT, 0) AS LGIST_AMT
+			, NVL(T.OVER_YN, 'N') AS OVER_YN
 			, FN_CM05M01_CD_TO_NM(T.CLAS_DIV) AS CLAS_DIV_NM
 			, FN_CM05M01_CD_TO_NM(T.TRNS_DIV) AS TRNS_DIV_NM
 			, FN_CM05M01_CD_TO_NM(T.DMS_TRNS_AREA_DIV) AS DMS_TRNS_AREA_DIV_NM
@@ -1979,11 +2136,221 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		    LGIST_COMPL_DTTM = CASE WHEN #{lgistComplYn} = 'Y' THEN SYSDATE ELSE NULL END,
 		    LGIST_COMPL_ID   = CASE WHEN #{lgistComplYn} = 'Y' THEN #{userId} ELSE NULL END,
 		    LGIST_COMPL_RMK  = CASE WHEN #{lgistComplYn} = 'Y' THEN #{lgistComplRmk, jdbcType=VARCHAR} ELSE NULL END,
+		    PACK_AMT         = CASE WHEN #{lgistComplYn} = 'Y' THEN NVL(TO_NUMBER(NULLIF(REPLACE(TRIM(#{packAmt, jdbcType=VARCHAR}), ',', ''), '')), 0) ELSE 0 END,
+		    LGIST_AMT        = CASE WHEN #{lgistComplYn} = 'Y' THEN NVL(TO_NUMBER(NULLIF(REPLACE(TRIM(#{lgistAmt, jdbcType=VARCHAR}), ',', ''), '')), 0) ELSE 0 END,
+		    OVER_YN          = CASE WHEN #{lgistComplYn} = 'Y' THEN NVL(#{overYn, jdbcType=VARCHAR}, 'N') ELSE 'N' END,
 		    UDT_DTTM         = SYSDATE,
 		    UDT_ID           = #{userId},
 		    UDT_PGM          = #{pgmId}
 		WHERE LGIST_NO = #{lgistNo}
 	</update>
+
+	<!-- 물류요청-발주요청 M:N 매핑 목록 조회 (TB_CR11D04 우선 + 기존 TB_CR11M01.REQ_NO Fallback) -->
+	<select id="selectLgistReqMapList" parameterType="Map" resultType="CamelMap">
+		SELECT R.LGIST_NO
+		     , R.REQ_NO
+		     , R.REQ_SEQ
+		     , NVL(R.CO_CD, Q.CO_CD) AS CO_CD
+		     , NVL(R.ORDRS_NO, D02.ORDRS_NO) AS ORDRS_NO
+		     , NVL(R.SALES_CD, Q.SALES_CD) AS SALES_CD
+		     , D02.EQP_NM
+		     , M01.ORDRS_CLNT_CD AS CLNT_CD
+		     , B02.CLNT_NM AS CLNT_NM
+		     , FN_CM05M01_CD_TO_NM(Q.PART_CD) AS PART_NM
+		     , Q.REQ_RMK
+		  FROM (
+		        SELECT LGIST_NO, REQ_NO, REQ_SEQ, CO_CD, ORDRS_NO, SALES_CD
+		          FROM TB_CR11D04
+		         WHERE LGIST_NO = #{lgistNo}
+		        UNION ALL
+		        SELECT M.LGIST_NO, TRIM(M.REQ_NO) AS REQ_NO, 1 AS REQ_SEQ, M.CO_CD, M.ORDRS_NO, NULL AS SALES_CD
+		          FROM TB_CR11M01 M
+		         WHERE M.LGIST_NO = #{lgistNo}
+		           AND M.REQ_NO IS NOT NULL
+		           AND TRIM(M.REQ_NO) IS NOT NULL
+		           AND NOT EXISTS (SELECT 1 FROM TB_CR11D04 D WHERE D.LGIST_NO = M.LGIST_NO)
+		       ) R
+		  LEFT OUTER JOIN TB_QM01M01 Q
+		    ON Q.REQ_NO = R.REQ_NO
+		  LEFT OUTER JOIN (
+		        SELECT SALES_CD
+		             , MIN(CO_CD) AS CO_CD
+		             , MIN(ORDRS_NO) AS ORDRS_NO
+		             , MAX(EQP_NM) AS EQP_NM
+		          FROM TB_CR02D02
+		         WHERE SALES_CD IS NOT NULL
+		         GROUP BY SALES_CD
+		       ) D02
+		    ON D02.SALES_CD = NVL(R.SALES_CD, Q.SALES_CD)
+		  LEFT OUTER JOIN TB_CR02M01 M01
+		    ON M01.CO_CD = NVL(D02.CO_CD, NVL(R.CO_CD, Q.CO_CD))
+		   AND M01.ORDRS_NO = NVL(R.ORDRS_NO, D02.ORDRS_NO)
+		  LEFT OUTER JOIN TB_BM02M01 B02
+		    ON B02.CLNT_CD = M01.ORDRS_CLNT_CD
+		 ORDER BY R.REQ_SEQ ASC, R.REQ_NO ASC
+	</select>
+
+	<delete id="deleteLgistReqMapAll" parameterType="Map">
+		DELETE FROM TB_CR11D04
+		 WHERE LGIST_NO = #{lgistNo}
+	</delete>
+
+	<insert id="insertLgistReqMap" parameterType="Map">
+		INSERT INTO TB_CR11D04 (
+			  LGIST_NO
+			, REQ_NO
+			, REQ_SEQ
+			, CO_CD
+			, ORDRS_NO
+			, SALES_CD
+			, CREAT_ID
+			, CREAT_PGM
+			, CREAT_DTTM
+		) VALUES (
+			  #{lgistNo, jdbcType=VARCHAR}
+			, #{reqNo, jdbcType=VARCHAR}
+			, #{reqSeq, jdbcType=NUMERIC}
+			, #{coCd, jdbcType=VARCHAR}
+			, #{ordrsNo, jdbcType=VARCHAR}
+			, #{salesCd, jdbcType=VARCHAR}
+			, #{userId, jdbcType=VARCHAR}
+			, #{pgmId, jdbcType=VARCHAR}
+			, SYSDATE
+		)
+	</insert>
+
+	<!-- Final Pre-Check: 발주요청서(TB_QM01M01) 실존 및 수주/SalesCd 정보 조회 -->
+	<select id="selectQmReqMetaForLgist" parameterType="Map" resultType="CamelMap">
+		SELECT Q.CO_CD
+		     , Q.REQ_NO
+		     , Q.SALES_CD
+		     , (SELECT MIN(D.ORDRS_NO) FROM TB_CR02D02 D WHERE D.SALES_CD = Q.SALES_CD) AS ORDRS_NO
+		  FROM TB_QM01M01 Q
+		 WHERE Q.REQ_NO = #{reqNo}
+	</select>
+
+	<!-- Final Pre-Check: 물류완료 처리 권한자(SPECRTS03) 조회 -->
+	<select id="selectSpecrts03UserIds" resultType="String">
+		SELECT CODE_ETC
+		  FROM TB_CM05M01
+		 WHERE CODE_ID = 'SPECRTS03'
+		   AND USE_YN = 'Y'
+		   AND ROWNUM = 1
+	</select>
+
+	<!-- 물류완료 처리 팝업 및 백엔드 Final Pre-Check용 수주 목표 포장비/물류비 및 기완료 누적 실적 조회 -->
+	<select id="selectLgistComplBudgetList" parameterType="Map" resultType="CamelMap">
+		SELECT M.LGIST_NO
+		     , M.CO_CD
+		     , M.ORDRS_NO
+		     , M.FILE_TRGT_KEY
+		     , B02.CLNT_NM AS ORDRS_CLNT_NM
+		     , FN_CM05M01_CD_TO_NM(M.TRNS_DIV) AS TRNS_DIV_NM
+		     , NVL(M.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+		     , NVL(M.PACK_AMT, 0) AS PACK_AMT
+		     , NVL(M.LGIST_AMT, 0) AS LGIST_AMT
+		     , NVL(M.OVER_YN, 'N') AS OVER_YN
+		     , M.LGIST_COMPL_RMK
+		     , (SELECT LISTAGG(SALES_CD, ', ') WITHIN GROUP (ORDER BY SALES_CD ASC)
+		          FROM TB_CR11D01 D1 WHERE D1.LGIST_NO = M.LGIST_NO) AS SALES_CD_LIST
+		     , NVL(
+		           (SELECT CASE
+		                       WHEN COUNT(*) = 1 THEN MIN(REQ_NO) KEEP (DENSE_RANK FIRST ORDER BY REQ_SEQ ASC, REQ_NO ASC)
+		                       WHEN COUNT(*) &gt; 1 THEN MIN(REQ_NO) KEEP (DENSE_RANK FIRST ORDER BY REQ_SEQ ASC, REQ_NO ASC) || ' 외 ' || TO_CHAR(COUNT(*) - 1) || '건'
+		                   END
+		              FROM TB_CR11D04 D4
+		             WHERE D4.LGIST_NO = M.LGIST_NO),
+		           M.REQ_NO
+		       ) AS REQ_NO_DISP
+		     , NVL(TRGT.TRGT_PACK_AMT, 0) AS TRGT_PACK_AMT
+		     , NVL(TRGT.TRGT_LGIST_AMT, 0) AS TRGT_LGIST_AMT
+		     , NVL(TRGT.TRGT_MIX_AMT, 0) AS TRGT_MIX_AMT
+		     , NVL(TRGT.TRGT_TOT_AMT, 0) AS TRGT_TOT_AMT
+		     , NVL(PREV.PREV_COMPL_CNT, 0) AS PREV_COMPL_CNT
+		     , NVL(PREV.PREV_PACK_AMT, 0) AS PREV_PACK_AMT
+		     , NVL(PREV.PREV_LGIST_AMT, 0) AS PREV_LGIST_AMT
+		  FROM TB_CR11M01 M
+		  LEFT OUTER JOIN TB_CR02M01 M01
+		    ON M01.CO_CD = M.CO_CD
+		   AND M01.ORDRS_NO = M.ORDRS_NO
+		  LEFT OUTER JOIN TB_BM02M01 B02
+		    ON B02.CLNT_CD = M01.ORDRS_CLNT_CD
+		  LEFT OUTER JOIN (
+		        SELECT CO_CD
+		             , ORDRS_NO
+		             , SUM(CASE WHEN IS_PACK = 1 AND IS_LGIST = 0 THEN TRGT_AMT ELSE 0 END) AS TRGT_PACK_AMT
+		             , SUM(CASE WHEN IS_LGIST = 1 AND IS_PACK = 0 THEN TRGT_AMT ELSE 0 END) AS TRGT_LGIST_AMT
+		             , SUM(CASE WHEN IS_PACK = 1 AND IS_LGIST = 1 THEN TRGT_AMT ELSE 0 END) AS TRGT_MIX_AMT
+		             , SUM(CASE WHEN IS_PACK = 1 OR  IS_LGIST = 1 THEN TRGT_AMT ELSE 0 END) AS TRGT_TOT_AMT
+		          FROM (
+		                SELECT D2.CO_CD
+		                     , D2.ORDRS_NO
+		                     , CASE
+		                           WHEN UPPER(NVL(D2.EQP_NM, '')) LIKE '%PACK%'
+		                             OR NVL(D2.EQP_NM, '') LIKE '%포장%'
+		                           THEN 1 ELSE 0
+		                       END AS IS_PACK
+		                     , CASE
+		                           WHEN NVL(D2.EQP_NM, '') LIKE '%운송%'
+		                             OR NVL(D2.EQP_NM, '') LIKE '%물류%'
+		                             OR NVL(D2.EQP_NM, '') LIKE '%운반%'
+		                             OR NVL(D2.EQP_NM, '') LIKE '%항송%'
+		                             OR NVL(D2.EQP_NM, '') LIKE '%해상%'
+		                             OR NVL(D2.EQP_NM, '') LIKE '%선적%'
+		                             OR NVL(D2.EQP_NM, '') LIKE '%통관%'
+		                             OR UPPER(NVL(D2.EQP_NM, '')) LIKE '%FREIGHT%'
+		                             OR UPPER(NVL(D2.EQP_NM, '')) LIKE '%SHIPPING%'
+		                             OR UPPER(NVL(D2.EQP_NM, '')) LIKE '%LOGIST%'
+		                           THEN 1 ELSE 0
+		                       END AS IS_LGIST
+		                     , CASE
+		                           WHEN (NVL(D2.TRGT_PCHS_PCOST_MACH, 0) + NVL(D2.TRGT_PCHS_PCOST_ELCTY, 0)) &gt; 0
+		                               THEN (NVL(D2.TRGT_PCHS_PCOST_MACH, 0) + NVL(D2.TRGT_PCHS_PCOST_ELCTY, 0))
+		                           WHEN NVL(D2.EST_EPCT_MAT_PRC, 0) &gt; 0
+		                               THEN NVL(D2.EST_EPCT_MAT_PRC, 0)
+		                           WHEN NVL(D2.ORDRS_PRC, 0) &gt; 0
+		                               THEN NVL(D2.ORDRS_PRC, 0)
+		                           ELSE (NVL(D2.ORDRS_PRC_MACH, 0) + NVL(D2.ORDRS_PRC_ELCTY, 0))
+		                       END AS TRGT_AMT
+		                  FROM TB_CR02D02 D2
+		                 WHERE D2.ORDRS_DTL_DIV10 = 'ORDRSDTLDIV1020'
+		                   AND EXISTS (
+		                         SELECT 1
+		                           FROM TB_CR11M01 X
+		                          WHERE X.CO_CD = D2.CO_CD
+		                            AND X.ORDRS_NO = D2.ORDRS_NO
+		                            AND X.LGIST_NO IN
+		                            <foreach collection="lgistNoList" item="ln" open="(" separator="," close=")">
+		                                #{ln}
+		                            </foreach>
+		                       )
+		               )
+		         GROUP BY CO_CD, ORDRS_NO
+		       ) TRGT
+		    ON TRGT.CO_CD = M.CO_CD
+		   AND TRGT.ORDRS_NO = M.ORDRS_NO
+		  LEFT OUTER JOIN (
+		        SELECT CO_CD
+		             , ORDRS_NO
+		             , COUNT(*) AS PREV_COMPL_CNT
+		             , SUM(NVL(PACK_AMT, 0)) AS PREV_PACK_AMT
+		             , SUM(NVL(LGIST_AMT, 0)) AS PREV_LGIST_AMT
+		          FROM TB_CR11M01
+		         WHERE LGIST_COMPL_YN = 'Y'
+		           AND LGIST_NO NOT IN
+		           <foreach collection="lgistNoList" item="ln" open="(" separator="," close=")">
+		               #{ln}
+		           </foreach>
+		         GROUP BY CO_CD, ORDRS_NO
+		       ) PREV
+		    ON PREV.CO_CD = M.CO_CD
+		   AND PREV.ORDRS_NO = M.ORDRS_NO
+		 WHERE M.LGIST_NO IN
+		 <foreach collection="lgistNoList" item="ln" open="(" separator="," close=")">
+		     #{ln}
+		 </foreach>
+		 ORDER BY M.ORDRS_NO ASC, M.LGIST_NO ASC
+	</select>
 	
 	<delete id="deleteLgistPartDetailAll" parameterType="Map">
 		DELETE TB_CR11D03
@@ -2154,5 +2521,253 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		DELETE TB_CR11D13
 		WHERE LGIST_NO = #{lgistNo}
 	</delete>
+
+	<!-- ========================================================================= -->
+	<!-- CR1002M01: 수주별 물류·포장비 목표 대비 실적 현황 조회                       -->
+	<!--   목표 원천: TB_CR02D02 (ORDRS_DTL_DIV10 = 'ORDRSDTLDIV1020' 부대비용)     -->
+	<!--   우선순위: 목표구매원가(기계+전기) -> 견적예상재료비 -> 수주가             -->
+	<!-- ========================================================================= -->
+	<select id="selectOrdrsLgistCostSummary" parameterType="Map" resultType="CamelMap">
+		WITH ORD_BASE AS (
+			SELECT M.CO_CD
+			     , M.ORDRS_NO
+			     , TO_CHAR(M.ORDRS_DT, 'YYYY-MM-DD') AS ORDRS_DT
+			     , M.ORDRS_CLNT_CD
+			     , B02.CLNT_NM AS ORDRS_CLNT_NM
+			     , M.CLNT_PJT
+			     , FN_CM05M01_CD_TO_NM(M.CLNT_PJT) AS CLNT_PJT_NM
+			     , M.MNG_ID
+			     , FN_CM06M01_ID_TO_NM(M.MNG_ID) AS MNG_ID_NM
+			     , FN_CM05M01_CD_TO_NM(D04.TRNS_DIV) AS TRNS_DIV_NM
+			  FROM TB_CR02M01 M
+			  LEFT OUTER JOIN TB_BM02M01 B02
+			    ON B02.CLNT_CD = M.ORDRS_CLNT_CD
+			  LEFT OUTER JOIN TB_CR02D04 D04
+			    ON D04.CO_CD = M.CO_CD
+			   AND D04.ORDRS_NO = M.ORDRS_NO
+			 WHERE M.CO_CD = #{coCd}
+			 <if test="strtDt != null and !strtDt.equals('')">
+			   AND M.ORDRS_DT &gt;= TO_DATE(#{strtDt}, 'YYYY-MM-DD')
+			 </if>
+			 <if test="endDt != null and !endDt.equals('')">
+			   AND M.ORDRS_DT &lt; TO_DATE(#{endDt}, 'YYYY-MM-DD') + 1
+			 </if>
+			 <if test="ordrsNo != null and !ordrsNo.equals('')">
+			   AND UPPER(M.ORDRS_NO) LIKE '%' || UPPER(#{ordrsNo}) || '%'
+			 </if>
+			 <if test="clntNm != null and !clntNm.equals('')">
+			   AND UPPER(NVL(B02.CLNT_NM, '')) LIKE '%' || UPPER(#{clntNm}) || '%'
+			 </if>
+			 <if test="clntPjt != null and !clntPjt.equals('')">
+			   AND M.CLNT_PJT = #{clntPjt}
+			 </if>
+		)
+		, TRGT_AGG AS (
+			SELECT CO_CD
+			     , ORDRS_NO
+			     , SUM(CASE WHEN IS_PACK = 1 AND IS_LGIST = 0 THEN TRGT_AMT ELSE 0 END) AS TRGT_PACK_AMT
+			     , SUM(CASE WHEN IS_LGIST = 1 AND IS_PACK = 0 THEN TRGT_AMT ELSE 0 END) AS TRGT_LGIST_AMT
+			     , SUM(CASE WHEN IS_PACK = 1 AND IS_LGIST = 1 THEN TRGT_AMT ELSE 0 END) AS TRGT_MIX_AMT
+			     , SUM(CASE WHEN IS_PACK = 1 OR  IS_LGIST = 1 THEN TRGT_AMT ELSE 0 END) AS TRGT_TOT_AMT
+			     , SUM(CASE WHEN IS_PACK = 1 OR  IS_LGIST = 1 THEN 1 ELSE 0 END) AS TRGT_ITEM_CNT
+			  FROM (
+			        SELECT CO_CD
+			             , ORDRS_NO
+			             , CASE
+			                   WHEN UPPER(NVL(EQP_NM, '')) LIKE '%PACK%'
+			                     OR NVL(EQP_NM, '') LIKE '%포장%'
+			                   THEN 1 ELSE 0
+			               END AS IS_PACK
+			             , CASE
+			                   WHEN NVL(EQP_NM, '') LIKE '%운송%'
+			                     OR NVL(EQP_NM, '') LIKE '%물류%'
+			                     OR NVL(EQP_NM, '') LIKE '%운반%'
+			                     OR NVL(EQP_NM, '') LIKE '%항송%'
+			                     OR NVL(EQP_NM, '') LIKE '%해상%'
+			                     OR NVL(EQP_NM, '') LIKE '%선적%'
+			                     OR NVL(EQP_NM, '') LIKE '%통관%'
+			                     OR UPPER(NVL(EQP_NM, '')) LIKE '%FREIGHT%'
+			                     OR UPPER(NVL(EQP_NM, '')) LIKE '%SHIPPING%'
+			                     OR UPPER(NVL(EQP_NM, '')) LIKE '%LOGIST%'
+			                   THEN 1 ELSE 0
+			               END AS IS_LGIST
+			             , CASE
+			                   WHEN (NVL(TRGT_PCHS_PCOST_MACH, 0) + NVL(TRGT_PCHS_PCOST_ELCTY, 0)) &gt; 0
+			                       THEN (NVL(TRGT_PCHS_PCOST_MACH, 0) + NVL(TRGT_PCHS_PCOST_ELCTY, 0))
+			                   WHEN NVL(EST_EPCT_MAT_PRC, 0) &gt; 0
+			                       THEN NVL(EST_EPCT_MAT_PRC, 0)
+			                   WHEN NVL(ORDRS_PRC, 0) &gt; 0
+			                       THEN NVL(ORDRS_PRC, 0)
+			                   ELSE (NVL(ORDRS_PRC_MACH, 0) + NVL(ORDRS_PRC_ELCTY, 0))
+			               END AS TRGT_AMT
+			          FROM TB_CR02D02
+			         WHERE CO_CD = #{coCd}
+			           AND ORDRS_DTL_DIV10 = 'ORDRSDTLDIV1020'
+			       )
+			 GROUP BY CO_CD, ORDRS_NO
+		)
+		, ACT_AGG AS (
+			SELECT CO_CD
+			     , ORDRS_NO
+			     , COUNT(*) AS LGIST_REQ_CNT
+			     , SUM(CASE WHEN LGIST_COMPL_YN = 'Y' THEN 1 ELSE 0 END) AS COMPL_CNT
+			     , SUM(CASE WHEN LGIST_COMPL_YN = 'Y' THEN NVL(PACK_AMT, 0) ELSE 0 END) AS ACT_PACK_AMT
+			     , SUM(CASE WHEN LGIST_COMPL_YN = 'Y' THEN NVL(LGIST_AMT, 0) ELSE 0 END) AS ACT_LGIST_AMT
+			     , MAX(CASE WHEN LGIST_COMPL_YN = 'Y' THEN TO_CHAR(LGIST_COMPL_DTTM, 'YYYY-MM-DD') END) AS LAST_COMPL_DT
+			  FROM TB_CR11M01
+			 WHERE CO_CD = #{coCd}
+			 GROUP BY CO_CD, ORDRS_NO
+		)
+		SELECT Z.*
+		  FROM (
+		        SELECT O.CO_CD
+		             , O.ORDRS_NO
+		             , O.ORDRS_DT
+		             , O.ORDRS_CLNT_CD
+		             , O.ORDRS_CLNT_NM
+		             , O.CLNT_PJT
+		             , O.CLNT_PJT_NM
+		             , O.MNG_ID
+		             , O.MNG_ID_NM
+		             , O.TRNS_DIV_NM
+		             , NVL(T.TRGT_ITEM_CNT, 0) AS TRGT_ITEM_CNT
+		             , NVL(T.TRGT_PACK_AMT, 0) AS TRGT_PACK_AMT
+		             , NVL(T.TRGT_LGIST_AMT, 0) AS TRGT_LGIST_AMT
+		             , NVL(T.TRGT_MIX_AMT, 0) AS TRGT_MIX_AMT
+		             , NVL(T.TRGT_TOT_AMT, 0) AS TRGT_TOT_AMT
+		             , NVL(A.LGIST_REQ_CNT, 0) AS LGIST_REQ_CNT
+		             , NVL(A.COMPL_CNT, 0) AS COMPL_CNT
+		             , NVL(A.ACT_PACK_AMT, 0) AS ACT_PACK_AMT
+		             , NVL(A.ACT_LGIST_AMT, 0) AS ACT_LGIST_AMT
+		             , (NVL(A.ACT_PACK_AMT, 0) + NVL(A.ACT_LGIST_AMT, 0)) AS ACT_TOT_AMT
+		             , (NVL(T.TRGT_PACK_AMT, 0) - NVL(A.ACT_PACK_AMT, 0)) AS DIFF_PACK_AMT
+		             , (NVL(T.TRGT_LGIST_AMT, 0) - NVL(A.ACT_LGIST_AMT, 0)) AS DIFF_LGIST_AMT
+		             , (NVL(T.TRGT_TOT_AMT, 0) - (NVL(A.ACT_PACK_AMT, 0) + NVL(A.ACT_LGIST_AMT, 0))) AS DIFF_TOT_AMT
+		             , CASE
+		                   WHEN NVL(T.TRGT_TOT_AMT, 0) &gt; 0
+		                       THEN ROUND(((NVL(A.ACT_PACK_AMT, 0) + NVL(A.ACT_LGIST_AMT, 0)) / NVL(T.TRGT_TOT_AMT, 0)) * 100, 1)
+		                   ELSE 0
+		               END AS EXEC_RATE
+		             , A.LAST_COMPL_DT
+		             , CASE
+		                   WHEN NVL(T.TRGT_TOT_AMT, 0) &lt;= 0 THEN 'UNSET'
+		                   WHEN (NVL(T.TRGT_PACK_AMT, 0) &gt; 0 AND NVL(A.ACT_PACK_AMT, 0) &gt; NVL(T.TRGT_PACK_AMT, 0))
+		                     OR (NVL(T.TRGT_LGIST_AMT, 0) &gt; 0 AND NVL(A.ACT_LGIST_AMT, 0) &gt; NVL(T.TRGT_LGIST_AMT, 0))
+		                     OR (NVL(T.TRGT_TOT_AMT, 0) &gt; 0
+		                         AND (NVL(A.ACT_PACK_AMT, 0) + NVL(A.ACT_LGIST_AMT, 0)) &gt; NVL(T.TRGT_TOT_AMT, 0))
+		                   THEN 'OVER'
+		                   ELSE 'OK'
+		               END AS BUDGET_STS_CD
+		             , CASE
+		                   WHEN NVL(T.TRGT_TOT_AMT, 0) &lt;= 0 THEN '목표 미설정'
+		                   WHEN (NVL(T.TRGT_PACK_AMT, 0) &gt; 0 AND NVL(A.ACT_PACK_AMT, 0) &gt; NVL(T.TRGT_PACK_AMT, 0))
+		                     OR (NVL(T.TRGT_LGIST_AMT, 0) &gt; 0 AND NVL(A.ACT_LGIST_AMT, 0) &gt; NVL(T.TRGT_LGIST_AMT, 0))
+		                     OR (NVL(T.TRGT_TOT_AMT, 0) &gt; 0
+		                         AND (NVL(A.ACT_PACK_AMT, 0) + NVL(A.ACT_LGIST_AMT, 0)) &gt; NVL(T.TRGT_TOT_AMT, 0))
+		                   THEN '목표초과'
+		                   ELSE '정상'
+		               END AS BUDGET_STS_NM
+		          FROM ORD_BASE O
+		          LEFT OUTER JOIN TRGT_AGG T
+		            ON T.CO_CD = O.CO_CD
+		           AND T.ORDRS_NO = O.ORDRS_NO
+		          LEFT OUTER JOIN ACT_AGG A
+		            ON A.CO_CD = O.CO_CD
+		           AND A.ORDRS_NO = O.ORDRS_NO
+		         WHERE (NVL(T.TRGT_ITEM_CNT, 0) &gt; 0 OR NVL(A.LGIST_REQ_CNT, 0) &gt; 0)
+		       ) Z
+		 WHERE 1=1
+		 <if test="budgetStsCd != null and !budgetStsCd.equals('')">
+		   AND Z.BUDGET_STS_CD = #{budgetStsCd}
+		 </if>
+		 <if test="hasActOnly != null and hasActOnly == 'Y'.toString()">
+		   AND Z.COMPL_CNT &gt; 0
+		 </if>
+		 ORDER BY CASE Z.BUDGET_STS_CD WHEN 'OVER' THEN 0 WHEN 'OK' THEN 1 ELSE 2 END
+		        , Z.ORDRS_DT DESC
+		        , Z.ORDRS_NO DESC
+	</select>
+
+	<!-- CR1002M01 하단1: 선택 수주의 물류요청서별 실적 비용 상세 목록 -->
+	<select id="selectOrdrsLgistCostDetail" parameterType="Map" resultType="CamelMap">
+		SELECT M.CO_CD
+		     , M.ORDRS_NO
+		     , M.LGIST_NO
+		     , M.FILE_TRGT_KEY
+		     , M.PBLICTE_DT AS PBLICTE_DT
+		     , FN_CM05M01_CD_TO_NM(M.TRNS_DIV) AS TRNS_DIV_NM
+		     , M.ARVL_PLACE
+		     , M.SHIPMNT_DT AS SHIPMNT_DT
+		     , NVL(M.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+		     , TO_CHAR(M.LGIST_COMPL_DTTM, 'YYYY-MM-DD') AS LGIST_COMPL_DT
+		     , FN_CM06M01_ID_TO_NM(M.LGIST_COMPL_ID) AS LGIST_COMPL_NM
+		     , NVL(M.PACK_AMT, 0) AS PACK_AMT
+		     , NVL(M.LGIST_AMT, 0) AS LGIST_AMT
+		     , (NVL(M.PACK_AMT, 0) + NVL(M.LGIST_AMT, 0)) AS TOT_AMT
+		     , NVL(M.OVER_YN, 'N') AS OVER_YN
+		     , M.LGIST_COMPL_RMK
+		     , (SELECT LISTAGG(SALES_CD, ', ') WITHIN GROUP (ORDER BY SALES_CD ASC)
+		          FROM TB_CR11D01 D1 WHERE D1.LGIST_NO = M.LGIST_NO) AS SALES_CD_LIST
+		     , NVL(
+		           (SELECT CASE
+		                       WHEN COUNT(*) = 1 THEN MIN(REQ_NO) KEEP (DENSE_RANK FIRST ORDER BY REQ_SEQ ASC, REQ_NO ASC)
+		                       WHEN COUNT(*) &gt; 1 THEN MIN(REQ_NO) KEEP (DENSE_RANK FIRST ORDER BY REQ_SEQ ASC, REQ_NO ASC) || ' 외 ' || TO_CHAR(COUNT(*) - 1) || '건'
+		                   END
+		              FROM TB_CR11D04 D4
+		             WHERE D4.LGIST_NO = M.LGIST_NO),
+		           M.REQ_NO
+		       ) AS REQ_NO_DISP
+		  FROM TB_CR11M01 M
+		 WHERE M.CO_CD = #{coCd}
+		   AND M.ORDRS_NO = #{ordrsNo}
+		 ORDER BY M.LGIST_NO DESC
+	</select>
+
+	<!-- CR1002M01 하단2: 선택 수주의 TB_CR02D02 부대비용 목표 산출 근거 목록 -->
+	<select id="selectOrdrsLgistTargetDetail" parameterType="Map" resultType="CamelMap">
+		SELECT D.CO_CD
+		     , D.ORDRS_NO
+		     , D.ORDRS_SEQ
+		     , D.EQP_NM
+		     , CASE
+		           WHEN (UPPER(NVL(D.EQP_NM, '')) LIKE '%PACK%' OR NVL(D.EQP_NM, '') LIKE '%포장%')
+		            AND (NVL(D.EQP_NM, '') LIKE '%운송%' OR NVL(D.EQP_NM, '') LIKE '%물류%' OR NVL(D.EQP_NM, '') LIKE '%운반%'
+		              OR NVL(D.EQP_NM, '') LIKE '%항송%' OR NVL(D.EQP_NM, '') LIKE '%해상%' OR NVL(D.EQP_NM, '') LIKE '%선적%'
+		              OR NVL(D.EQP_NM, '') LIKE '%통관%' OR UPPER(NVL(D.EQP_NM, '')) LIKE '%FREIGHT%'
+		              OR UPPER(NVL(D.EQP_NM, '')) LIKE '%SHIPPING%' OR UPPER(NVL(D.EQP_NM, '')) LIKE '%LOGIST%')
+		           THEN '포장+물류(합계반영)'
+		           WHEN (UPPER(NVL(D.EQP_NM, '')) LIKE '%PACK%' OR NVL(D.EQP_NM, '') LIKE '%포장%')
+		           THEN '포장비'
+		           WHEN (NVL(D.EQP_NM, '') LIKE '%운송%' OR NVL(D.EQP_NM, '') LIKE '%물류%' OR NVL(D.EQP_NM, '') LIKE '%운반%'
+		              OR NVL(D.EQP_NM, '') LIKE '%항송%' OR NVL(D.EQP_NM, '') LIKE '%해상%' OR NVL(D.EQP_NM, '') LIKE '%선적%'
+		              OR NVL(D.EQP_NM, '') LIKE '%통관%' OR UPPER(NVL(D.EQP_NM, '')) LIKE '%FREIGHT%'
+		              OR UPPER(NVL(D.EQP_NM, '')) LIKE '%SHIPPING%' OR UPPER(NVL(D.EQP_NM, '')) LIKE '%LOGIST%')
+		           THEN '물류비'
+		           ELSE '기타부대비용(미반영)'
+		       END AS COST_CAT_NM
+		     , (NVL(D.TRGT_PCHS_PCOST_MACH, 0) + NVL(D.TRGT_PCHS_PCOST_ELCTY, 0)) AS TRGT_PCHS_PCOST_TOT
+		     , NVL(D.EST_EPCT_MAT_PRC, 0) AS EST_EPCT_MAT_PRC
+		     , CASE WHEN NVL(D.ORDRS_PRC, 0) &gt; 0 THEN NVL(D.ORDRS_PRC, 0) ELSE (NVL(D.ORDRS_PRC_MACH, 0) + NVL(D.ORDRS_PRC_ELCTY, 0)) END AS ORDRS_PRC
+		     , CASE
+		           WHEN (NVL(D.TRGT_PCHS_PCOST_MACH, 0) + NVL(D.TRGT_PCHS_PCOST_ELCTY, 0)) &gt; 0 THEN '목표구매원가'
+		           WHEN NVL(D.EST_EPCT_MAT_PRC, 0) &gt; 0 THEN '견적예상재료비'
+		           ELSE '수주가'
+		       END AS APPLIED_BASIS_NM
+		     , CASE
+		           WHEN (NVL(D.TRGT_PCHS_PCOST_MACH, 0) + NVL(D.TRGT_PCHS_PCOST_ELCTY, 0)) &gt; 0
+		               THEN (NVL(D.TRGT_PCHS_PCOST_MACH, 0) + NVL(D.TRGT_PCHS_PCOST_ELCTY, 0))
+		           WHEN NVL(D.EST_EPCT_MAT_PRC, 0) &gt; 0
+		               THEN NVL(D.EST_EPCT_MAT_PRC, 0)
+		           WHEN NVL(D.ORDRS_PRC, 0) &gt; 0
+		               THEN NVL(D.ORDRS_PRC, 0)
+		           ELSE (NVL(D.ORDRS_PRC_MACH, 0) + NVL(D.ORDRS_PRC_ELCTY, 0))
+		       END AS APPLIED_TRGT_AMT
+		     , D.DTL_RMK
+		  FROM TB_CR02D02 D
+		 WHERE D.CO_CD = #{coCd}
+		   AND D.ORDRS_NO = #{ordrsNo}
+		   AND D.ORDRS_DTL_DIV10 = 'ORDRSDTLDIV1020'
+		 ORDER BY NVL(D.SORT_NO, 999999), D.ORDRS_SEQ ASC
+	</select>
 
 </mapper>

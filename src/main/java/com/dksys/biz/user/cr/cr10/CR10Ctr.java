@@ -81,10 +81,14 @@ public class CR10Ctr {
 
 			List<Map<String, String>> lgistItemPartList = cr10Svc.selectLgistItemPartList(paramMap);
 			model.addAttribute("lgistItemPartList", lgistItemPartList);
+
+			List<Map<String, String>> lgistReqList = cr10Svc.selectLgistReqMapList(paramMap);
+			model.addAttribute("lgistReqList", lgistReqList);
 		} else {
 			model.addAttribute("lgistItemList", java.util.Collections.emptyList());
 			model.addAttribute("lgistPartList", java.util.Collections.emptyList());
 			model.addAttribute("lgistItemPartList", java.util.Collections.emptyList());
+			model.addAttribute("lgistReqList", java.util.Collections.emptyList());
 		}
 
 		return "jsonView";
@@ -405,12 +409,57 @@ public class CR10Ctr {
 	  	return "jsonView";
 	}
 
+	@PostMapping("/selectLgistComplBudgetCheck")
+	public String selectLgistComplBudgetCheck(@RequestBody Map<String, Object> paramMap, ModelMap model) {
+		try {
+			List<Map<String, Object>> resultList = cr10Svc.selectLgistComplBudgetList(paramMap);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultList", resultList);
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/selectOrdrsLgistCostSummary")
+	public String selectOrdrsLgistCostSummary(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			List<Map<String, Object>> resultList = cr10Svc.selectOrdrsLgistCostSummary(paramMap);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultList", resultList);
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/selectOrdrsLgistCostDetail")
+	public String selectOrdrsLgistCostDetail(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		try {
+			List<Map<String, Object>> lgistList = cr10Svc.selectOrdrsLgistCostDetail(paramMap);
+			List<Map<String, Object>> targetList = cr10Svc.selectOrdrsLgistTargetDetail(paramMap);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("lgistList", lgistList);
+			model.addAttribute("targetList", targetList);
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		}
+		return "jsonView";
+	}
+
 	@PostMapping("/updateLgistCompl")
 	public String updateLgistCompl(@RequestBody List<Map<String, String>> paramList, ModelMap model) throws Exception {
 		try {
 			cr10Svc.updateLgistCompl(paramList);
 			model.addAttribute("resultCode", 200);
-			model.addAttribute("resultMessage", "배송완료 처리가 완료되었습니다.");
+			boolean isCancel = paramList != null && !paramList.isEmpty() && "N".equalsIgnoreCase(paramList.get(0).get("lgistComplYn"));
+			model.addAttribute("resultMessage", isCancel ? "완료취소 처리가 완료되었습니다." : "배송완료 처리가 완료되었습니다.");
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 500);
 			model.addAttribute("resultMessage", "처리 중 오류가 발생했습니다: " + e.getMessage());
