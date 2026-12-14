@@ -27,7 +27,7 @@
 <script type="text/javascript" src="/static/js/ax5/ax5toast.min.js"></script>
 <script type="text/javascript" src="/static/js/global.js"></script>
 <script type="text/javascript" src="/static/js/jquery.blockUI.js"></script>
-<script type="text/javascript" src="/static/js/sv/sv01SurveyCommon.js"></script>
+<script type="text/javascript" src="/static/js/sv/sv01SurveyCommon.js?v=20261214b"></script>
 
 <style>
 	.sv-tabs {
@@ -288,6 +288,7 @@
 		<div class="contents no_bg">
 			<ul class="btn_ul">
 				<li class="btn_r">
+					<a onclick="printAnalyticsReport();"><button type="button" class="bg_gray">결과통계표 출력</button></a>
 					<a onclick="printSurveySheet();"><button type="button" class="bg_gray">설문지 출력</button></a>
 					<a onclick="resetFilter();"><button type="button" class="bg_gray">초기화</button></a>
 					<a onclick="onSearchClick();"><button type="button" class="bg_gray">검 색</button></a>
@@ -497,6 +498,8 @@
 						</label>
 					</div>
 					<div class="add_btn_small pdl10">
+						<a onclick="printSelectedResponse();" style="height: 30px; line-height: 28px; width: 112px;"><i class="fas fa-print"></i> 선택 개인별 출력</a>
+						<a onclick="printAllResponses();" style="height: 30px; line-height: 28px; width: 112px;"><i class="fas fa-print"></i> 전체 개인별 출력</a>
 						<a onclick="exportResponseExcel();" style="height: 30px; line-height: 28px; width: 100px;"><i class="fas fa-file-excel"></i> 엑셀다운로드</a>
 					</div>
 				</div>
@@ -504,7 +507,10 @@
 				<div id="respDetailPanel" class="sv-detail-panel" style="display: none;">
 					<div style="display:flex; justify-content:space-between; align-items:center;">
 						<strong style="font-size:13px; color:#1f3366;" id="respDetailTitle">선택 응답 서술형 · 기타 입력 전문</strong>
-						<button type="button" class="btn btn-xs btn-default" onclick="closeRespDetail();">닫기</button>
+						<div style="display:flex; gap:6px; align-items:center;">
+							<button type="button" class="btn btn-xs btn-primary" onclick="printSelectedResponse();"><i class="fas fa-print"></i> 개인 설문결과 출력</button>
+							<button type="button" class="btn btn-xs btn-default" onclick="closeRespDetail();">닫기</button>
+						</div>
 					</div>
 					<div id="respDetailBody" class="sv-detail-grid"></div>
 				</div>
@@ -1352,8 +1358,11 @@
 		}
 	}
 
+	var selectedRespItem = null;
+
 	function showRespDetail(item) {
 		if (!item) return;
+		selectedRespItem = item;
 		var info = (analyticsCache && analyticsCache.surveyInfo) ? analyticsCache.surveyInfo : {};
 		var isAnon = info.anonYn === 'Y';
 		var includeAi = info.aiSecYn === 'Y';
@@ -1424,6 +1433,7 @@
 	}
 
 	function closeRespDetail() {
+		selectedRespItem = null;
 		$('#respDetailPanel').hide();
 		if (respGrid && respGrid.list && $('#tabResponses').is(':visible')) {
 			resizeGrid(respGrid.list.length);
@@ -1434,6 +1444,68 @@
 		if (!respGrid) return;
 		var surveyId = $('#surveyId_S').val() || 'SURVEY';
 		respGrid.exportExcel('설문결과_' + surveyId + '.xls');
+	}
+
+	function printAnalyticsReport() {
+		if (!analyticsCache || !analyticsCache.surveyInfo) {
+			alert('출력할 결과 통계 데이터가 없습니다.');
+			return;
+		}
+		var filters = [];
+		var q1Dept = $('#q1Dept_S').val();
+		var q2Job = $('#q2Job_S').val();
+		var q4Freq = $('#q4Freq_S').val();
+		var chCd = $('#channelCd_S').val();
+		if (q1Dept) filters.push('부서: ' + $('#q1Dept_S option:selected').text());
+		if (q2Job) filters.push('직무: ' + $('#q2Job_S option:selected').text());
+		if (q4Freq) filters.push('사용빈도: ' + $('#q4Freq_S option:selected').text());
+		if (chCd) filters.push('채널: ' + $('#channelCd_S option:selected').text());
+		var filterSummary = filters.length > 0 ? filters.join(' | ') : '전체 응답';
+		SV01Common.printAnalyticsReport(analyticsCache, filterSummary);
+	}
+
+	function printSelectedResponse() {
+		if (!analyticsCache || !analyticsCache.surveyInfo) {
+			alert('출력할 설문 정보가 없습니다.');
+			return;
+		}
+		var targetItem = selectedRespItem;
+		if (!targetItem && respGrid) {
+			var sel = respGrid.getList('selected') || [];
+			if (sel.length > 0) targetItem = sel[0];
+		}
+		if (!targetItem || !targetItem._raw) {
+			alert('출력할 응답 행을 목록에서 먼저 선택해 주세요.');
+			return;
+		}
+		var info = analyticsCache.surveyInfo;
+		SV01Common.printIndividualResponses(info, [targetItem._raw], SV01Common.splitLines(info.funcOptText));
+	}
+
+	function printAllResponses() {
+		if (!analyticsCache || !analyticsCache.surveyInfo) {
+			alert('출력할 설문 정보가 없습니다.');
+			return;
+		}
+		var rawList = [];
+		if (respGrid && respGrid.list && respGrid.list.length > 0) {
+			for (var i = 0; i < respGrid.list.length; i++) {
+				if (respGrid.list[i] && respGrid.list[i]._raw) {
+					rawList.push(respGrid.list[i]._raw);
+				}
+			}
+		} else if (analyticsCache.responseList && analyticsCache.responseList.length > 0) {
+			rawList = analyticsCache.responseList;
+		}
+		if (rawList.length === 0) {
+			alert('출력할 설문 응답이 없습니다.');
+			return;
+		}
+		if (rawList.length > 10 && !confirm('현재 조회된 ' + rawList.length + '건의 개인별 설문결과를 일괄 출력하시겠습니까?\n(응답자별 페이지 분할로 출력됩니다.)')) {
+			return;
+		}
+		var info = analyticsCache.surveyInfo;
+		SV01Common.printIndividualResponses(info, rawList, SV01Common.splitLines(info.funcOptText));
 	}
 
 	function printSurveySheet() {

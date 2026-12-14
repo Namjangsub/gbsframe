@@ -949,8 +949,8 @@
 
         var bodyHtml =
             '<table class="p-page-wrap">' +
-            '<thead><tr><td class="p-page-space">&nbsp;</td></tr></thead>' +
-            '<tfoot><tr><td class="p-page-space">&nbsp;</td></tr></tfoot>' +
+            '<thead><tr><td class="p-page-space"><div class="p-space-top">&nbsp;</div></td></tr></thead>' +
+            '<tfoot><tr><td class="p-page-space"><div class="p-space-bot">&nbsp;</div></td></tr></tfoot>' +
             '<tbody><tr><td class="p-page-body">' +
             '<div class="p-doc">' +
                 '<div class="p-header">' +
@@ -1029,13 +1029,15 @@
             '</td></tr></tbody></table>';
 
         var printCss =
-            '@page { size: A4 portrait; margin: 10mm 10mm 10mm 10mm; }' +
+            '@page { size: A4 portrait; margin: 0; }' +
             '* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
             'html, body { margin: 0; padding: 0; width: 100%; font-family: "Malgun Gothic", "Noto Sans KR", Dotum, sans-serif; font-size: 9.2pt; line-height: 1.42; color: #111; background: #fff; }' +
             '.p-page-wrap { width: 100%; border-collapse: collapse; border: none; }' +
             '.p-page-wrap > thead { display: table-header-group; }' +
             '.p-page-wrap > tfoot { display: table-footer-group; }' +
-            '.p-page-wrap > thead > tr > td.p-page-space, .p-page-wrap > tfoot > tr > td.p-page-space { height: 8mm; padding: 0; border: none; font-size: 1pt; line-height: 8mm; color: transparent; }' +
+            '.p-page-wrap td.p-page-space { padding: 0; border: none; }' +
+            '.p-space-top { height: 15mm; line-height: 15mm; font-size: 1pt; color: transparent; }' +
+            '.p-space-bot { height: 5mm; line-height: 5mm; font-size: 1pt; color: transparent; }' +
             '.p-page-wrap > tbody > tr > td.p-page-body { padding: 0 10mm; border: none; vertical-align: top; }' +
             '.p-doc { width: 100%; }' +
             '.p-header { border: 1.5px solid #223b74; border-top: 4px solid #223b74; padding: 9px 12px; margin-bottom: 8px; }' +
@@ -1068,6 +1070,13 @@
         var fullHtml = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>' + esc(title) + '</title>' +
             '<style>' + printCss + '</style></head><body>' + bodyHtml + '</body></html>';
 
+        openPrintFrame(fullHtml);
+    };
+
+    /**
+     * 숨김 iframe 공용 인쇄 헬퍼 (팝업 차단 무관)
+     */
+    function openPrintFrame(fullHtml) {
         $('#sv01PrintFrame').remove();
         var iframe = document.createElement('iframe');
         iframe.id = 'sv01PrintFrame';
@@ -1088,6 +1097,495 @@
             iframe.contentWindow.focus();
             iframe.contentWindow.print();
         }, 250);
+    }
+
+    function formatNowYmdHm() {
+        var d = new Date();
+        function pad(n) { return n < 10 ? ('0' + n) : String(n); }
+        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+            ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    }
+
+    /**
+     * 결과 통계표 A4 세로 출력 (SV0102M01 탭 1 기준)
+     */
+    SV01Common.printAnalyticsReport = function (analyticsData, filterSummary) {
+        if (!analyticsData || !analyticsData.surveyInfo) {
+            alert('출력할 결과 통계 데이터가 없습니다.');
+            return;
+        }
+        var esc = SV01Common.escHtml;
+        var info = analyticsData.surveyInfo || {};
+        var sum = analyticsData.summary || {};
+        var isAnon = info.anonYn === 'Y';
+        var includeAi = info.aiSecYn === 'Y';
+        var sysNm = info.systemNm || 'GBS ERP';
+        var legacyNm = info.legacyWorkMethod || '기존 방식';
+        var title = (info.surveyTitle || (sysNm + ' 설문조사')) + ' — 결과 통계표';
+        var periodTxt = SV01Common.formatPeriodText(info.startDt, info.endDt) || '미지정';
+        var printedAt = formatNowYmdHm();
+
+        function fmtZeroNum(val, suffix) {
+            var n = Number(val || 0);
+            return n === 0 ? '' : (n + (suffix || ''));
+        }
+        function fmtZeroDec(val, digits, suffix) {
+            var n = Number(val || 0);
+            return n === 0 ? '' : (n.toFixed(digits) + (suffix || ''));
+        }
+        function fmtZeroCntRate(cnt, rate, unit) {
+            var c = Number(cnt || 0);
+            return c === 0 ? '' : (c + (unit || '') + ' (' + Number(rate || 0).toFixed(1) + '%)');
+        }
+
+        function renderFreqCard(cardTitle, list, labelGroup, subHint) {
+            var rowsHtml = '';
+            if (!list || list.length === 0) {
+                rowsHtml = '<tr><td colspan="4" class="c" style="color:#888;">응답 데이터가 없습니다.</td></tr>';
+            } else {
+                for (var i = 0; i < list.length; i++) {
+                    var it = list[i];
+                    var lbl = labelGroup ? SV01Common.labelOf(labelGroup, it.code, legacyNm) : SV01Common.labelOf('', it.code, legacyNm);
+                    var rate = Number(it.rate || 0);
+                    rowsHtml += '<tr>' +
+                        '<td class="l">' + esc(lbl) + '</td>' +
+                        '<td class="r">' + fmtZeroNum(it.count) + '</td>' +
+                        '<td class="r">' + fmtZeroDec(rate, 1, '%') + '</td>' +
+                        '<td>' + (rate > 0 ? '<div class="pr-bar-w"><div class="pr-bar-f" style="width:' + Math.min(100, rate) + '%;"></div></div>' : '') + '</td>' +
+                        '</tr>';
+                }
+            }
+            return '<div class="pr-card">' +
+                '<div class="pr-card-head"><span>' + esc(cardTitle) + '</span>' + (subHint ? '<span class="pr-sub">' + esc(subHint) + '</span>' : '') + '</div>' +
+                '<table class="pr-tbl"><thead><tr><th>항목</th><th style="width:48px;">건수</th><th style="width:56px;">비율</th><th style="width:92px;">분포</th></tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody></table></div>';
+        }
+
+        function renderQ9Card(cardTitle, list, labelGroup) {
+            var rowsHtml = '';
+            if (!list || list.length === 0) {
+                rowsHtml = '<tr><td colspan="5" class="c" style="color:#888;">응답 데이터가 없습니다.</td></tr>';
+            } else {
+                for (var i = 0; i < list.length; i++) {
+                    var it = list[i];
+                    var lbl = SV01Common.labelOf(labelGroup, it.code);
+                    var validRate = it.validRate != null ? Number(it.validRate) : null;
+                    rowsHtml += '<tr>' +
+                        '<td class="l">' + esc(lbl) + '</td>' +
+                        '<td class="r">' + fmtZeroNum(it.count) + '</td>' +
+                        '<td class="r">' + fmtZeroDec(it.totalRate, 1, '%') + '</td>' +
+                        '<td class="r">' + (validRate != null ? fmtZeroDec(validRate, 1, '%') : '<span style="color:#888;">모수 제외</span>') + '</td>' +
+                        '<td>' + (validRate != null ? (validRate > 0 ? '<div class="pr-bar-w"><div class="pr-bar-f pr-bar-pos" style="width:' + Math.min(100, validRate) + '%;"></div></div>' : '') : '<span style="color:#888;">-</span>') + '</td>' +
+                        '</tr>';
+                }
+            }
+            return '<div class="pr-card pr-full">' +
+                '<div class="pr-card-head"><span>' + esc(cardTitle) + '</span><span class="pr-sub">\'비교 불가\' 분리 및 유효 비율 병기</span></div>' +
+                '<table class="pr-tbl"><thead><tr><th>응답 구간</th><th style="width:52px;">건수</th><th style="width:72px;">전체 대비</th><th style="width:78px;">유효 비율</th><th style="width:120px;">유효 분포</th></tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody></table></div>';
+        }
+
+        function renderScaleCard(cardTitle, list, groupKey) {
+            var rowsHtml = '';
+            if (!list || list.length === 0) {
+                rowsHtml = '<tr><td colspan="8" class="c" style="color:#888;">응답 데이터가 없습니다.</td></tr>';
+            } else {
+                for (var i = 0; i < list.length; i++) {
+                    var s = list[i];
+                    var lbl = SV01Common.labelOf(groupKey, s.key);
+                    rowsHtml += '<tr>' +
+                        '<td class="l">' + esc(lbl) + '</td>' +
+                        '<td class="r">' + fmtZeroNum(s.validCnt) + '</td>' +
+                        '<td class="r">' + fmtZeroNum(s.naCnt) + '</td>' +
+                        '<td class="r b">' + fmtZeroDec(s.avg, 2) + '</td>' +
+                        '<td class="r">' + fmtZeroDec(s.stdDev, 2) + '</td>' +
+                        '<td class="r" style="color:#b52b27;">' + fmtZeroCntRate(s.negCnt, s.negRate) + '</td>' +
+                        '<td class="r">' + fmtZeroCntRate(s.midCnt, s.midRate) + '</td>' +
+                        '<td class="r" style="color:#1a7f37; font-weight:700;">' + fmtZeroCntRate(s.posCnt, s.posRate) + '</td>' +
+                        '</tr>';
+                }
+            }
+            return '<div class="pr-card pr-full">' +
+                '<div class="pr-card-head"><span>' + esc(cardTitle) + '</span><span class="pr-sub">5점 척도 · 해당 없음 분리</span></div>' +
+                '<table class="pr-tbl"><thead><tr><th>평가 항목</th><th style="width:42px;">유효</th><th style="width:46px;">해당없음</th>' +
+                '<th style="width:48px;">평균</th><th style="width:50px;">표준편차</th>' +
+                '<th style="width:76px;">부정(1~2)</th><th style="width:70px;">중립(3)</th><th style="width:76px;">긍정(4~5)</th></tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody></table></div>';
+        }
+
+        function renderCrossCard(cross) {
+            var c = cross || {};
+            var coreCnt = c.coreCnt || 0;
+            var interCnt = c.intermittentCnt || 0;
+            var coreList = c.corePainList || [];
+            var interList = c.intermittentPainList || [];
+            var interMap = {};
+            for (var i = 0; i < interList.length; i++) interMap[interList[i].code] = interList[i];
+
+            var rowsHtml = '';
+            for (var j = 0; j < coreList.length; j++) {
+                var item = coreList[j];
+                var it = interMap[item.code] || { count: 0, rate: 0 };
+                rowsHtml += '<tr>' +
+                    '<td class="l">' + esc(SV01Common.labelOf('pain', item.code)) + '</td>' +
+                    '<td class="r">' + fmtZeroCntRate(item.count, item.rate, '건') + '</td>' +
+                    '<td class="r">' + fmtZeroCntRate(it.count, it.rate, '건') + '</td>' +
+                    '</tr>';
+            }
+            if (!rowsHtml) {
+                rowsHtml = '<tr><td colspan="3" class="c" style="color:#888;">응답 데이터가 없습니다.</td></tr>';
+            }
+            var sub = '핵심(주1회↑): ' + coreCnt + '명 (만족도 ' + Number(c.coreSatAvg || 0).toFixed(2) + '점) | 간헐: ' + interCnt + '명 (만족도 ' + Number(c.intermittentSatAvg || 0).toFixed(2) + '점)';
+            return '<div class="pr-card pr-full">' +
+                '<div class="pr-card-head"><span>[교차분석] 사용 빈도별 만족도 및 Q14 불편 사항 비교</span><span class="pr-sub">' + esc(sub) + '</span></div>' +
+                '<table class="pr-tbl"><thead><tr><th>Q14 불편 사항 항목</th><th style="width:115px;">핵심 사용자 (' + coreCnt + '명)</th><th style="width:115px;">간헐적 사용자 (' + interCnt + '명)</th></tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody></table></div>';
+        }
+
+        var targetSub = (sum.targetCnt && Number(sum.targetCnt) > 0)
+            ? ('대상 ' + sum.targetCnt + '명 중 ' + (sum.totalParticipateCnt || 0) + '명 참여 (' + Number(sum.targetResponseRate || 0).toFixed(1) + '%)')
+            : ('전체 참여 이력 ' + (sum.totalParticipateCnt || 0) + '명');
+
+        var cardsHtml =
+            renderFreqCard('Q1. 소속 부서 분포', analyticsData.q1DeptList, null) +
+            renderFreqCard('Q3. 근속 기간 분포', analyticsData.q3TenureList, 'tenure') +
+            renderFreqCard('Q4. 최근 1개월 사용 빈도', analyticsData.q4FreqList, 'freq') +
+            renderFreqCard('Q5. 실제 업무 사용 기간', analyticsData.q5PeriodList, 'period', '사용자 기준') +
+            renderFreqCard('Q6. 주로 활용하는 업무/기능 (복수)', analyticsData.q6FuncList, null) +
+            renderFreqCard('Q7. 주 사용 환경', analyticsData.q7EnvList, 'env', '사용자 기준') +
+            renderFreqCard('Q8. 미사용·저빈도 사유 (복수)', analyticsData.q8ReasonList, 'reason') +
+            renderFreqCard('Q13. 전반적 만족도 분포', analyticsData.q13DistList, 'sat') +
+            renderQ9Card('Q9. 업무 처리 소요 시간 변화 (시스템 사용 전 대비)', analyticsData.q9TimeList, 'timeChg') +
+            renderQ9Card('Q9-1. 대표 업무 주간 소요 시간 변화 (시스템 사용 전후)', analyticsData.q9WeeklyList, 'weeklyChg') +
+            renderScaleCard('Q10. 업무 변화 및 효과', analyticsData.q10Stats, 'q10') +
+            renderScaleCard('Q12. 사용성 및 지원 수준', analyticsData.q12Stats, 'q12') +
+            renderFreqCard('Q14. 가장 큰 불편 사항 (최대 2개)', analyticsData.q14PainList, 'pain') +
+            renderFreqCard('Q15. 향후 최우선 개선 항목', analyticsData.q15PriorityList, 'priority') +
+            (!isAnon ? ('<div class="pr-full">' + renderFreqCard('Q16-1. 전산실 후속 협의(면담·화면 확인) 의향', analyticsData.q16FollowupList, 'followup') + '</div>') : '') +
+            (includeAi ? (renderFreqCard('Q17. 생성형 AI RAG 챗봇 희망 기능', analyticsData.qAiRagFuncList, 'aiRag') +
+                          renderFreqCard('Q18. RAG 우선 임베딩 사내 자료', analyticsData.qAiEmbedDocList, 'aiEmbed')) : '') +
+            renderCrossCard(analyticsData.crossAnalysis);
+
+        var bodyHtml =
+            '<table class="p-page-wrap">' +
+            '<thead><tr><td class="p-page-space"><div class="p-space-top">&nbsp;</div></td></tr></thead>' +
+            '<tfoot><tr><td class="p-page-space"><div class="p-space-bot">&nbsp;</div></td></tr></tfoot>' +
+            '<tbody><tr><td class="p-page-body">' +
+            '<div class="pr-doc">' +
+                '<div class="pr-header">' +
+                    '<div class="pr-title">' + esc(title) + '</div>' +
+                    '<div class="pr-meta">' +
+                        '<span><strong>설문 ID:</strong> ' + esc(info.surveyId || '') + '</span>' +
+                        '<span><strong>대상 시스템:</strong> ' + esc(sysNm) + '</span>' +
+                        '<span><strong>설문 기간:</strong> ' + esc(periodTxt) + '</span>' +
+                        '<span><strong>출력일시:</strong> ' + esc(printedAt) + '</span>' +
+                    '</div>' +
+                    (filterSummary ? ('<div class="pr-filter"><strong>조회 조건:</strong> ' + esc(filterSummary) + '</div>') : '') +
+                '</div>' +
+                '<div class="pr-kpi-grid">' +
+                    '<div class="pr-kpi"><div class="pr-kpi-l">조회 응답 수</div><div class="pr-kpi-v">' + (sum.totalCount || 0) + '건</div><div class="pr-kpi-s">' + esc(targetSub) + '</div></div>' +
+                    '<div class="pr-kpi"><div class="pr-kpi-l">실질 활성 사용자 (주1회↑)</div><div class="pr-kpi-v">' + Number(sum.activeUserRate || 0).toFixed(1) + '%</div><div class="pr-kpi-s">주1회↑ ' + (sum.activeUserCnt || 0) + '명 / 실질 ' + Number(sum.effectiveActiveRate || 0).toFixed(1) + '%</div></div>' +
+                    '<div class="pr-kpi"><div class="pr-kpi-l">업무 시간 단축 체감 (Q9)</div><div class="pr-kpi-v">' + Number(sum.q9ReducedRate || 0).toFixed(1) + '%</div><div class="pr-kpi-s">단축 ' + (sum.q9ReducedCnt || 0) + '명 / 유효 ' + (sum.q9ValidCnt || 0) + '명</div></div>' +
+                    '<div class="pr-kpi"><div class="pr-kpi-l">전반적 만족도 (Q13)</div><div class="pr-kpi-v">' + Number(sum.q13Avg || 0).toFixed(2) + '점</div><div class="pr-kpi-s">Top-2(4~5점): ' + Number(sum.q13Top2Rate || 0).toFixed(1) + '% / SD ' + Number(sum.q13StdDev || 0).toFixed(2) + '</div></div>' +
+                '</div>' +
+                '<div class="pr-grid">' + cardsHtml + '</div>' +
+                '<div class="pr-footer">' + esc(info.deptTeamNm || '전산실') + ' · ' + esc(info.surveyId || '') + ' · 출력일시 ' + esc(printedAt) + '</div>' +
+            '</div>' +
+            '</td></tr></tbody></table>';
+
+        var css =
+            '@page { size: A4 portrait; margin: 0; }' +
+            '* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
+            'html, body { margin: 0; padding: 0; width: 100%; font-family: "Malgun Gothic", "Noto Sans KR", Dotum, sans-serif; font-size: 8.6pt; line-height: 1.38; color: #111; background: #fff; }' +
+            '.p-page-wrap { width: 100%; border-collapse: collapse; border: none; }' +
+            '.p-page-wrap > thead { display: table-header-group; }' +
+            '.p-page-wrap > tfoot { display: table-footer-group; }' +
+            '.p-page-wrap td.p-page-space { padding: 0; border: none; }' +
+            '.p-space-top { height: 15mm; line-height: 15mm; font-size: 1pt; color: transparent; }' +
+            '.p-space-bot { height: 5mm; line-height: 5mm; font-size: 1pt; color: transparent; }' +
+            '.p-page-wrap > tbody > tr > td.p-page-body { padding: 0 9mm; border: none; vertical-align: top; }' +
+            '.pr-header { border: 1.5px solid #223b74; border-top: 4px solid #223b74; padding: 8px 11px; margin-bottom: 8px; }' +
+            '.pr-title { font-size: 13pt; font-weight: 800; color: #1a2f5e; text-align: center; margin-bottom: 5px; }' +
+            '.pr-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: 8pt; color: #334; border-top: 1px dotted #c5d1e3; padding-top: 4px; }' +
+            '.pr-filter { margin-top: 4px; font-size: 8pt; color: #1f3366; background: #f4f7fc; padding: 3px 6px; border-radius: 2px; }' +
+            '.pr-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; break-inside: avoid; page-break-inside: avoid; }' +
+            '.pr-kpi { border: 1px solid #c5d1e3; border-top: 3px solid #223b74; background: #fafcff; padding: 6px 8px; }' +
+            '.pr-kpi-l { font-size: 7.6pt; color: #4a5568; font-weight: 700; }' +
+            '.pr-kpi-v { font-size: 13pt; font-weight: 800; color: #1a2f5e; margin: 2px 0; }' +
+            '.pr-kpi-s { font-size: 7.2pt; color: #555; }' +
+            '.pr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }' +
+            '.pr-full { grid-column: 1 / -1; }' +
+            '.pr-card { border: 1px solid #c5d1e3; background: #fff; padding: 6px 7px; break-inside: avoid; page-break-inside: avoid; }' +
+            '.pr-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 8.5pt; font-weight: 700; color: #1a2f5e; border-bottom: 1.5px solid #dce5f2; padding-bottom: 3px; margin-bottom: 4px; }' +
+            '.pr-sub { font-size: 7.3pt; font-weight: 400; color: #555; }' +
+            '.pr-tbl { width: 100%; border-collapse: collapse; font-size: 7.8pt; }' +
+            '.pr-tbl th, .pr-tbl td { border: 1px solid #c6d0df; padding: 3px 4px; vertical-align: middle; }' +
+            '.pr-tbl thead th { background: #eef3fa; color: #1f3366; font-weight: 700; text-align: center; font-size: 7.5pt; }' +
+            '.pr-tbl td.l { text-align: left; } .pr-tbl td.c { text-align: center; } .pr-tbl td.r { text-align: right; font-variant-numeric: tabular-nums; } .pr-tbl td.b { font-weight: 700; color: #1a2f5e; }' +
+            '.pr-bar-w { width: 100%; height: 8px; background: #edf1f7; border-radius: 2px; overflow: hidden; }' +
+            '.pr-bar-f { height: 100%; background: #304a8a; }' +
+            '.pr-bar-pos { background: #1a7f37; }' +
+            '.pr-footer { margin-top: 8px; text-align: center; font-size: 7.8pt; color: #666; border-top: 1px solid #cfd8e5; padding-top: 5px; }';
+
+        var fullHtml = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>' + esc(title) + '</title>' +
+            '<style>' + css + '</style></head><body>' + bodyHtml + '</body></html>';
+        openPrintFrame(fullHtml);
+    };
+
+    /**
+     * 개인별 설문 응답 내용 반영 A4 세로 출력 (단건 / 다건 일괄 공용)
+     */
+    SV01Common.printIndividualResponses = function (surveyInfo, responses, funcOptions) {
+        if (!surveyInfo) {
+            alert('출력할 설문 정보가 없습니다.');
+            return;
+        }
+        var list = $.isArray(responses) ? responses : (responses ? [responses] : []);
+        if (list.length === 0) {
+            alert('출력할 설문 응답이 없습니다.');
+            return;
+        }
+
+        var esc = SV01Common.escHtml;
+        var isAnon = surveyInfo.anonYn === 'Y';
+        var includeAi = surveyInfo.aiSecYn === 'Y';
+        var sysNm = surveyInfo.systemNm || 'GBS ERP';
+        var title = (surveyInfo.surveyTitle || (sysNm + ' 설문조사')) + ' — 개인별 응답 결과';
+        var legacyNm = surveyInfo.legacyWorkMethod || '기존 업무 처리 방식';
+        var targetWork = surveyInfo.targetWorkNm || '담당 업무';
+        var funcs = (funcOptions && funcOptions.length) ? funcOptions : SV01Common.splitLines(surveyInfo.funcOptText);
+        var tenureOpts = SV01Common.getTenureOptions(isAnon);
+        var printedAt = formatNowYmdHm();
+
+        var q8List = [];
+        for (var r = 0; r < SV01Common.REASON_OPTIONS.length; r++) {
+            var ro = SV01Common.REASON_OPTIONS[r];
+            q8List.push({ code: ro.code, label: ro.label.replace('{LEGACY}', legacyNm) });
+        }
+
+        function splitPipe(v) {
+            var out = [];
+            if (!v) return out;
+            var arr = String(v).split('|');
+            for (var i = 0; i < arr.length; i++) {
+                var t = $.trim(arr[i]);
+                if (t) out.push(t);
+            }
+            return out;
+        }
+
+        function renderCheckedOpts(optList, selectedVal, isMulti, cols, etcVal) {
+            var selArr = isMulti ? splitPipe(selectedVal) : (selectedVal ? [String(selectedVal)] : []);
+            var cls = cols === 3 ? 'p-opts-3' : (cols === 2 ? 'p-opts-2' : (cols === 5 ? 'p-opts-5' : 'p-opts-1'));
+            var h = '<div class="' + cls + '">';
+            for (var i = 0; i < optList.length; i++) {
+                var item = optList[i];
+                var code = typeof item === 'string' ? item : item.code;
+                var lbl = typeof item === 'string' ? item : item.label;
+                var checked = $.inArray(String(code), selArr) >= 0;
+                var sym = isMulti ? (checked ? '■' : '□') : (checked ? '●' : '○');
+                var clsOpt = checked ? 'p-opt p-opt-sel' : 'p-opt p-opt-dim';
+                if (code === 'ETC') {
+                    var etcTxt = checked && $.trim(etcVal || '') ? (' : ' + esc(etcVal)) : '';
+                    h += '<div class="' + clsOpt + '">' + sym + ' 기타' + etcTxt + '</div>';
+                } else {
+                    h += '<div class="' + clsOpt + '">' + sym + ' ' + esc(lbl) + '</div>';
+                }
+            }
+            h += '</div>';
+            return h;
+        }
+
+        function renderCheckedMatrix(items, scales, resp) {
+            var h = '<table class="p-tbl"><thead><tr><th style="width:44px;">번호</th><th>평가 항목</th>';
+            for (var s = 0; s < scales.length; s++) {
+                h += '<th style="width:58px;">' + esc(scales[s].shortLabel) + '</th>';
+            }
+            h += '</tr></thead><tbody>';
+            for (var i = 0; i < items.length; i++) {
+                var it = items[i];
+                var val = String(resp[it.key] || '');
+                h += '<tr><td class="c b">' + esc(it.no) + '</td><td class="l">' + esc(it.label) + '</td>';
+                for (var j = 0; j < scales.length; j++) {
+                    var hit = val === String(scales[j].code);
+                    h += '<td class="c' + (hit ? ' p-cell-sel' : ' p-cell-dim') + '">' + (hit ? '●' : '○') + '</td>';
+                }
+                h += '</tr>';
+            }
+            h += '</tbody></table>';
+            return h;
+        }
+
+        function renderTextBox(val) {
+            var t = $.trim(val || '');
+            if (!t) {
+                return '<div class="p-ans-box p-ans-empty">(미작성)</div>';
+            }
+            return '<div class="p-ans-box">' + esc(t).replace(/\r\n|\r|\n/g, '<br>') + '</div>';
+        }
+
+        var funcOptsWithEtc = [];
+        for (var fi = 0; fi < funcs.length; fi++) {
+            funcOptsWithEtc.push({ code: funcs[fi], label: funcs[fi] });
+        }
+        funcOptsWithEtc.push({ code: 'ETC', label: '기타 (직접 입력)' });
+
+        var pagesHtml = '';
+        for (var idx = 0; idx < list.length; idx++) {
+            var resp = list[idx] || {};
+            var isNever = resp.q4Freq === 'NEVER';
+            var showQ8 = resp.q4Freq === 'M1_3' || resp.q4Freq === 'RARE' || isNever;
+
+            var whoHtml = isAnon
+                ? ('<span><strong>제출일:</strong> ' + esc(resp.submitDt || '-') + '</span>' +
+                   '<span><strong>참여 채널:</strong> ' + esc(resp.channelCd || '-') + '</span>' +
+                   '<span><strong>소속 부서:</strong> ' + esc(resp.q1Dept === 'ETC' ? ('기타(' + (resp.q1DeptEtc || '') + ')') : SV01Common.labelOf('', resp.q1Dept)) + '</span>')
+                : ('<span><strong>소속 부서:</strong> ' + esc(resp.respDeptNm || resp.q1Dept || '-') + '</span>' +
+                   '<span><strong>성명 / 직급:</strong> ' + esc((resp.respUserNm || '-') + (resp.respLevelNm ? (' ' + resp.respLevelNm) : '')) + '</span>' +
+                   '<span><strong>로그인ID:</strong> ' + esc(resp.respUserId || '-') + '</span>' +
+                   '<span><strong>제출일시:</strong> ' + esc(resp.submitDttm || resp.submitDt || '-') + ' (' + esc(resp.channelCd || '-') + ')</span>');
+
+            var usageSecHtml = '';
+            if (isNever) {
+                usageSecHtml = '<div class="p-skip-banner">※ Q4에서 <strong>\'전혀 사용하지 않음\'</strong>을 선택하여 Q5~Q7 및 Q9~Q15는 건너뛰었습니다.</div>';
+            } else {
+                var q12ImproveHtml = $.trim(resp.q12ImproveTxt || '')
+                    ? ('<div style="margin-top:4px;"><div style="font-size:8.2pt; font-weight:700; color:#7c5200;">▶ Q12 부정 응답(1~2점) 개선 요청 의견</div>' + renderTextBox(resp.q12ImproveTxt) + '</div>')
+                    : '';
+
+                usageSecHtml =
+                    '<div class="p-q"><div class="p-qt">Q5. ' + esc(sysNm) + ' 실제 업무 사용 기간</div>' +
+                        renderCheckedOpts(SV01Common.PERIOD_OPTIONS, resp.q5Period, false, 3) + '</div>' +
+                    '<div class="p-q"><div class="p-qt">Q6. ' + esc(sysNm) + ' 주로 활용하는 업무/기능 (복수 선택)</div>' +
+                        renderCheckedOpts(funcOptsWithEtc, resp.q6Funcs, true, 2, resp.q6FuncsEtc) + '</div>' +
+                    '<div class="p-q"><div class="p-qt">Q7. ' + esc(sysNm) + ' 주 사용 환경</div>' +
+                        renderCheckedOpts(SV01Common.ENV_OPTIONS, resp.q7Env, false, 2, resp.q7EnvEtc) + '</div>' +
+
+                    '<div class="p-sec">3. 업무 변화 및 효과 <span class="p-sec-sub">(시스템 사용 전 대비)</span></div>' +
+                    '<div class="p-q"><div class="p-qt">Q9. ' + esc(targetWork) + ' 처리 소요 시간 변화</div>' +
+                        renderCheckedOpts(SV01Common.TIME_CHG_OPTIONS, resp.q9TimeChg, false, 2) + '</div>' +
+                    '<div class="p-q"><div class="p-qt">Q9-1. 시스템 사용 전후 대표 변화 업무 및 주간 소요 시간 변화</div>' +
+                        '<div class="p-inline-ans"><strong>대표 변화 업무명:</strong> ' + ($.trim(resp.q9MainTask || '') ? esc(resp.q9MainTask) : '<span style="color:#888;">(미입력)</span>') + '</div>' +
+                        renderCheckedOpts(SV01Common.WEEKLY_CHG_OPTIONS, resp.q9WeeklyChg, false, 2) + '</div>' +
+                    '<div class="p-q"><div class="p-qt">Q10. 시스템 사용 전 대비 항목별 변화 정도</div>' +
+                        renderCheckedMatrix(SV01Common.Q10_ITEMS, SV01Common.Q10_SCALES, resp) + '</div>' +
+                    '<div class="p-q"><div class="p-qt">Q11. ' + esc(sysNm) + ' 사용 전후 구체적 변화 사례</div>' +
+                        '<div style="font-size:8.2pt; font-weight:700; color:#445; margin-top:2px;">① 시스템 사용 전 (Before)</div>' + renderTextBox(resp.q11BeforeTxt) +
+                        '<div style="font-size:8.2pt; font-weight:700; color:#1f3366; margin-top:4px;">② 시스템 사용 후 (After)</div>' + renderTextBox(resp.q11ChangeTxt) + '</div>' +
+
+                    '<div class="p-sec">4. 사용성 및 만족도</div>' +
+                    '<div class="p-q"><div class="p-qt">Q12. 현재 ' + esc(sysNm) + ' 사용 환경 동의 정도</div>' +
+                        renderCheckedMatrix(SV01Common.Q12_ITEMS, SV01Common.Q12_SCALES, resp) + q12ImproveHtml + '</div>' +
+                    '<div class="p-q"><div class="p-qt">Q13. ' + esc(sysNm) + ' 전반적 만족도</div>' +
+                        renderCheckedOpts(SV01Common.Q13_OPTIONS, resp.q13Satisfaction, false, 5) + '</div>' +
+
+                    '<div class="p-sec">5. 불편 사항과 개선 요구</div>' +
+                    '<div class="p-q"><div class="p-qt">Q14. ' + esc(sysNm) + ' 사용 중 가장 큰 불편 사항 (최대 2개)</div>' +
+                        renderCheckedOpts(SV01Common.PAIN_OPTIONS, resp.q14Pains, true, 2, resp.q14PainsEtc) + '</div>' +
+                    '<div class="p-q"><div class="p-qt">Q15. 향후 최우선 개선 항목</div>' +
+                        renderCheckedOpts(SV01Common.PRIORITY_OPTIONS, resp.q15Priority, false, 2, resp.q15PriorityEtc) + '</div>';
+            }
+
+            var q8Html = showQ8
+                ? ('<div class="p-q" style="background:#fffdf5; padding:5px 6px;"><div class="p-qt">Q8. 사용하지 않거나 적게 사용하는 이유 (복수 선택)</div>' +
+                   renderCheckedOpts(q8List, resp.q8Reasons, true, 1, resp.q8ReasonsEtc) + '</div>')
+                : '';
+
+            var sec5CommonHead = isNever ? '<div class="p-sec">5. 불편 사항과 개선 요구</div>' : '';
+            var q16FollowupHtml = isAnon ? '' :
+                '<div class="p-q"><div class="p-qt">Q16-1. 개선·확인 시급 메뉴/화면 및 전산실 후속 협의 의향</div>' +
+                    '<div class="p-inline-ans"><strong>개선·확인 시급 ERP 메뉴/화면명:</strong> ' + ($.trim(resp.q16TargetMenu || '') ? esc(resp.q16TargetMenu) : '<span style="color:#888;">(미입력)</span>') + '</div>' +
+                    renderCheckedOpts(SV01Common.FOLLOWUP_OPTIONS, resp.q16FollowupYn, false, 1) + '</div>';
+
+            var aiSecHtml = !includeAi ? '' :
+                '<div class="p-sec">6. 생성형 AI · RAG 챗봇 서비스 수요 조사</div>' +
+                '<div class="p-q"><div class="p-qt">Q17. 생성형 AI RAG 챗봇 희망 기능 (최대 3개)</div>' +
+                    renderCheckedOpts(SV01Common.AI_RAG_FUNC_OPTIONS, resp.qAiRagFuncs, true, 1, resp.qAiRagFuncsEtc) + '</div>' +
+                '<div class="p-q"><div class="p-qt">Q18. RAG 우선 임베딩 희망 사내 자료 (복수 선택)</div>' +
+                    renderCheckedOpts(SV01Common.AI_EMBED_DOC_OPTIONS, resp.qAiEmbedDocs, true, 2, resp.qAiEmbedDocsEtc) + '</div>' +
+                '<div class="p-q"><div class="p-qt">Q19. 추가 구현 희망 생성형 AI 서비스</div>' + renderTextBox(resp.qAiNewSvcTxt) + '</div>' +
+                '<div class="p-q"><div class="p-qt">Q20. 생성형 AI 운영 우려·요청 사항</div>' + renderTextBox(resp.qAiConcernTxt) + '</div>';
+
+            var freeSecNo = includeAi ? '7' : '6';
+            var freeQNo = includeAi ? 'Q21' : 'Q17';
+            var breakCls = (idx < list.length - 1) ? ' p-page-break' : '';
+
+            pagesHtml +=
+                '<div class="p-doc' + breakCls + '">' +
+                    '<div class="p-header">' +
+                        '<div class="p-title">' + esc(surveyInfo.surveyTitle || (sysNm + ' 설문조사')) + ' (개인별 응답 결과)</div>' +
+                        '<div class="p-who-bar">' + whoHtml + '</div>' +
+                    '</div>' +
+
+                    '<div class="p-sec">1. 응답자 기본 정보</div>' +
+                    '<div class="p-q"><div class="p-qt">Q3. 근속 기간</div>' +
+                        renderCheckedOpts(tenureOpts, resp.q3Tenure, false, 3) + '</div>' +
+
+                    '<div class="p-sec">2. 시스템 사용 현황</div>' +
+                    '<div class="p-q"><div class="p-qt">Q4. 최근 1개월 ' + esc(sysNm) + ' 사용 빈도</div>' +
+                        renderCheckedOpts(SV01Common.FREQ_OPTIONS, resp.q4Freq, false, 2) + '</div>' +
+                    q8Html +
+                    usageSecHtml +
+                    sec5CommonHead +
+                    '<div class="p-q"><div class="p-qt">Q16. 추가로 반영되면 좋을 업무 또는 기능</div>' + renderTextBox(resp.q16AddFuncTxt) + '</div>' +
+                    q16FollowupHtml +
+                    aiSecHtml +
+
+                    '<div class="p-sec">' + freeSecNo + '. 자유 의견</div>' +
+                    '<div class="p-q"><div class="p-qt">' + freeQNo + '. 자유 의견</div>' + renderTextBox(resp.q17FreeTxt) + '</div>' +
+
+                    '<div class="p-footer">' + esc(surveyInfo.surveyId || '') + ' · ' + esc(sysNm) + ' · 출력일시 ' + esc(printedAt) + (list.length > 1 ? (' (' + (idx + 1) + ' / ' + list.length + ')') : '') + '</div>' +
+                '</div>';
+        }
+
+        var bodyHtml =
+            '<table class="p-page-wrap">' +
+            '<thead><tr><td class="p-page-space"><div class="p-space-top">&nbsp;</div></td></tr></thead>' +
+            '<tfoot><tr><td class="p-page-space"><div class="p-space-bot">&nbsp;</div></td></tr></tfoot>' +
+            '<tbody><tr><td class="p-page-body">' + pagesHtml + '</td></tr></tbody></table>';
+
+        var css =
+            '@page { size: A4 portrait; margin: 0; }' +
+            '* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }' +
+            'html, body { margin: 0; padding: 0; width: 100%; font-family: "Malgun Gothic", "Noto Sans KR", Dotum, sans-serif; font-size: 8.8pt; line-height: 1.4; color: #111; background: #fff; }' +
+            '.p-page-wrap { width: 100%; border-collapse: collapse; border: none; }' +
+            '.p-page-wrap > thead { display: table-header-group; }' +
+            '.p-page-wrap > tfoot { display: table-footer-group; }' +
+            '.p-page-wrap td.p-page-space { padding: 0; border: none; }' +
+            '.p-space-top { height: 15mm; line-height: 15mm; font-size: 1pt; color: transparent; }' +
+            '.p-space-bot { height: 5mm; line-height: 5mm; font-size: 1pt; color: transparent; }' +
+            '.p-page-wrap > tbody > tr > td.p-page-body { padding: 0 9mm; border: none; vertical-align: top; }' +
+            '.p-doc { width: 100%; }' +
+            '.p-page-break { break-after: page; page-break-after: always; }' +
+            '.p-header { border: 1.5px solid #223b74; border-top: 4px solid #223b74; padding: 8px 11px; margin-bottom: 8px; }' +
+            '.p-title { font-size: 12.5pt; font-weight: 800; color: #1a2f5e; text-align: center; margin-bottom: 5px; }' +
+            '.p-who-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 8.3pt; color: #1f3366; background: #f3f7fc; border: 1px solid #cfdbe9; padding: 5px 8px; }' +
+            '.p-sec { background: #eef3fa; border-left: 4px solid #223b74; border-top: 1px solid #cfdbe9; border-bottom: 1px solid #cfdbe9; padding: 3.5px 8px; font-size: 9.4pt; font-weight: 700; color: #1a2f5e; margin: 8px 0 5px 0; break-after: avoid; page-break-after: avoid; }' +
+            '.p-sec-sub { font-size: 8pt; font-weight: 400; color: #555; margin-left: 4px; }' +
+            '.p-q { margin-bottom: 6px; padding-bottom: 5px; border-bottom: 1px dotted #d7dde6; break-inside: avoid; page-break-inside: avoid; }' +
+            '.p-qt { font-size: 8.8pt; font-weight: 700; color: #111; margin-bottom: 3px; }' +
+            '.p-opts-1 { display: block; }' +
+            '.p-opts-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; }' +
+            '.p-opts-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 8px; }' +
+            '.p-opts-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }' +
+            '.p-opt { font-size: 8.3pt; padding: 1px 2px; }' +
+            '.p-opt-sel { color: #162b54; font-weight: 800; background: #eef4ff; border-radius: 2px; }' +
+            '.p-opt-dim { color: #8c95a3; }' +
+            '.p-inline-ans { font-size: 8.3pt; color: #162b54; background: #f8fafd; border: 1px solid #d5e1f2; padding: 3px 7px; margin-bottom: 4px; }' +
+            '.p-ans-box { width: 100%; min-height: 28px; border: 1px solid #b5c0d0; border-radius: 2px; padding: 5px 7px; margin-top: 2px; background: #fbfdff; font-size: 8.4pt; color: #111; line-height: 1.45; word-break: break-word; }' +
+            '.p-ans-empty { color: #999; background: #fafafa; font-style: italic; }' +
+            '.p-skip-banner { margin: 6px 0; padding: 6px 9px; background: #fff9e8; border: 1px solid #ecd490; color: #6b4c00; font-size: 8.4pt; }' +
+            '.p-tbl { width: 100%; border-collapse: collapse; font-size: 8pt; margin-top: 2px; }' +
+            '.p-tbl th, .p-tbl td { border: 1px solid #aeb9c9; padding: 3.5px 4px; vertical-align: middle; }' +
+            '.p-tbl thead th { background: #f0f4fa; color: #1f3366; font-weight: 700; text-align: center; font-size: 7.6pt; }' +
+            '.p-tbl td.c { text-align: center; } .p-tbl td.l { text-align: left; } .p-tbl td.b { font-weight: 700; }' +
+            '.p-cell-sel { background: #e8f0fe; color: #162b54; font-weight: 800; font-size: 11pt; }' +
+            '.p-cell-dim { color: #c4cbd6; font-size: 10pt; }' +
+            '.p-footer { margin-top: 8px; text-align: center; font-size: 7.8pt; color: #555; border-top: 1px solid #cfd8e5; padding-top: 5px; }';
+
+        var fullHtml = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>' + esc(title) + '</title>' +
+            '<style>' + css + '</style></head><body>' + bodyHtml + '</body></html>';
+        openPrintFrame(fullHtml);
     };
 
     window.SV01Common = SV01Common;
