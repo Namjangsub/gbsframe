@@ -272,6 +272,54 @@
 	.sm22-sts-part { background: #fff4e5; color: #8a5300; }
 	.sm22-sts-done { background: #eaf6ec; color: #2b6e38; }
 	.sm22-sts-dash { color: #999; }
+
+	/* 화면 최하단 고유 물류요청서 기준 비용 집계 바 */
+	.sm22-cost-footer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 6px 12px;
+		margin-top: 4px;
+		background: #f5f8fc;
+		border: 1px solid #cfdbe9;
+		border-radius: 3px;
+		font-size: 12px;
+		color: #2c3e50;
+	}
+	.sm22-cost-footer-left {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+	}
+	.sm22-cost-footer-right {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+	.sm22-cost-footer b {
+		color: #1f3a60;
+		font-size: 13px;
+	}
+	.sm22-cost-footer .sm22-cost-total b {
+		color: #0b58a2;
+		font-size: 13px;
+	}
+	.sm22-cost-footer .sm22-cost-over b {
+		color: #c62828;
+	}
+	.sm22-cost-dup-note {
+		font-size: 11px;
+		color: #666;
+		background: #eef3f9;
+		padding: 1px 6px;
+		border-radius: 9px;
+		border: 1px solid #d5e1ef;
+	}
 </style>
 </head>
 
@@ -319,12 +367,7 @@
 						<th>분류</th>
 						<td>
 							<div class="sm22-multi-wrap">
-								<select id="partCd_S" name="partCd_S" multiple="multiple" data-search="partCd">
-									<option value="COBTP04">A/S유상</option>
-									<option value="COBTP05">A/S무상</option>
-									<option value="COBTP06">SPARE유상</option>
-									<option value="COBTP07">SPARE무상</option>
-								</select>
+								<select id="partCd_S" name="partCd_S" multiple="multiple" data-search="partCd"></select>
 							</div>
 						</td>
 
@@ -398,7 +441,7 @@
 		<div class="contents no_bg">
 			<div class="contents_tit">
 				<div style="float:left">
-					<span style="height: 30px; line-height: 30px; font-size: 15px; margin-left: 10px;">AS/Spare 발주·입고·물류 체크리스트</span>
+					<span style="height: 30px; line-height: 30px; font-size: 15px; margin-left: 10px;">발주·입고·물류 체크리스트</span>
 					<span class="sm22-summary-bar" id="sm22SummaryBar">
 						<span class="sm22-badge">전체 <b id="cntTotal">0</b></span>
 						<span class="sm22-badge sm22-badge-danger">미발주 <b id="cntNoOrd">0</b></span>
@@ -417,11 +460,14 @@
 							<i class="fas fa-check-double"></i>일괄적용
 						</a>
 					</span>
-					<a class="btn btn-primary btn-sm" onclick="saveChecklist();" authchk>
+					<a id="btnSaveChecklist" class="btn btn-default btn-sm" onclick="saveChecklist();" authchk>
 						<i class="fas fa-save"></i>변경저장
 					</a>
-					<a class="btn btn-default btn-sm" onclick="openSelectedLgistModal();" authchk>
+					<a class="btn btn-default btn-sm" onclick="openSelectedLgistModal();" authchk title="1건 선택 시 상세/작성, 다건 체크 시 일괄 묶음 작성">
 						<i class="fas fa-truck"></i>물류요청작성
+					</a>
+					<a class="btn btn-default btn-sm" onclick="window.open('/static/html/user/cr/cr10/CR1002M01.html', '_blank');">
+						<i class="fas fa-chart-bar"></i>물류비용 현황
 					</a>
 					<a class="btn btn-default btn-sm" onclick="excelDown();">
 						<i class="fas fa-file-excel"></i>엑셀다운로드
@@ -435,8 +481,23 @@
 
 		<!-- 메인 체크리스트 그리드 -->
 		<div class="contents">
-			<div class="ax5_grid" data-ax5grid="first-grid" data-ax5grid-config="{}" style="height: 600px; width: 100%;"></div>
+			<div class="ax5_grid" data-ax5grid="first-grid" data-ax5grid-config="{}" style="height: 520px; width: 100%;"></div>
 			<div data-ax5grid="excel-grid" data-ax5grid-config="{}" style="display: none;"></div>
+			<div class="sm22-cost-footer" id="sm22CostFooterBar">
+				<div class="sm22-cost-footer-left">
+					<span><b>물류비용 집계</b> (동일 물류요청서 1회만 집계 · 완료 <b id="costUniqueCnt">0</b>건)</span>
+					<span class="sm22-cost-dup-note" id="costDupNote" style="display:none;">동일 물류요청서 중복 <b id="costDupCnt">0</b>건 제외</span>
+				</div>
+				<div class="sm22-cost-footer-right">
+					<span>포장비 합계: <b id="costSumPack">0</b>원</span>
+					<span>|</span>
+					<span>물류비 합계: <b id="costSumLgist">0</b>원</span>
+					<span>|</span>
+					<span class="sm22-cost-total">총 물류비용: <b id="costSumTotal">0</b>원</span>
+					<span>|</span>
+					<span class="sm22-cost-over">목표초과: <b id="costOverCnt">0</b>건</span>
+				</div>
+			</div>
 		</div>
 	</div>
 </body>
@@ -464,6 +525,24 @@
 
 	function todayYmd() {
 		return moment(new Date()).format("YYYY-MM-DD");
+	}
+
+	// 공통코드(CM05: COBTP) 발주요청서 분류 동적 로드 (정상·장애 전체 포함)
+	function loadPartCodes() {
+		postAjaxSync("/admin/cm/cm05/selectChildCodeList", { "codeKind": "COBTP" }, null, function(data) {
+			var list = (data && data.childCodeList) ? data.childCodeList : [];
+			var $partSel = $("#partCd_S");
+			$partSel.empty();
+			for (var i = 0; i < list.length; i++) {
+				var c = list[i];
+				$partSel.append('<option value="' + escapeHtml(c.codeId) + '">' + escapeHtml(c.codeNm) + '</option>');
+			}
+			// 발주요청서 없이 직접 등록된 단독 물류요청서 필터 옵션 추가
+			$partSel.append('<option value="LGIST_ONLY">물류단독</option>');
+			if ($partSel.data("multiselect")) {
+				$partSel.multiselect("rebuild");
+			}
+		});
 	}
 
 	// 공통코드(CM05: LGISTSTS) 동적 로드
@@ -686,7 +765,7 @@
 		if (!val || val === "-") return '<span class="sm22-sts-dash">-</span>';
 		if (val === "미발주" || val === "미입고") return '<span class="sm22-sts-pill sm22-sts-none">' + escapeHtml(val) + '</span>';
 		if (val === "부분입고") return '<span class="sm22-sts-pill sm22-sts-part">' + escapeHtml(val) + '</span>';
-		if (val === "발주완료" || val === "입고완료") return '<span class="sm22-sts-pill sm22-sts-done">' + escapeHtml(val) + '</span>';
+		if (val === "발주완료" || val === "입고완료" || val === "턴키외주" || val === "기타입고") return '<span class="sm22-sts-pill sm22-sts-done">' + escapeHtml(val) + '</span>';
 		return escapeHtml(val);
 	}
 
@@ -702,10 +781,21 @@
 			groupId: "grpQm",
 			label: "발주요청 정보 (QM01)",
 			columns: [
-				{ key: "partNm",      label: "분류",       width: 80,  align: "center" },
+				{
+					key: "partNm", label: "분류", width: 80, align: "center",
+					formatter: function() {
+						if (this.item && this.item.rowSrcType === "LGIST_ONLY") {
+							return '<span class="sm22-sts-pill" style="background:#e8f1fb;color:#1f3a60;font-weight:600;">물류단독</span>';
+						}
+						return escapeHtml(this.value || "");
+					}
+				},
 				{
 					key: "reqNo", label: "요청번호", width: 96, align: "center",
 					formatter: function() {
+						if (this.item && this.item.rowSrcType === "LGIST_ONLY") {
+							return '<span class="sm22-sts-dash" title="발주요청서 없이 직접 작성된 물류요청서">-</span>';
+						}
 						return this.value ? '<span class="sm22-link-cell">' + escapeHtml(this.value) + '</span>' : '';
 					}
 				},
@@ -720,7 +810,7 @@
 		},
 		{
 			groupId: "grpOrd",
-			label: "발주 실적 (SM02)",
+			label: "발주 실적 (발주/외주/기타)",
 			columns: [
 				{
 					key: "ordrgStsNm", label: "발주상태", width: 66, align: "center",
@@ -740,7 +830,7 @@
 		},
 		{
 			groupId: "grpIn",
-			label: "입고 실적 (SM03)",
+			label: "입고 실적 (입고/기타입고)",
 			columns: [
 				{
 					key: "inStsNm", label: "입고상태", width: 66, align: "center",
@@ -767,6 +857,17 @@
 					}
 				},
 				{ key: "trnsDivNm", label: "국내/해외", width: 64, align: "center" },
+				{ key: "lgistPackAmt", label: "포장비", width: 82, align: "right", formatter: "money" },
+				{ key: "lgistCostAmt", label: "물류비", width: 82, align: "right", formatter: "money" },
+				{
+					key: "lgistOverYn", label: "목표초과", width: 64, align: "center",
+					formatter: function() {
+						if (this.value === "Y") {
+							return '<span style="display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;font-weight:700;background:#fdecea;color:#c62828;border:1px solid #f5b5b0;">초과</span>';
+						}
+						return '<span class="sm22-sts-dash">-</span>';
+					}
+				},
 				{
 					key: "lgistStsCd", label: "물류상태", width: 102, align: "center",
 					formatter: function() {
@@ -816,9 +917,144 @@
 		}
 	];
 
+	function fmtWon(val) {
+		var n = Number(val);
+		if (isNaN(n)) n = 0;
+		return Math.round(n).toLocaleString("ko-KR");
+	}
+
+	/**
+	 * 동일 물류요청서(LGIST_NO) 중복 집계 방지 비용 합계 계산 (1:N 묶음 및 M:N 분할출하 모두 정확 반영)
+	 */
+	function calcUniqueLgistCostSummary(list) {
+		var rows = Array.isArray(list) ? list : [];
+		var seenMap = {};
+		var dupSkipCnt = 0;
+
+		for (var i = 0; i < rows.length; i++) {
+			var r = rows[i];
+			if (!r) continue;
+			var rawItems = r.lgistCostItems ? String(r.lgistCostItems).trim() : "";
+			if (rawItems) {
+				var parts = rawItems.split("|");
+				for (var j = 0; j < parts.length; j++) {
+					var token = $.trim(parts[j]);
+					if (!token) continue;
+					var seg = token.split(":");
+					var lNo = $.trim(seg[0] || "");
+					if (!lNo) continue;
+					if (seenMap[lNo]) {
+						dupSkipCnt++;
+						continue;
+					}
+					seenMap[lNo] = {
+						packAmt: Number(seg[1] || 0) || 0,
+						lgistAmt: Number(seg[2] || 0) || 0,
+						overYn: String(seg[3] || "N").toUpperCase() === "Y" ? "Y" : "N"
+					};
+				}
+			} else if (r.repLgistNo && (String(r.lgistComplYn || "").toUpperCase() === "Y" || Number(r.lgistPackAmt || 0) > 0 || Number(r.lgistCostAmt || 0) > 0)) {
+				var fallbackNo = String(r.repLgistNo).trim();
+				if (seenMap[fallbackNo]) {
+					dupSkipCnt++;
+				} else {
+					seenMap[fallbackNo] = {
+						packAmt: Number(r.lgistPackAmt || 0) || 0,
+						lgistAmt: Number(r.lgistCostAmt || 0) || 0,
+						overYn: String(r.lgistOverYn || "N").toUpperCase() === "Y" ? "Y" : "N"
+					};
+				}
+			}
+		}
+
+		var uniqueLgistCnt = 0;
+		var totalPackAmt = 0;
+		var totalLgistAmt = 0;
+		var overLgistCnt = 0;
+		for (var k in seenMap) {
+			if (!seenMap.hasOwnProperty(k)) continue;
+			uniqueLgistCnt++;
+			totalPackAmt += seenMap[k].packAmt;
+			totalLgistAmt += seenMap[k].lgistAmt;
+			if (seenMap[k].overYn === "Y") overLgistCnt++;
+		}
+		return {
+			uniqueLgistCnt: uniqueLgistCnt,
+			dupSkipCnt: dupSkipCnt,
+			totalPackAmt: totalPackAmt,
+			totalLgistAmt: totalLgistAmt,
+			totalAmt: totalPackAmt + totalLgistAmt,
+			overLgistCnt: overLgistCnt
+		};
+	}
+
+	function flattenVisibleColumns(cols, out) {
+		out = out || [];
+		if (!Array.isArray(cols)) return out;
+		for (var i = 0; i < cols.length; i++) {
+			var c = cols[i];
+			if (!c || c.hidden) continue;
+			if (Array.isArray(c.columns) && c.columns.length > 0) {
+				flattenVisibleColumns(c.columns, out);
+			} else {
+				out.push(c);
+			}
+		}
+		return out;
+	}
+
+	function buildGridFootSum(appliedColumns) {
+		var leafCols = flattenVisibleColumns(appliedColumns, []);
+		var row = [];
+		for (var i = 0; i < leafCols.length; i++) {
+			var key = leafCols[i].key;
+			if (i === 0) {
+				row.push({ label: "집계", align: "center" });
+			} else if (key === "ordrgQty") {
+				row.push({ key: "ordrgQty", collector: "sum", formatter: "money", align: "right" });
+			} else if (key === "inQty") {
+				row.push({ key: "inQty", collector: "sum", formatter: "money", align: "right" });
+			} else if (key === "lgistNoDisp") {
+				row.push({
+					key: "lgistNoDisp", align: "center",
+					collector: function() {
+						var s = calcUniqueLgistCostSummary(this.list);
+						return "고유 " + s.uniqueLgistCnt + "건";
+					}
+				});
+			} else if (key === "lgistPackAmt") {
+				row.push({
+					key: "lgistPackAmt", align: "right", formatter: "money",
+					collector: function() {
+						return calcUniqueLgistCostSummary(this.list).totalPackAmt;
+					}
+				});
+			} else if (key === "lgistCostAmt") {
+				row.push({
+					key: "lgistCostAmt", align: "right", formatter: "money",
+					collector: function() {
+						return calcUniqueLgistCostSummary(this.list).totalLgistAmt;
+					}
+				});
+			} else if (key === "lgistOverYn") {
+				row.push({
+					key: "lgistOverYn", align: "right",
+					collector: function() {
+						var s = calcUniqueLgistCostSummary(this.list);
+						return "합계 " + fmtWon(s.totalAmt);
+					}
+				});
+			} else {
+				row.push({ label: "" });
+			}
+		}
+		return [row];
+	}
+
 	var gridView = {
 		initView: function() {
 			this.target = new ax5.ui.grid();
+			var appliedColumns = GridColumnConfig.apply("SM2201M01", "first-grid", defaultColumns);
 			this.target.setConfig({
 				showLineNumber: true,
 				lineNumberColumnWidth: 38,
@@ -840,7 +1076,8 @@
 						onGridDBLClick(this.dindex, this.item, this.column.key);
 					}
 				},
-				columns: GridColumnConfig.apply("SM2201M01", "first-grid", defaultColumns)
+				columns: appliedColumns,
+				footSum: buildGridFootSum(appliedColumns)
 			});
 			return this;
 		},
@@ -873,8 +1110,8 @@
 						pageSize: list.length
 					}
 				});
-				resizeGrid(list.length);
 				updateSummaryBadges();
+				resizeGrid(list.length);
 			});
 		}
 	};
@@ -907,6 +1144,9 @@
 					{ key: "lastInDt",     label: "최근입고일",   width: 90,  align: "center" },
 					{ key: "lgistNoDisp",  label: "물류요청번호", width: 125, align: "center" },
 					{ key: "trnsDivNm",    label: "국내/해외",    width: 75,  align: "center" },
+					{ key: "lgistPackAmt", label: "포장비",       width: 90,  align: "right" },
+					{ key: "lgistCostAmt", label: "물류비",       width: 90,  align: "right" },
+					{ key: "lgistOverYn",  label: "목표초과",     width: 70,  align: "center" },
 					{ key: "lgistStsNm",   label: "물류상태",     width: 95,  align: "center" },
 					{ key: "packDt",       label: "포장일자",     width: 90,  align: "center" },
 					{ key: "sendDt",       label: "발송일자",     width: 90,  align: "center" },
@@ -923,26 +1163,44 @@
 	};
 
 	/**
-	 * AX5-Grid 동적 높이 조절 (.agents/AX5-Grid.md 표준 패턴)
+	 * AX5-Grid 동적 높이 조절 (.agents/AX5-Grid.md 표준 패턴 + 하단 비용집계바/스크롤/합계행 보정)
 	 */
 	function resizeGrid(rowCount) {
 		var dataRows = Math.max(Number(rowCount || 0), 1);
-		var headerHeight = 58; // 2단 그룹 헤더
-		var rowHeight = 26;
-		var footSumHeight = 0;
-		var paddingHeight = 10;
-		var contentHeight = headerHeight + (dataRows * rowHeight) + footSumHeight + paddingHeight;
+		var headerHeight = 56;         // 2단 그룹 헤더
+		var rowHeight = 26;            // 데이터 행 높이
+		var footSumHeight = 28;        // 합계행(footSum) 높이
+		var scrollAndPagerHeight = 48; // 가로 스크롤바(18px) + AX5 하단 페이저바(30px)
+		var paddingHeight = 8;
+		var contentHeight = headerHeight + (dataRows * rowHeight) + footSumHeight + scrollAndPagerHeight + paddingHeight;
 
 		var $grid = $('[data-ax5grid="first-grid"]');
-		var gridTop = $grid.length ? $grid.offset().top : 0;
-		var bottomReserve = 15;
-		var maxHeight = Math.max(headerHeight + rowHeight * 5, $(window).height() - gridTop - bottomReserve);
-		var gridHeight = Math.min(Math.max(contentHeight, headerHeight + rowHeight * 5), maxHeight);
+		if (!$grid.length) return;
+		var rect = $grid[0].getBoundingClientRect();
+		var gridTop = Math.max(0, Math.round(rect.top));
+		var footerH = $("#sm22CostFooterBar").length ? Math.ceil($("#sm22CostFooterBar").outerHeight(true)) : 36;
+		var bottomReserve = footerH + 14;
+		var viewportH = window.innerHeight || $(window).height();
+		var minHeight = headerHeight + (rowHeight * 5) + footSumHeight + scrollAndPagerHeight;
+		var maxHeight = Math.max(minHeight, viewportH - gridTop - bottomReserve);
+		var gridHeight = Math.min(Math.max(contentHeight, minHeight), maxHeight);
 
 		$grid.css("height", gridHeight + "px");
 		if (gridView && gridView.target && gridView.target.setHeight) {
 			gridView.target.setHeight(gridHeight);
 		}
+	}
+
+	function scheduleGridResize() {
+		var run = function() {
+			var len = (gridView && gridView.target && gridView.target.list) ? gridView.target.list.length : 1;
+			resizeGrid(len);
+		};
+		if (typeof window.requestAnimationFrame === "function") {
+			window.requestAnimationFrame(run);
+		}
+		setTimeout(run, 180);
+		setTimeout(run, 480);
 	}
 
 	function markRowDirty(dindex) {
@@ -1019,6 +1277,7 @@
 		var list = gridView.target.list || [];
 		var item = list[dindex];
 		if (!item) return;
+		if (String(item[field] || "") === String(newVal || "")) return;
 		item[field] = newVal;
 		markRowDirty(dindex);
 	}
@@ -1028,6 +1287,7 @@
 		var item = list[dindex];
 		if (!item) return;
 
+		var prevVal = String($.trim(item[field] || ""));
 		var val = $.trim(inputEl.value);
 		if (field === "packDt" || field === "sendDt" || field === "dlvryDt") {
 			if (val) {
@@ -1043,6 +1303,7 @@
 				}
 			}
 		}
+		if (prevVal === val) return;
 		item[field] = val;
 		if (field === "packDt" || field === "sendDt" || field === "dlvryDt") {
 			syncStatusFromDates(dindex, item);
@@ -1210,8 +1471,24 @@
 		$("#cntDirty").text(dirtyCnt);
 		if (dirtyCnt > 0) {
 			$("#badgeDirty").show();
+			$("#btnSaveChecklist").removeClass("btn-default").addClass("btn-primary");
 		} else {
 			$("#badgeDirty").hide();
+			$("#btnSaveChecklist").removeClass("btn-primary").addClass("btn-default");
+		}
+
+		// 하단 물류비용 집계 바 갱신 (동일 물류요청서 1회만 집계)
+		var costSummary = calcUniqueLgistCostSummary(list);
+		$("#costUniqueCnt").text(fmtWon(costSummary.uniqueLgistCnt));
+		$("#costSumPack").text(fmtWon(costSummary.totalPackAmt));
+		$("#costSumLgist").text(fmtWon(costSummary.totalLgistAmt));
+		$("#costSumTotal").text(fmtWon(costSummary.totalAmt));
+		$("#costOverCnt").text(fmtWon(costSummary.overLgistCnt));
+		if (costSummary.dupSkipCnt > 0) {
+			$("#costDupCnt").text(fmtWon(costSummary.dupSkipCnt));
+			$("#costDupNote").show();
+		} else {
+			$("#costDupNote").hide();
 		}
 	}
 
@@ -1231,6 +1508,12 @@
 			return;
 		}
 
+		// 발주요청서 없이 직접 작성된 단독 물류요청서는 어느 영역을 더블클릭해도 물류요청 상세로 바로 열기
+		if (item.rowSrcType === "LGIST_ONLY") {
+			openLgistLink(item);
+			return;
+		}
+
 		// 발주 영역 → SM0201P02 (1건 바로 열기 / 다건 선택 모달)
 		var orderCols = ["ordrgStsNm", "ordrgNoDisp", "pchsClntNm", "ordrgQty", "lastOrdrgDt", "dudtDeqDt"];
 		if (orderCols.indexOf(colKey) !== -1) {
@@ -1246,7 +1529,7 @@
 		}
 
 		// 물류요청 영역 → CR1001P01 (0건 신규작성 / 1건 바로 열기 / 다건 선택 모달)
-		var lgistCols = ["lgistNoDisp", "trnsDivNm"];
+		var lgistCols = ["lgistNoDisp", "trnsDivNm", "lgistPackAmt", "lgistCostAmt", "lgistOverYn"];
 		if (lgistCols.indexOf(colKey) !== -1) {
 			openLgistLink(item);
 			return;
@@ -1281,9 +1564,11 @@
 		}
 		if (cnt === 1 && item.repOrdrgNo) {
 			openOrderDetailModal({
+				ordSrcType:  item.repOrdrgSrcType || "SM02",
 				coCd:        item.repOrdrgCoCd || item.coCd,
 				salesCd:     item.salesCd,
 				ordrgNo:     item.repOrdrgNo,
+				reqNo:       item.reqNo,
 				fileTrgtKey: item.repOrdrgFileKey || "",
 				userId:      jwt.userId
 			});
@@ -1304,6 +1589,36 @@
 	}
 
 	function openOrderDetailModal(ordRow, useSecondModal) {
+		var srcType = ordRow.ordSrcType || "SM02";
+		var openFn = useSecondModal ? openSecondModal : openModal;
+		if (srcType === "SM11") {
+			var param11 = {
+				actionType:     "U",
+				coCd:           ordRow.coCd,
+				ctrtNo:         ordRow.ordrgNo,
+				fileTrgtKey:    ordRow.fileTrgtKey || "",
+				refFileTrgtKey: ordRow.fileTrgtKey || "",
+				userId:         jwt.userId,
+				pgmId:          "SM2201M01"
+			};
+			openFn("/static/html/user/sm/sm11/SM1101P01.html", 1500, $("body").height() - 50, "", param11, function() {
+				if (Object.keys(dirtyMap).length === 0) DataSearch(true);
+			});
+			return;
+		}
+		if (srcType === "SM10") {
+			var param10 = {
+				actionType:  "U",
+				coCd:        ordRow.coCd,
+				fileTrgtKey: ordRow.fileTrgtKey || ordRow.ordrgNo || "",
+				userId:      jwt.userId,
+				pgmId:       "SM2201M01"
+			};
+			openFn("/static/html/user/sm/sm10/SM1001P01.html", 1500, $("body").height() - 50, "", param10, function() {
+				if (Object.keys(dirtyMap).length === 0) DataSearch(true);
+			});
+			return;
+		}
 		var param = {
 			actionType:  "U",
 			coCd:        ordRow.coCd,
@@ -1315,7 +1630,6 @@
 			pgmId:       "SM2201M01",
 			limitDate:   null
 		};
-		var openFn = useSecondModal ? openSecondModal : openModal;
 		openFn("/static/html/user/sm/sm02/SM0201P01.html", $("body").width(), $("body").height() - 40, "", param, function() {
 			$("#main_area .i_search_w").show();
 		});
@@ -1329,6 +1643,7 @@
 		}
 		if (cnt === 1 && item.repInNo) {
 			openInDetailModal({
+				inSrcType:   item.repInSrcType || "SM03",
 				coCd:        item.repInCoCd || item.coCd,
 				salesCd:     item.salesCd,
 				ordrgNo:     item.repInOrdrgNo || item.repOrdrgNo || "",
@@ -1353,6 +1668,21 @@
 	}
 
 	function openInDetailModal(inRow, useSecondModal) {
+		var srcType = inRow.inSrcType || "SM03";
+		var openFn = useSecondModal ? openSecondModal : openModal;
+		if (srcType === "SM10") {
+			var param10 = {
+				actionType:  "U",
+				coCd:        inRow.coCd,
+				fileTrgtKey: inRow.fileTrgtKey || inRow.inNo || "",
+				userId:      jwt.userId,
+				pgmId:       "SM2201M01"
+			};
+			openFn("/static/html/user/sm/sm10/SM1001P01.html", 1500, $("body").height() - 50, "", param10, function() {
+				if (Object.keys(dirtyMap).length === 0) DataSearch(true);
+			});
+			return;
+		}
 		var paramObj = {
 			actionType:  "U",
 			coCd:        inRow.coCd,
@@ -1365,7 +1695,6 @@
 			pgmId:       "SM2201M01",
 			limitDate:   null
 		};
-		var openFn = useSecondModal ? openSecondModal : openModal;
 		openFn("/static/html/user/sm/sm03/SM0301P01.html", $("body").width(), $("body").height() - 40, "", paramObj);
 	}
 
@@ -1375,7 +1704,73 @@
 			alert("물류요청을 조회/작성할 항목을 선택해 주세요.");
 			return;
 		}
-		openLgistLink(selList[0]);
+		// 1건 선택 시 기존 단건 조회/작성 흐름 유지
+		if (selList.length === 1) {
+			openLgistLink(selList[0]);
+			return;
+		}
+
+		// 다건 체크 시 1:N / M:N 일괄 묶음 작성 (타 수주 합적 및 분할 출하 허용)
+		var uniqueReqMap = {};
+		var reqList = [];
+		var missingSalesReqs = [];
+		var alreadyLinkedCnt = 0;
+		var clntSet = {};
+
+		for (var i = 0; i < selList.length; i++) {
+			var r = selList[i];
+			if (!r || !r.reqNo) continue;
+			if (r.rowSrcType === "LGIST_ONLY") {
+				alert("발주요청서 없이 단독 작성된 물류요청서(" + r.repLgistNo + ")는 다건 묶음 대상에서 제외해 주세요.");
+				return;
+			}
+			if (uniqueReqMap[r.reqNo]) continue;
+			uniqueReqMap[r.reqNo] = true;
+
+			if (!r.salesCd) {
+				missingSalesReqs.push(r.reqNo);
+			}
+			if (Number(r.lgistCnt || 0) > 0) {
+				alreadyLinkedCnt++;
+			}
+			if (r.ordrsClntCd) {
+				clntSet[String(r.ordrsClntCd)] = true;
+			}
+			reqList.push({
+				reqNo:   r.reqNo,
+				coCd:    r.coCd || "",
+				ordrsNo: r.ordrsNo || "",
+				salesCd: r.salesCd || "",
+				clntCd:  r.ordrsClntCd || "",
+				clntNm:  r.ordrsClntNm || "",
+				partNm:  r.partNm || ""
+			});
+		}
+
+		if (reqList.length === 0) {
+			alert("선택된 항목에 유효한 발주요청번호가 없습니다.");
+			return;
+		}
+		if (missingSalesReqs.length > 0) {
+			alert("Sales Code 정보가 없는 발주요청서가 포함되어 있어 물류요청서를 작성할 수 없습니다.\n(" + missingSalesReqs.join(", ") + ")");
+			return;
+		}
+		if (alreadyLinkedCnt > 0) {
+			if (!confirm("이미 물류요청서가 연결된 항목이 " + alreadyLinkedCnt + "건 포함되어 있습니다.\n분할 출하용 신규 물류요청서로 " + reqList.length + "건을 묶어 작성하시겠습니까?")) {
+				return;
+			}
+		} else {
+			var clntCnt = Object.keys(clntSet).length;
+			var confirmMsg = "선택한 " + reqList.length + "건의 발주요청서를 하나의 물류요청서로 묶어 작성하시겠습니까?";
+			if (clntCnt > 1) {
+				confirmMsg = "고객사가 서로 다른 발주요청서(" + clntCnt + "개 고객사)가 포함되어 있습니다.\n총 " + reqList.length + "건을 하나의 물류요청서로 묶어 작성하시겠습니까?";
+			}
+			if (!confirm(confirmMsg)) {
+				return;
+			}
+		}
+
+		openLgistDetailModal(selList[0], null, "C", false, reqList);
 	}
 
 	function openLgistLink(item) {
@@ -1414,13 +1809,27 @@
 		});
 	}
 
-	function openLgistDetailModal(parentItem, lgistRow, actionType, useSecondModal) {
+	function openLgistDetailModal(parentItem, lgistRow, actionType, useSecondModal, reqList) {
+		var effectiveReqList = Array.isArray(reqList) && reqList.length > 0
+			? reqList
+			: (actionType === "C" && parentItem && parentItem.reqNo
+				? [{
+					reqNo:   parentItem.reqNo,
+					coCd:    parentItem.coCd || "",
+					ordrsNo: parentItem.ordrsNo || "",
+					salesCd: parentItem.salesCd || "",
+					clntCd:  parentItem.ordrsClntCd || "",
+					clntNm:  parentItem.ordrsClntNm || "",
+					partNm:  parentItem.partNm || ""
+				}]
+				: []);
 		var paramObj = {
 			actionType:       actionType,
 			coCd:             parentItem.coCd,
 			ordrsNo:          parentItem.ordrsNo || "",
 			salesCd:          parentItem.salesCd || "",
 			reqNo:            parentItem.reqNo,
+			reqList:          effectiveReqList,
 			ordrsClntCd:      parentItem.ordrsClntCd || "",
 			ordrsClntNm:      parentItem.ordrsClntNm || "",
 			clntPjt:          parentItem.clntPjt || "",
@@ -1556,19 +1965,31 @@
 		}
 		var exportList = list.map(function(r) {
 			var copy = $.extend({}, r);
+			copy.reqNo = r.rowSrcType === "LGIST_ONLY" ? "-" : r.reqNo;
 			copy.lgistStsNm = getStatusName(r.lgistStsCd, r.lgistStsNm);
+			copy.lgistOverYn = r.lgistOverYn === "Y" ? "초과" : "";
 			return copy;
+		});
+		// 엑셀 마지막 행에 고유 물류요청서 기준 중복 제거 합계 행 추가
+		var costSummary = calcUniqueLgistCostSummary(list);
+		exportList.push({
+			partNm: "합계",
+			reqNo: "총 " + list.length + "행",
+			lgistNoDisp: "고유 물류 " + costSummary.uniqueLgistCnt + "건",
+			lgistPackAmt: costSummary.totalPackAmt,
+			lgistCostAmt: costSummary.totalLgistAmt,
+			lgistOverYn: "총 " + fmtWon(costSummary.totalAmt) + "원"
 		});
 		excelView.target.setData({
 			list: exportList,
 			page: { pageSize: exportList.length }
 		});
 		var todayDate = moment(new Date()).format("YYYYMMDDHHmmss");
-		excelView.target.exportExcel("AS_Spare_물류체크리스트_" + todayDate + ".xls");
+		excelView.target.exportExcel("발주_입고_물류체크리스트_" + todayDate + ".xls");
 	}
 
 	$(document).ready(function() {
-		mainDefaultLoad("매입관리", "AS/Spare 발주·입고·물류 체크리스트");
+		mainDefaultLoad("매입관리", "발주·입고·물류 체크리스트");
 		setComboOptions($("#main_area select[data-kind]"));
 		$("#coCd_S").val(jwt.coCd || "GUN");
 		$("#userId").val(jwt.userId || "");
@@ -1600,7 +2021,8 @@
 			});
 		}
 
-		// 공통코드(CM05: LGISTSTS) 동적 로드 후 멀티셀렉트 초기화
+		// 공통코드(CM05: COBTP, LGISTSTS) 동적 로드 후 멀티셀렉트 초기화
+		loadPartCodes();
 		loadLgistStatusCodes();
 		initMultiSelects();
 
@@ -1611,8 +2033,12 @@
 
 		excelView.initView();
 		gridView.initView().setData();
+		scheduleGridResize();
 
-		// 창 크기 변경 시 디바운스 높이 재계산
+		// 창 크기 변경 및 전체 리소스 로드 완료 시 디바운스 높이 재계산
+		$(window).on("load", function() {
+			scheduleGridResize();
+		});
 		$(window).on("resize", function() {
 			clearTimeout(resizeDebounceTimer);
 			resizeDebounceTimer = setTimeout(function() {

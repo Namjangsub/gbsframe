@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -22,9 +21,6 @@ import com.dksys.biz.user.sm.sm22.service.SM22Svc;
 @Service
 @Transactional(rollbackFor = Exception.class)
 public class SM22SvcImpl implements SM22Svc {
-
-    private static final Set<String> TARGET_PART_CODES = new HashSet<String>(
-            Arrays.asList("COBTP04", "COBTP05", "COBTP06", "COBTP07"));
 
     private static final Pattern DATE_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
 
@@ -149,7 +145,7 @@ public class SM22SvcImpl implements SM22Svc {
 
             long clientVerNo = parseLongSafe(rawItem.get("verNo"), 0L);
 
-            // Final Pre-Check 1: 원천 발주요청서(TB_QM01M01) 실시간 존재 및 AS/Spare 분류 확인
+            // Final Pre-Check 1: 원천 발주요청서(TB_QM01M01) 실시간 존재 확인
             Map<String, Object> keyParam = new HashMap<String, Object>();
             keyParam.put("coCd", coCd);
             keyParam.put("reqNo", reqNo);
@@ -157,10 +153,6 @@ public class SM22SvcImpl implements SM22Svc {
             Map<String, Object> qmRow = sm22Mapper.selectQmReqForPreCheck(keyParam);
             if (qmRow == null) {
                 throw new IllegalStateException("발주요청서(" + reqNo + ")가 존재하지 않거나 삭제되었습니다. 재조회 후 확인해 주세요.");
-            }
-            String partCd = trimToEmpty(qmRow.get("partCd"));
-            if (!TARGET_PART_CODES.contains(partCd)) {
-                throw new IllegalStateException("발주요청서(" + reqNo + ")의 분류가 AS/Spare 대상이 아닙니다. 재조회 후 확인해 주세요.");
             }
 
             // Final Pre-Check 2: 물류상태 공통코드(CM05: LGISTSTS) 유효성 확인
