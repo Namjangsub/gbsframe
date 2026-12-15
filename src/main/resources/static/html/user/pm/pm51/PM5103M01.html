@@ -33,6 +33,7 @@
 	<script src="/static/js/ax5/ax5toast.min.js"></script>
 	<script src="/static/js/jstree/jstree.min.js"></script>
 	<script src="/static/js/global.js"></script>
+	<script src="/static/js/pm51TripBadge.js"></script>
 	<script src="/static/js/fileTree.js"></script>
 	<script src="/static/js/commApproval.js"></script>
 	<script src="/static/js/manualPopup.js"></script>
@@ -303,24 +304,6 @@
 			font-weight: 600;
 			margin-top: 2px;
 		}
-
-		/* 출장바 내 항공권 신청/발권 상태 배지 (PM6001M01과 동일 색상) */
-		.gcal-air-badge {
-			display: inline-block;
-			flex-shrink: 0;
-			padding: 0 4px;
-			height: 14px;
-			line-height: 13px;
-			font-size: 9px;
-			font-weight: 700;
-			border-radius: 3px;
-			cursor: pointer;
-			border: 1px solid rgba(0,0,0,0.15);
-		}
-		.gcal-air-badge.air-sts-AIRSTS01 { background: #e3f2fd; color: #1565c0; border-color: #90caf9; }
-		.gcal-air-badge.air-sts-AIRSTS02 { background: #fff3cd; color: #856404; border-color: #ffe082; }
-		.gcal-air-badge.air-sts-AIRSTS03 { background: #d4edda; color: #155724; border-color: #a5d6a7; }
-		.gcal-air-badge.air-sts-AIRSTS09 { background: #f8d7da; color: #721c24; border-color: #ef9a9a; }
 
 		/* 범주 (Legend) */
 		.legend-box {
@@ -697,42 +680,24 @@
 
 	// 출장신청서 임시저장(결재 미상신, APRVSTS00) 여부
 	function isTempSaveTrip(item) {
-		return !!item && item.aprvStsCd === 'APRVSTS00';
+		return !!item && pm51IsTempSaveAprvSts(item.aprvStsCd);
 	}
 
 	// 임시저장 라벨 HTML (PM5101M01 목록의 임시저장 라벨과 동일 톤: label-warning)
 	function getTempSaveLabelHtml(item) {
-		return isTempSaveTrip(item)
-			? '<span class="label label-warning" style="font-size: 9px; padding: 1px 3px; margin-right: 2px;">임시저장</span>'
-			: '';
+		return isTempSaveTrip(item) ? pm51TempSaveLabelHtml() : '';
 	}
 
 	// 항공권 신청/발권 상태 배지 HTML (PM6001M01 간트 배지와 동일 라벨·색상). 클릭 시 항공권 상세(PM5104P01)
 	function getAirBadgeHtml(item) {
-		if (!item || !item.airStsCd) return '';
-		var stsCd = item.airStsCd;
-		var shortLabel = item.airStsNm || '';
-		if (stsCd === 'AIRSTS01') shortLabel = '요청';
-		else if (stsCd === 'AIRSTS02') shortLabel = '진행중';
-		else if (stsCd === 'AIRSTS03') shortLabel = '발권';
-		else if (stsCd === 'AIRSTS09') shortLabel = '취소';
-		var fullLabel = item.airStsNm || shortLabel;
-		var safeAirNo = String(item.latestAirReqNo || '').replace(/'/g, '');
-		var safeTripNo = String(item.tripReqNo || '').replace(/'/g, '');
-		return '<span class="gcal-air-badge air-sts-' + stsCd + '" '
-			+ 'onclick="event.stopPropagation(); event.preventDefault(); openAirTicketFromCalendar(\'' + safeAirNo + '\', \'' + safeTripNo + '\');" '
-			+ 'ondblclick="event.stopPropagation(); event.preventDefault();" '
-			+ 'title="항공권 상태: ' + fullLabel + ' (클릭 시 항공권 상세)">✈ ' + shortLabel + '</span>';
+		if (!item) return '';
+		return pm51AirBadgeHtml(item.airStsCd, item.airStsNm, item.latestAirReqNo, item.tripReqNo, { clickFn: 'openAirTicketFromCalendar' });
 	}
 
 	function openAirTicketFromCalendar(airReqNo, tripReqNo) {
 		if (!airReqNo && !tripReqNo) return;
 		hideOverlapPicker();
-		openModal("/static/html/user/pm/pm51/PM5104P01.html", 1500, 860, "항공권 발권 신청 / 비용관리", {
-			airReqNo: airReqNo || "",
-			tripReqNo: tripReqNo || "",
-			pgmId: "PM5104P01"
-		}, function () {
+		pm51OpenAirTicket(airReqNo, tripReqNo, function () {
 			DataSearch();
 		});
 	}
