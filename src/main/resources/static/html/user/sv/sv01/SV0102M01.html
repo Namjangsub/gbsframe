@@ -277,6 +277,52 @@
 		word-break: break-word;
 		line-height: 1.5;
 	}
+	#tabAnalytics.sv-tip-enabled .sv-has-tip {
+		cursor: help;
+		text-decoration: underline dotted #304a8a;
+		text-underline-offset: 2px;
+	}
+	#tabAnalytics.sv-tip-enabled .sv-has-tip:hover {
+		background: #eef4ff;
+	}
+	.sv-resp-tooltip {
+		position: fixed;
+		z-index: 99999;
+		display: none;
+		pointer-events: none;
+		max-width: 360px;
+		background: #1a2744;
+		color: #ffffff;
+		border: 1px solid #304a8a;
+		border-radius: 6px;
+		padding: 8px 10px;
+		box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
+		font-size: 11.5px;
+		line-height: 1.45;
+	}
+	.sv-resp-tooltip-head {
+		font-weight: 700;
+		color: #93c5fd;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+		padding-bottom: 4px;
+		margin-bottom: 5px;
+		font-size: 11.5px;
+	}
+	.sv-resp-tooltip-list {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 2px 10px;
+	}
+	.sv-resp-tooltip-item {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.sv-resp-tooltip-dept {
+		color: #cbd5e1;
+		font-size: 10.8px;
+		margin-right: 3px;
+	}
 </style>
 </head>
 
@@ -347,8 +393,13 @@
 						<td>
 							<span id="searchRespSummary" style="font-size: 12px; color: #555;">-</span>
 						</td>
-						<th></th>
-						<td></td>
+						<th>응답자 툴팁</th>
+						<td>
+							<label style="margin:0; font-weight:600; font-size:12px; color:#243b6b; cursor:pointer; display:inline-flex; align-items:center; gap:5px; vertical-align:middle;">
+								<input type="checkbox" id="respTooltipYn_S" name="respTooltipYn_S" onchange="toggleRespTooltipMode();" style="margin:0; width:14px; height:14px;">
+								<span>건수 호버 시 응답자 표시</span>
+							</label>
+						</td>
 					</tr>
 				</table>
 				<input type="hidden" id="userId" name="userId">
@@ -778,6 +829,8 @@
 		</div>
 	</div>
 
+	<div id="svRespTooltip" class="sv-resp-tooltip"></div>
+
 <script type="text/javascript">
 	var surveyListCache = [];
 	var analyticsCache = null;
@@ -811,6 +864,189 @@
 		});
 		loadSurveyListAndInit();
 	});
+
+	var respTipIndex = {};
+
+	function toggleRespTooltipMode() {
+		var enabled = $('#respTooltipYn_S').is(':checked');
+		$('#tabAnalytics').toggleClass('sv-tip-enabled', enabled);
+		if (!enabled) {
+			hideRespTip();
+		}
+	}
+
+	function getRespTooltipEl() {
+		var $tip = $('#svRespTooltip');
+		if (!$tip.length) {
+			$tip = $('<div id="svRespTooltip" class="sv-resp-tooltip"></div>').appendTo('body');
+		}
+		return $tip;
+	}
+
+	function showRespTip(el, evt) {
+		if (!$('#respTooltipYn_S').is(':checked')) return;
+		var key = $(el).attr('data-tip-key') || '';
+		var list = respTipIndex[key];
+		if (!list || list.length === 0) return;
+
+		var maxShow = 40;
+		var html = '<div class="sv-resp-tooltip-head">응답자 (' + list.length + '명)</div>';
+		html += '<div class="sv-resp-tooltip-list">';
+		var limit = Math.min(list.length, maxShow);
+		for (var i = 0; i < limit; i++) {
+			var p = list[i];
+			html += '<div class="sv-resp-tooltip-item">' +
+				(p.dept ? '<span class="sv-resp-tooltip-dept">[' + SV01Common.escHtml(p.dept) + ']</span>' : '') +
+				'<span>' + SV01Common.escHtml(p.name) + (p.level ? (' ' + SV01Common.escHtml(p.level)) : '') + '</span>' +
+				'</div>';
+		}
+		html += '</div>';
+		if (list.length > maxShow) {
+			html += '<div style="margin-top:4px; color:#93c5fd; font-size:11px; text-align:right;">외 ' + (list.length - maxShow) + '명</div>';
+		}
+		var $tip = getRespTooltipEl();
+		$tip.html(html).css('display', 'block');
+		moveRespTip(evt);
+	}
+
+	function moveRespTip(evt) {
+		if (!$('#respTooltipYn_S').is(':checked')) return;
+		var $tip = $('#svRespTooltip');
+		if (!$tip.length || !$tip.is(':visible')) return;
+		var e = evt || window.event;
+		if (!e) return;
+		var cx = (e.clientX != null) ? e.clientX : 0;
+		var cy = (e.clientY != null) ? e.clientY : 0;
+		var offset = 14;
+		var winW = window.innerWidth || $(window).width();
+		var winH = window.innerHeight || $(window).height();
+		var tipW = $tip.outerWidth() || 260;
+		var tipH = $tip.outerHeight() || 100;
+		var left = cx + offset;
+		var top = cy + offset;
+		if (left + tipW + 10 > winW) {
+			left = Math.max(8, cx - tipW - offset);
+		}
+		if (top + tipH + 10 > winH) {
+			top = Math.max(8, cy - tipH - offset);
+		}
+		$tip.css({ left: left + 'px', top: top + 'px' });
+	}
+
+	function hideRespTip() {
+		$('#svRespTooltip').hide();
+	}
+
+	function buildRespTipIndex(rows, isAnon) {
+		respTipIndex = {};
+		if (isAnon || !rows || rows.length === 0) return;
+
+		function addTip(key, person) {
+			if (!key || !person || !person.name) return;
+			if (!respTipIndex[key]) respTipIndex[key] = [];
+			respTipIndex[key].push(person);
+		}
+		function splitPipe(v) {
+			var out = [];
+			if (!v) return out;
+			var arr = String(v).split('|');
+			for (var i = 0; i < arr.length; i++) {
+				var t = $.trim(arr[i]);
+				if (t) out.push(t);
+			}
+			return out;
+		}
+		function addScaleTip(prefix, key, rawVal, person) {
+			var v = $.trim(rawVal || '');
+			if (!v) return;
+			if (v === 'NA') {
+				addTip(prefix + ':' + key + ':na', person);
+				return;
+			}
+			var n = Number(v);
+			if (isNaN(n) || n < 1 || n > 5) return;
+			addTip(prefix + ':' + key + ':valid', person);
+			if (n <= 2) addTip(prefix + ':' + key + ':neg', person);
+			else if (n === 3) addTip(prefix + ':' + key + ':mid', person);
+			else addTip(prefix + ':' + key + ':pos', person);
+		}
+
+		var q10Keys = ['q101', 'q102', 'q103', 'q104', 'q105', 'q106'];
+		var q12Keys = ['q121', 'q122', 'q123', 'q124'];
+
+		for (var i = 0; i < rows.length; i++) {
+			var r = rows[i];
+			var name = $.trim(r.respUserNm || r.respUserId || '');
+			if (!name) name = '(실명 미기록)';
+			var dept = $.trim(r.respDeptNm || (r.q1Dept && r.q1Dept !== 'NO_RESP' && r.q1Dept !== 'ETC' ? r.q1Dept : ''));
+			var level = $.trim(r.respLevelNm || '');
+			var person = { dept: dept, name: name, level: level };
+
+			addTip('q1:' + $.trim(r.q1Dept || 'NO_RESP'), person);
+			addTip('q2:' + $.trim(r.q2Job || 'NO_RESP'), person);
+			addTip('q3:' + $.trim(r.q3Tenure || 'NO_RESP'), person);
+
+			var q4 = $.trim(r.q4Freq || '');
+			if (q4) addTip('q4:' + q4, person);
+			var isNever = (q4 === 'NEVER');
+			var isCore = (q4 === 'DAILY' || q4 === 'W2_4' || q4 === 'W1');
+			var isInter = (q4 === 'M1_3' || q4 === 'RARE');
+
+			var q8Arr = splitPipe(r.q8Reasons);
+			for (var u = 0; u < q8Arr.length; u++) addTip('q8:' + q8Arr[u], person);
+
+			if (r.q16FollowupYn) addTip('q16f:' + r.q16FollowupYn, person);
+
+			var aiRag = splitPipe(r.qAiRagFuncs);
+			for (var ar = 0; ar < aiRag.length; ar++) addTip('qAiRag:' + aiRag[ar], person);
+			var aiEmb = splitPipe(r.qAiEmbedDocs);
+			for (var ae = 0; ae < aiEmb.length; ae++) addTip('qAiEmbed:' + aiEmb[ae], person);
+
+			if (isNever) continue;
+
+			if (r.q5Period) addTip('q5:' + r.q5Period, person);
+			var q6Arr = splitPipe(r.q6Funcs);
+			for (var f = 0; f < q6Arr.length; f++) addTip('q6:' + q6Arr[f], person);
+			if (r.q7Env) addTip('q7:' + r.q7Env, person);
+			if (r.q9TimeChg) addTip('q9:' + r.q9TimeChg, person);
+			if (r.q9WeeklyChg) addTip('q9w:' + r.q9WeeklyChg, person);
+
+			for (var a = 0; a < q10Keys.length; a++) addScaleTip('q10', q10Keys[a], r[q10Keys[a]], person);
+			for (var b = 0; b < q12Keys.length; b++) addScaleTip('q12', q12Keys[b], r[q12Keys[b]], person);
+
+			if (r.q13Satisfaction != null && String(r.q13Satisfaction) !== '') {
+				addTip('q13:' + String(r.q13Satisfaction), person);
+			}
+			var q14Arr = splitPipe(r.q14Pains);
+			for (var p = 0; p < q14Arr.length; p++) {
+				addTip('q14:' + q14Arr[p], person);
+				if (isCore) addTip('crossCore:' + q14Arr[p], person);
+				else if (isInter) addTip('crossInter:' + q14Arr[p], person);
+			}
+			if (r.q15Priority) addTip('q15:' + r.q15Priority, person);
+		}
+
+		// 부서 → 이름 순 정렬
+		for (var k in respTipIndex) {
+			if (Object.prototype.hasOwnProperty.call(respTipIndex, k)) {
+				respTipIndex[k].sort(function (a, b) {
+					if (a.dept !== b.dept) return a.dept.localeCompare(b.dept, 'ko');
+					return a.name.localeCompare(b.name, 'ko');
+				});
+			}
+		}
+	}
+
+	function buildTipTd(tipKey, countVal, textHtml, extraStyle) {
+		var cleanKey = $.trim(tipKey || '');
+		var hasTip = Number(countVal || 0) > 0 && cleanKey && respTipIndex[cleanKey] && respTipIndex[cleanKey].length > 0;
+		var cls = hasTip ? 'sv-num sv-has-tip' : 'sv-num';
+		var attr = hasTip
+			? (' data-tip-key="' + SV01Common.escHtml(cleanKey) + '" onmouseover="showRespTip(this, event);" onmousemove="moveRespTip(event);" onmouseout="hideRespTip();"')
+			: '';
+		var st = extraStyle ? (' style="' + extraStyle + '"') : '';
+		return '<td class="' + cls + '"' + attr + st + '>' + textHtml + '</td>';
+	}
 
 	var respGridModeKey = '';
 
@@ -987,6 +1223,8 @@
 		$('#q4Freq_S').val('');
 		$('#channelCd_S').val('');
 		$('#onlyText_S').prop('checked', false);
+		$('#respTooltipYn_S').prop('checked', false);
+		toggleRespTooltipMode();
 		$('#targetPartStatus_S').val('');
 		$('#targetDept_S').val('');
 		$('#targetSearchNm_S').val('');
@@ -1076,24 +1314,31 @@
 		$('#kpiSatAvg').text((sum.q13Avg || 0).toFixed(2) + '점');
 		$('#kpiSatSub').text('Top-2 Box(4~5점): ' + (sum.q13Top2Rate || 0).toFixed(1) + '% / 표준편차: ' + (sum.q13StdDev || 0).toFixed(2));
 
-		$('#statQ1').html(buildFreqTable(data.q1DeptList, null, legacyNm, true));
-		$('#statQ2').html(buildFreqTable(data.q2JobList, null, legacyNm, true));
-		$('#statQ3').html(buildFreqTable(data.q3TenureList, 'tenure', legacyNm, false));
-		$('#statQ4').html(buildFreqTable(data.q4FreqList, 'freq', legacyNm, false));
-		$('#statQ5').html(buildFreqTable(data.q5PeriodList, 'period', legacyNm, false));
-		$('#statQ6').html(buildFreqTable(data.q6FuncList, null, legacyNm, false));
-		$('#statQ7').html(buildFreqTable(data.q7EnvList, 'env', legacyNm, false));
-		$('#statQ8').html(buildFreqTable(data.q8ReasonList, 'reason', legacyNm, false));
-		$('#statQ9').html(buildQ9Table(data.q9TimeList, 'timeChg'));
-		$('#statQ9Weekly').html(buildQ9Table(data.q9WeeklyList, 'weeklyChg'));
+		buildRespTipIndex(data.responseList || [], isAnon);
+		$('#respTooltipYn_S').prop('disabled', isAnon);
+		if (isAnon) {
+			$('#respTooltipYn_S').prop('checked', false);
+			toggleRespTooltipMode();
+		}
+
+		$('#statQ1').html(buildFreqTable(data.q1DeptList, null, legacyNm, true, 'q1'));
+		$('#statQ2').html(buildFreqTable(data.q2JobList, null, legacyNm, true, 'q2'));
+		$('#statQ3').html(buildFreqTable(data.q3TenureList, 'tenure', legacyNm, false, 'q3'));
+		$('#statQ4').html(buildFreqTable(data.q4FreqList, 'freq', legacyNm, false, 'q4'));
+		$('#statQ5').html(buildFreqTable(data.q5PeriodList, 'period', legacyNm, false, 'q5'));
+		$('#statQ6').html(buildFreqTable(data.q6FuncList, null, legacyNm, false, 'q6'));
+		$('#statQ7').html(buildFreqTable(data.q7EnvList, 'env', legacyNm, false, 'q7'));
+		$('#statQ8').html(buildFreqTable(data.q8ReasonList, 'reason', legacyNm, false, 'q8'));
+		$('#statQ9').html(buildQ9Table(data.q9TimeList, 'timeChg', 'q9'));
+		$('#statQ9Weekly').html(buildQ9Table(data.q9WeeklyList, 'weeklyChg', 'q9w'));
 		$('#statQ10').html(buildScaleTable(data.q10Stats, 'q10'));
 		$('#statQ12').html(buildScaleTable(data.q12Stats, 'q12'));
-		$('#statQ13').html(buildFreqTable(data.q13DistList, 'sat', legacyNm, false));
-		$('#statQ14').html(buildFreqTable(data.q14PainList, 'pain', legacyNm, false));
-		$('#statQ15').html(buildFreqTable(data.q15PriorityList, 'priority', legacyNm, false));
-		$('#statQ16Followup').html(buildFreqTable(data.q16FollowupList, 'followup', legacyNm, false));
-		$('#statQAiRag').html(buildFreqTable(data.qAiRagFuncList, 'aiRag', legacyNm, false));
-		$('#statQAiEmbed').html(buildFreqTable(data.qAiEmbedDocList, 'aiEmbed', legacyNm, false));
+		$('#statQ13').html(buildFreqTable(data.q13DistList, 'sat', legacyNm, false, 'q13'));
+		$('#statQ14').html(buildFreqTable(data.q14PainList, 'pain', legacyNm, false, 'q14'));
+		$('#statQ15').html(buildFreqTable(data.q15PriorityList, 'priority', legacyNm, false, 'q15'));
+		$('#statQ16Followup').html(buildFreqTable(data.q16FollowupList, 'followup', legacyNm, false, 'q16f'));
+		$('#statQAiRag').html(buildFreqTable(data.qAiRagFuncList, 'aiRag', legacyNm, false, 'qAiRag'));
+		$('#statQAiEmbed').html(buildFreqTable(data.qAiEmbedDocList, 'aiEmbed', legacyNm, false, 'qAiEmbed'));
 		renderCrossAnalysis(data.crossAnalysis || {});
 	}
 
@@ -1112,7 +1357,7 @@
 		return c === 0 ? '' : (c + (unit || '') + ' (' + Number(rate || 0).toFixed(1) + '%)');
 	}
 
-	function buildFreqTable(list, labelGroup, legacyNm, showSmallGroup) {
+	function buildFreqTable(list, labelGroup, legacyNm, showSmallGroup, tipPrefix) {
 		if (!list || list.length === 0) {
 			return '<div style="color:#888; font-size:12px; padding:8px 0;">응답 데이터가 없습니다.</div>';
 		}
@@ -1124,9 +1369,10 @@
 			var lbl = labelGroup ? SV01Common.labelOf(labelGroup, it.code, legacyNm) : SV01Common.labelOf('', it.code, legacyNm);
 			var warnHtml = (showSmallGroup && it.smallGroup) ? '<span class="sv-badge-warn">5명 미만</span>' : '';
 			var rate = Number(it.rate || 0);
+			var tipKey = tipPrefix ? (tipPrefix + ':' + it.code) : '';
 			html += '<tr>' +
 				'<td>' + SV01Common.escHtml(lbl) + warnHtml + '</td>' +
-				'<td class="sv-num">' + fmtZeroNum(it.count) + '</td>' +
+				buildTipTd(tipKey, it.count, fmtZeroNum(it.count)) +
 				'<td class="sv-num">' + fmtZeroDec(rate, 1, '%') + '</td>' +
 				'<td>' + (rate > 0 ? '<div class="sv-bar-wrap"><div class="sv-bar-fill" style="width:' + Math.min(100, rate) + '%;"></div></div>' : '') + '</td>' +
 				'</tr>';
@@ -1135,7 +1381,7 @@
 		return html;
 	}
 
-	function buildQ9Table(list, labelGroup) {
+	function buildQ9Table(list, labelGroup, tipPrefix) {
 		if (!list || list.length === 0) {
 			return '<div style="color:#888; font-size:12px; padding:8px 0;">응답 데이터가 없습니다.</div>';
 		}
@@ -1147,9 +1393,10 @@
 			var it = list[i];
 			var lbl = SV01Common.labelOf(grp, it.code);
 			var validRate = it.validRate != null ? Number(it.validRate) : null;
+			var tipKey = tipPrefix ? (tipPrefix + ':' + it.code) : '';
 			html += '<tr>' +
 				'<td>' + SV01Common.escHtml(lbl) + '</td>' +
-				'<td class="sv-num">' + fmtZeroNum(it.count) + '</td>' +
+				buildTipTd(tipKey, it.count, fmtZeroNum(it.count)) +
 				'<td class="sv-num">' + fmtZeroDec(it.totalRate, 1, '%') + '</td>' +
 				'<td class="sv-num">' + (validRate != null ? fmtZeroDec(validRate, 1, '%') : '<span style="color:#888;">모수 제외</span>') + '</td>' +
 				'<td>' + (validRate != null ? (validRate > 0 ? '<div class="sv-bar-wrap"><div class="sv-bar-fill sv-bar-pos" style="width:' + Math.min(100, validRate) + '%;"></div></div>' : '') : '-') + '</td>' +
@@ -1171,15 +1418,16 @@
 		for (var i = 0; i < list.length; i++) {
 			var s = list[i];
 			var lbl = SV01Common.labelOf(groupKey, s.key);
+			var pfx = groupKey + ':' + s.key + ':';
 			html += '<tr>' +
 				'<td>' + SV01Common.escHtml(lbl) + '</td>' +
-				'<td class="sv-num">' + fmtZeroNum(s.validCnt) + '</td>' +
-				'<td class="sv-num">' + fmtZeroNum(s.naCnt) + '</td>' +
+				buildTipTd(pfx + 'valid', s.validCnt, fmtZeroNum(s.validCnt)) +
+				buildTipTd(pfx + 'na', s.naCnt, fmtZeroNum(s.naCnt)) +
 				'<td class="sv-num" style="font-weight:700; color:#1f3366;">' + fmtZeroDec(s.avg, 2) + '</td>' +
 				'<td class="sv-num">' + fmtZeroDec(s.stdDev, 2) + '</td>' +
-				'<td class="sv-num" style="color:#b52b27;">' + fmtZeroCntRate(s.negCnt, s.negRate) + '</td>' +
-				'<td class="sv-num">' + fmtZeroCntRate(s.midCnt, s.midRate) + '</td>' +
-				'<td class="sv-num" style="color:#1a7f37; font-weight:700;">' + fmtZeroCntRate(s.posCnt, s.posRate) + '</td>' +
+				buildTipTd(pfx + 'neg', s.negCnt, fmtZeroCntRate(s.negCnt, s.negRate), 'color:#b52b27;') +
+				buildTipTd(pfx + 'mid', s.midCnt, fmtZeroCntRate(s.midCnt, s.midRate)) +
+				buildTipTd(pfx + 'pos', s.posCnt, fmtZeroCntRate(s.posCnt, s.posRate), 'color:#1a7f37; font-weight:700;') +
 				'</tr>';
 		}
 		html += '</tbody></table>';
@@ -1211,8 +1459,8 @@
 			var it = interMap[c.code] || { count: 0, rate: 0 };
 			html += '<tr>' +
 				'<td>' + SV01Common.escHtml(SV01Common.labelOf('pain', c.code)) + '</td>' +
-				'<td class="sv-num">' + fmtZeroCntRate(c.count, c.rate, '건') + '</td>' +
-				'<td class="sv-num">' + fmtZeroCntRate(it.count, it.rate, '건') + '</td>' +
+				buildTipTd('crossCore:' + c.code, c.count, fmtZeroCntRate(c.count, c.rate, '건')) +
+				buildTipTd('crossInter:' + c.code, it.count, fmtZeroCntRate(it.count, it.rate, '건')) +
 				'</tr>';
 		}
 		html += '</tbody></table>';
