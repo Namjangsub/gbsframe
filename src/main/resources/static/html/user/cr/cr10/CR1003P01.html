@@ -1061,10 +1061,11 @@
 		});
 	}
 
-	function evalRow($tr, trgt, prev, curBatch) {
+	function evalRow($tr, trgt, prev, curBatch, treatUnsetSpentAsOver) {
 		var cum = prev + curBatch;
 		var isUnset = (trgt <= 0);
-		var isOver = (!isUnset) && (cum > trgt);
+		var isUnsetOver = isUnset && !!treatUnsetSpentAsOver && (cum > 0);
+		var isOver = ((!isUnset) && (cum > trgt)) || isUnsetOver;
 		var diff = trgt - cum;
 
 		$tr.find(".js-trgt").text(isUnset ? "미설정 (0)" : fmtAmt(trgt));
@@ -1072,8 +1073,12 @@
 		$tr.find(".js-cur").text(fmtAmt(curBatch));
 		$tr.find(".js-cum").text(fmtAmt(cum));
 
-		if (isUnset) {
-			$tr.find(".js-diff").html('<span class="cr10-unset-txt">-</span>');
+		if (isUnsetOver) {
+			$tr.find(".js-diff").html('<span class="cr10-over-txt">-' + fmtAmt(cum) + '</span>');
+			$tr.find(".js-rate").html('<span class="cr10-unset-txt">-</span>');
+			$tr.find(".js-sts").html('<span class="cr10-over-txt">초과</span>');
+		} else if (isUnset) {
+			$tr.find(".js-diff").html(cum > 0 ? '<span class="cr10-over-txt">-' + fmtAmt(cum) + '</span>' : '<span class="cr10-unset-txt">0</span>');
 			$tr.find(".js-rate").html('<span class="cr10-unset-txt">-</span>');
 			$tr.find(".js-sts").html('<span class="cr10-unset-txt">목표 미설정</span>');
 		} else if (isOver) {
@@ -1088,7 +1093,7 @@
 			$tr.find(".js-rate").html('<span class="cr10-ok-txt">' + rateOk.toFixed(1) + '%</span>');
 			$tr.find(".js-sts").html('<span class="cr10-ok-txt">정상</span>');
 		}
-		return { isUnset: isUnset, isOver: isOver, overAmt: isOver ? (cum - trgt) : 0 };
+		return { isUnset: isUnset, isUnsetOver: isUnsetOver, isOver: isOver, overAmt: isUnsetOver ? cum : (isOver ? (cum - trgt) : 0) };
 	}
 
 	function recalcAll() {
@@ -1126,9 +1131,9 @@
 			var curBatchPack = batchPackByOrder[key] || 0;
 			var curBatchLgist = batchLgistByOrder[key] || 0;
 
-			var rPack = evalRow($card.find(".js-row-pack"), trgtPack, prevPack, curBatchPack);
-			var rLgist = evalRow($card.find(".js-row-lgist"), trgtLgist, prevLgist, curBatchLgist);
-			var rTot = evalRow($card.find(".js-row-tot"), trgtTot, prevPack + prevLgist, curBatchPack + curBatchLgist);
+			var rPack = evalRow($card.find(".js-row-pack"), trgtPack, prevPack, curBatchPack, false);
+			var rLgist = evalRow($card.find(".js-row-lgist"), trgtLgist, prevLgist, curBatchLgist, false);
+			var rTot = evalRow($card.find(".js-row-tot"), trgtTot, prevPack + prevLgist, curBatchPack + curBatchLgist, true);
 
 			var anyOver = rPack.isOver || rLgist.isOver || rTot.isOver;
 			var allUnset = rPack.isUnset && rLgist.isUnset && rTot.isUnset;
@@ -1146,7 +1151,11 @@
 				var msgs = [];
 				if (rPack.isOver) msgs.push("포장비 +" + fmtAmt(rPack.overAmt) + "원");
 				if (rLgist.isOver) msgs.push("물류비 +" + fmtAmt(rLgist.overAmt) + "원");
-				if (rTot.isOver) msgs.push("합계 +" + fmtAmt(rTot.overAmt) + "원");
+				if (rTot.isUnsetOver) {
+					msgs.push("목표 미설정 집행 -" + fmtAmt(rTot.overAmt) + "원");
+				} else if (rTot.isOver) {
+					msgs.push("합계 +" + fmtAmt(rTot.overAmt) + "원");
+				}
 				$warn.html("⚠ 수주 목표비용을 초과했습니다 (" + msgs.join(", ") + "). 완료 처리하려면 <b>초과 사유(완료 비고)</b>를 반드시 입력하세요.").show();
 				$star.show();
 				if (!$.trim($rmk.val())) {

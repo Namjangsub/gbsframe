@@ -223,7 +223,8 @@
 				<span class="cr1002-kpi-item">조회 수주: <b id="kpiOrdCnt">0</b>건</span>
 				<span>|</span>
 				<span class="cr1002-kpi-item">목표 합계: <b id="kpiTrgtTot">0</b>원</span>
-				<span class="cr1002-kpi-item">실적 합계: <b id="kpiActTot">0</b>원</span>
+				<span class="cr1002-kpi-item">기간 실적 합계: <b id="kpiActTot">0</b>원</span>
+				<span class="cr1002-kpi-item">누적 실적 합계: <b id="kpiTotActTot">0</b>원</span>
 				<span class="cr1002-kpi-item">전체 집행률: <b id="kpiExecRate">0.0%</b></span>
 				<span>|</span>
 				<span class="cr1002-kpi-item is-over">목표초과 수주: <b id="kpiOverCnt">0</b>건</span>
@@ -241,7 +242,7 @@
 					<span style="height: 30px; line-height: 30px; font-size: 15px; margin-left: 10px; white-space: nowrap;">수주별 물류·포장비 목표 대비 실적 현황</span>
 				</div>
 				<div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-					<span style="color:#555; font-size:11px; white-space:nowrap; margin-right:4px;">※ 완료일자 기간 내 배송완료 건 집계 | 목표: <b>수주내역 부대비용</b>(포장/운송/물류)</span>
+					<span style="color:#555; font-size:11px; white-space:nowrap; margin-right:4px;">※ 완료기간 실적 집계 | <b>잔여/초과·집행률·목표점검은 수주 전체 누적실적 기준</b></span>
 					<a class="btn btn-primary btn-sm" id="btnCr1002CostClose" style="display:none;" onclick="handleCr1002SummaryCostClose('Y');">
 						<i class="fas fa-lock"></i> 비용마감
 					</a>
@@ -391,16 +392,26 @@ var summaryGrid = {
 					  }
 					}
 				]},
-				{ key: "diffTotAmt",   label: "잔여/초과", width: 96, align: "right",
+				{ key: "totActTotAmt", label: "누적실적<br>(전체)", width: 98, align: "right", formatter: "money",
+				  styleClass: function() {
+					  var t = Number(this.item.trgtTotAmt || 0);
+					  var a = Number(this.item.totActTotAmt != null ? this.item.totActTotAmt : (this.item.actTotAmt || 0));
+					  return (t > 0 && a > t) ? "cr1002-over-cell" : "";
+				  }
+				},
+				{ key: "diffTotAmt",   label: "잔여/초과<br>(전체)", width: 98, align: "right",
 				  formatter: function() {
 					  var t = Number(this.item.trgtTotAmt || 0);
-					  if (t <= 0) return '<span style="color:#888;">-</span>';
 					  var d = Number(this.item.diffTotAmt || 0);
+					  if (t <= 0) {
+						  if (d < 0) return '<span class="cr1002-over-cell">-' + fmtNum(-d) + '</span>';
+						  return '<span style="color:#888;">' + fmtNum(d) + '</span>';
+					  }
 					  if (d < 0) return '<span class="cr1002-over-cell">+' + fmtNum(-d) + ' 초과</span>';
 					  return '<span style="color:#1e7e34;">' + fmtNum(d) + '</span>';
 				  }
 				},
-				{ key: "execRate",     label: "집행률", width: 68, align: "right",
+				{ key: "execRate",     label: "집행률<br>(전체)", width: 76, align: "right",
 				  formatter: function() {
 					  var t = Number(this.item.trgtTotAmt || 0);
 					  if (t <= 0) return "-";
@@ -419,6 +430,7 @@ var summaryGrid = {
 				{ key: "actPackAmt",   collector: "sum", formatter: "money", align: "right" },
 				{ key: "actLgistAmt",  collector: "sum", formatter: "money", align: "right" },
 				{ key: "actTotAmt",    collector: "sum", formatter: "money", align: "right" },
+				{ key: "totActTotAmt", collector: "sum", formatter: "money", align: "right" },
 				{ label: "" },
 				{ label: "" },
 				{ label: "" }
@@ -509,7 +521,19 @@ var lgistDetailGrid = {
 				{ key: "totAmt",        label: "합계",       width: 88,  align: "right", formatter: "money" },
 				{ key: "overYn",        label: "초과",       width: 46,  align: "center",
 				  formatter: function() {
-					  return this.value === "Y" ? '<span class="cr1002-over-cell">초과</span>' : "-";
+					  if (this.value === "Y") {
+						  return '<span class="cr1002-over-cell">초과</span>';
+					  }
+					  if (this.item.lgistComplYn === "Y" && selectedOrdrsRow) {
+						  var trgtTot = Number(selectedOrdrsRow.trgtTotAmt || 0);
+						  var packAmt = Number(this.item.packAmt || 0);
+						  var lgistAmt = Number(this.item.lgistAmt || 0);
+						  var totAmt = Number(this.item.totAmt != null ? this.item.totAmt : (packAmt + lgistAmt));
+						  if (trgtTot <= 0 && totAmt > 0) {
+							  return '<span class="cr1002-over-cell" title="수주 목표비용 미설정(0원) 상태에서 실적 집행">초과</span>';
+						  }
+					  }
+					  return "-";
 				  }
 				},
 				{ key: "lgistComplRmk", label: "완료비고/초과사유", width: 190, align: "left" },
@@ -562,20 +586,22 @@ var targetDetailGrid = {
 };
 
 function updateKpi(list) {
-	var trgtTot = 0, actTot = 0, overCnt = 0, okCnt = 0, unsetCnt = 0, closedCnt = 0, openCnt = 0;
+	var trgtTot = 0, actTot = 0, totActTot = 0, overCnt = 0, okCnt = 0, unsetCnt = 0, closedCnt = 0, openCnt = 0;
 	list.forEach(function(r) {
 		trgtTot += Number(r.trgtTotAmt || 0);
 		actTot += Number(r.actTotAmt || 0);
+		totActTot += Number(r.totActTotAmt != null ? r.totActTotAmt : (r.actTotAmt || 0));
 		if (r.budgetStsCd === "OVER") overCnt++;
 		else if (r.budgetStsCd === "OK") okCnt++;
 		else unsetCnt++;
 		if (r.costCloseStsCd === "CLOSED") closedCnt++;
 		else openCnt++;
 	});
-	var rate = trgtTot > 0 ? ((actTot / trgtTot) * 100).toFixed(1) + "%" : "-";
+	var rate = trgtTot > 0 ? ((totActTot / trgtTot) * 100).toFixed(1) + "%" : "-";
 	$("#kpiOrdCnt").text(fmtNum(list.length));
 	$("#kpiTrgtTot").text(fmtNum(trgtTot));
 	$("#kpiActTot").text(fmtNum(actTot));
+	$("#kpiTotActTot").text(fmtNum(totActTot));
 	$("#kpiExecRate").text(rate);
 	$("#kpiOverCnt").text(fmtNum(overCnt));
 	$("#kpiOkCnt").text(fmtNum(okCnt));

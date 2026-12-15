@@ -407,10 +407,11 @@
              GROUP BY REQ_NO
         ),
         LGIST_MAP AS (
-            /* TB_CR11D04(1:N/M:N) + 기존 TB_CR11M01.REQ_NO 통합 매핑 (중복 제거) */
+            /* TB_CR11D04(1:N/M:N) + 기존 TB_CR11M01.REQ_NO 통합 매핑 (QM_BASE 선조인으로 풀스캔 방지) */
             SELECT /*+ MATERIALIZE */
                    MAP.REQ_NO
                  , M11.CO_CD AS LGIST_CO_CD
+                 , M11.ORDRS_NO AS LGIST_ORDRS_NO
                  , M11.LGIST_NO
                  , M11.FILE_TRGT_KEY
                  , M11.LGIST_COMPL_YN
@@ -434,17 +435,18 @@
                  , NVL(M11.PACK_AMT, 0) AS PACK_AMT
                  , NVL(M11.LGIST_AMT, 0) AS LGIST_AMT
                  , NVL(M11.OVER_YN, 'N') AS OVER_YN
-              FROM QM_BASE Q
-             INNER JOIN (
-                   SELECT LGIST_NO, REQ_NO
-                     FROM TB_CR11D04
+              FROM (
+                   SELECT D4.LGIST_NO, D4.REQ_NO
+                     FROM QM_BASE Q
+                    INNER JOIN TB_CR11D04 D4
+                       ON D4.REQ_NO = Q.REQ_NO
                    UNION
-                   SELECT LGIST_NO, TRIM(REQ_NO) AS REQ_NO
-                     FROM TB_CR11M01
-                    WHERE REQ_NO IS NOT NULL
-                      AND TRIM(REQ_NO) IS NOT NULL
-                  ) MAP
-                ON MAP.REQ_NO = Q.REQ_NO
+                   SELECT M1.LGIST_NO, TRIM(M1.REQ_NO) AS REQ_NO
+                     FROM QM_BASE Q
+                    INNER JOIN TB_CR11M01 M1
+                       ON TRIM(M1.REQ_NO) = Q.REQ_NO
+                    WHERE M1.REQ_NO IS NOT NULL
+                   ) MAP
              INNER JOIN TB_CR11M01 M11
                 ON M11.LGIST_NO = MAP.LGIST_NO
         ),
@@ -454,6 +456,157 @@
                  , COUNT(*) OVER (PARTITION BY LM.REQ_NO) AS LGIST_CNT
                  , COUNT(*) OVER (PARTITION BY LM.LGIST_NO) AS LGIST_REQ_CNT
               FROM LGIST_MAP LM
+        ),
+        LGIST_ONLY_BASE AS (
+            /* 단독 물류요청서(발주요청서 미연계) 대상 먼저 축소 후 TB_CR11D01/TB_CR02D02 타깃 조회 */
+            SELECT /*+ MATERIALIZE */
+                   M11.CO_CD
+                 , M11.LGIST_NO
+                 , M11.FILE_TRGT_KEY
+                 , M11.PBLICTE_DT
+                 , M11.REQ_FX_DT
+                 , M11.HOPE_ARVL_DT
+                 , M11.REQ_ID
+                 , M11.PRDLST_CONT
+                 , M11.LGIST_RMK
+                 , M11.ORDRS_NO
+                 , M11.CLNT_PJT
+                 , M11.LGIST_COMPL_YN
+                 , M11.LGIST_COMPL_DTTM
+                 , M11.LGIST_COMPL_ID
+                 , M11.COST_CLOSE_YN
+                 , M11.PACK_AMT
+                 , M11.LGIST_AMT
+                 , M11.OVER_YN
+                 , M11.SHIPMNT_DT
+                 , M11.TRNS_DIV
+                 , M11.DMS_TRNS_AREA_DIV
+                 , M11.OVS_TRNS_AREA_DIV
+                 , M11.DMS_SEND_CND_DIV
+                 , M11.OVS_SEND_CND_DIV
+                 , M11.DMS_SEND_CND_DIV_ETC
+                 , M11.OVS_SEND_CND_DIV_ETC
+                 , M11.DMS_PACK_KIND_DIV
+                 , M11.OVS_PACK_KIND_DIV
+                 , M11.ARVL_PLACE
+                 , M11.ARVL_CHRG_CONT
+                 , M11.ARVL_ADDR
+              FROM TB_CR11M01 M11
+             WHERE M11.CO_CD = #{coCd}
+               AND (M11.REQ_NO IS NULL OR TRIM(M11.REQ_NO) = '')
+               AND NOT EXISTS (
+                       SELECT 1
+                         FROM TB_CR11D04 D4
+                        WHERE D4.LGIST_NO = M11.LGIST_NO
+                   )
+            <if test="partCdList != null and partCdList.size() &gt; 0">
+               AND 'LGIST_ONLY' IN
+                <foreach collection="partCdList" item="item" open="(" separator="," close=")">
+                    #{item}
+                </foreach>
+            </if>
+            <choose>
+                <when test="reqNo != null and !reqNo.equals('')">
+               AND UPPER(M11.LGIST_NO) LIKE '%' || UPPER(#{reqNo}) || '%'
+                </when>
+                <when test="salesCd != null and !salesCd.equals('')">
+               AND (
+                    UPPER(NVL(M11.ORDRS_NO, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
+                    OR EXISTS (
+                        SELECT 1
+                          FROM TB_CR11D01 DS
+                         WHERE DS.LGIST_NO = M11.LGIST_NO
+                           AND UPPER(DS.SALES_CD) LIKE '%' || UPPER(#{salesCd}) || '%'
+                    )
+                   )
+                </when>
+                <otherwise>
+                    <if test="reqDtFrom != null and !reqDtFrom.equals('')">
+               AND M11.PBLICTE_DT &gt;= #{reqDtFrom}
+                    </if>
+                    <if test="reqDtTo != null and !reqDtTo.equals('')">
+               AND M11.PBLICTE_DT &lt;= #{reqDtTo}
+                    </if>
+                </otherwise>
+            </choose>
+        ),
+        LGIST_ONLY_D1 AS (
+            /* 단독 물류요청서 대상에 대해서만 TB_CR11D01 / TB_CR02D02 타깃 조회 (전사 풀스캔 제거) */
+            SELECT D1.LGIST_NO
+                 , MIN(D1.SALES_CD) AS REP_SALES_CD
+                 , MAX(D2.EQP_NM) AS EQP_NM
+              FROM TB_CR11D01 D1
+              LEFT OUTER JOIN (
+                    SELECT S2.SALES_CD, MAX(S2.EQP_NM) AS EQP_NM
+                      FROM TB_CR02D02 S2
+                     WHERE S2.SALES_CD IS NOT NULL
+                       AND EXISTS (
+                             SELECT 1
+                               FROM TB_CR11D01 D1S
+                              INNER JOIN LGIST_ONLY_BASE LOB
+                                 ON LOB.LGIST_NO = D1S.LGIST_NO
+                              WHERE D1S.SALES_CD = S2.SALES_CD
+                           )
+                     GROUP BY S2.SALES_CD
+                   ) D2
+                ON D2.SALES_CD = D1.SALES_CD
+             WHERE EXISTS (
+                   SELECT 1
+                     FROM LGIST_ONLY_BASE LOB
+                    WHERE LOB.LGIST_NO = D1.LGIST_NO
+                  )
+             GROUP BY D1.LGIST_NO
+        ),
+        LGIST_ORD_TRGT AS (
+            /* 배송완료된 물류요청서의 수주 목표비용(포장/운송/물류) 합계 조회 (CR1002M01 동일 기준, 매칭 수주만 타깃 스캔) */
+            SELECT /*+ MATERIALIZE */
+                   D2.CO_CD
+                 , D2.ORDRS_NO
+                 , SUM(
+                       CASE
+                           WHEN (NVL(D2.TRGT_PCHS_PCOST_MACH, 0) + NVL(D2.TRGT_PCHS_PCOST_ELCTY, 0)) &gt; 0
+                               THEN (NVL(D2.TRGT_PCHS_PCOST_MACH, 0) + NVL(D2.TRGT_PCHS_PCOST_ELCTY, 0))
+                           WHEN NVL(D2.EST_EPCT_MAT_PRC, 0) &gt; 0
+                               THEN NVL(D2.EST_EPCT_MAT_PRC, 0)
+                           WHEN NVL(D2.ORDRS_PRC, 0) &gt; 0
+                               THEN NVL(D2.ORDRS_PRC, 0)
+                           ELSE (NVL(D2.ORDRS_PRC_MACH, 0) + NVL(D2.ORDRS_PRC_ELCTY, 0))
+                       END
+                   ) AS TRGT_TOT_AMT
+              FROM TB_CR02D02 D2
+             WHERE D2.ORDRS_DTL_DIV10 = 'ORDRSDTLDIV1020'
+               AND D2.EQP_NM IS NOT NULL
+               AND (
+                     UPPER(D2.EQP_NM) LIKE '%PACK%'
+                  OR D2.EQP_NM LIKE '%포장%'
+                  OR D2.EQP_NM LIKE '%운송%'
+                  OR D2.EQP_NM LIKE '%물류%'
+                  OR D2.EQP_NM LIKE '%운반%'
+                  OR D2.EQP_NM LIKE '%항송%'
+                  OR D2.EQP_NM LIKE '%해상%'
+                  OR D2.EQP_NM LIKE '%선적%'
+                  OR D2.EQP_NM LIKE '%통관%'
+                  OR UPPER(D2.EQP_NM) LIKE '%FREIGHT%'
+                  OR UPPER(D2.EQP_NM) LIKE '%SHIPPING%'
+                  OR UPPER(D2.EQP_NM) LIKE '%LOGIST%'
+                   )
+               AND EXISTS (
+                     SELECT 1
+                       FROM (
+                             SELECT LGIST_CO_CD AS CO_CD, LGIST_ORDRS_NO AS ORDRS_NO
+                               FROM LGIST_MAP
+                              WHERE LGIST_COMPL_YN = 'Y'
+                                AND LGIST_ORDRS_NO IS NOT NULL
+                             UNION
+                             SELECT CO_CD, ORDRS_NO
+                               FROM LGIST_ONLY_BASE
+                              WHERE LGIST_COMPL_YN = 'Y'
+                                AND ORDRS_NO IS NOT NULL
+                            ) T_ORD
+                      WHERE T_ORD.CO_CD = D2.CO_CD
+                        AND T_ORD.ORDRS_NO = D2.ORDRS_NO
+                   )
+             GROUP BY D2.CO_CD, D2.ORDRS_NO
         ),
         RESULT_SET AS (
             SELECT 'QM01' AS ROW_SRC_TYPE
@@ -564,9 +717,19 @@
                  , NVL(L.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
                  , CASE WHEN L.LGIST_COMPL_YN = 'Y' THEN NVL(L.PACK_AMT, 0) ELSE 0 END AS LGIST_PACK_AMT
                  , CASE WHEN L.LGIST_COMPL_YN = 'Y' THEN NVL(L.LGIST_AMT, 0) ELSE 0 END AS LGIST_COST_AMT
-                 , CASE WHEN L.LGIST_COMPL_YN = 'Y' AND L.OVER_YN = 'Y' THEN 'Y' ELSE 'N' END AS LGIST_OVER_YN
+                 , CASE
+                       WHEN L.LGIST_COMPL_YN = 'Y'
+                        AND (L.OVER_YN = 'Y' OR (NVL(LT.TRGT_TOT_AMT, 0) &lt;= 0 AND (NVL(L.PACK_AMT, 0) + NVL(L.LGIST_AMT, 0)) &gt; 0))
+                       THEN 'Y'
+                       ELSE 'N'
+                   END AS LGIST_OVER_YN
                  , CASE WHEN L.LGIST_COMPL_YN = 'Y'
-                        THEN L.LGIST_NO || ':' || TO_CHAR(NVL(L.PACK_AMT, 0)) || ':' || TO_CHAR(NVL(L.LGIST_AMT, 0)) || ':' || NVL(L.OVER_YN, 'N')
+                        THEN L.LGIST_NO || ':' || TO_CHAR(NVL(L.PACK_AMT, 0)) || ':' || TO_CHAR(NVL(L.LGIST_AMT, 0)) || ':'
+                             || CASE
+                                    WHEN L.OVER_YN = 'Y' OR (NVL(LT.TRGT_TOT_AMT, 0) &lt;= 0 AND (NVL(L.PACK_AMT, 0) + NVL(L.LGIST_AMT, 0)) &gt; 0)
+                                    THEN 'Y'
+                                    ELSE 'N'
+                                END
                         ELSE ''
                    END AS LGIST_COST_ITEMS
                  , L.SHIPMNT_DT
@@ -645,6 +808,9 @@
                 ON I.REQ_NO = Q.REQ_NO
               LEFT OUTER JOIN LGIST_ROW L
                 ON L.REQ_NO = Q.REQ_NO
+              LEFT OUTER JOIN LGIST_ORD_TRGT LT
+                ON LT.CO_CD = L.LGIST_CO_CD
+               AND LT.ORDRS_NO = L.LGIST_ORDRS_NO
               LEFT OUTER JOIN TB_SM22M01 C22
                 ON C22.CO_CD = NVL(L.LGIST_CO_CD, Q.CO_CD)
                AND C22.REQ_NO = NVL(L.LGIST_NO, Q.REQ_NO)
@@ -753,9 +919,19 @@
                  , NVL(M11.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
                  , CASE WHEN M11.LGIST_COMPL_YN = 'Y' THEN NVL(M11.PACK_AMT, 0) ELSE 0 END AS LGIST_PACK_AMT
                  , CASE WHEN M11.LGIST_COMPL_YN = 'Y' THEN NVL(M11.LGIST_AMT, 0) ELSE 0 END AS LGIST_COST_AMT
-                 , CASE WHEN M11.LGIST_COMPL_YN = 'Y' AND M11.OVER_YN = 'Y' THEN 'Y' ELSE 'N' END AS LGIST_OVER_YN
+                 , CASE
+                       WHEN M11.LGIST_COMPL_YN = 'Y'
+                        AND (M11.OVER_YN = 'Y' OR (NVL(LT.TRGT_TOT_AMT, 0) &lt;= 0 AND (NVL(M11.PACK_AMT, 0) + NVL(M11.LGIST_AMT, 0)) &gt; 0))
+                       THEN 'Y'
+                       ELSE 'N'
+                   END AS LGIST_OVER_YN
                  , CASE WHEN M11.LGIST_COMPL_YN = 'Y'
-                        THEN M11.LGIST_NO || ':' || TO_CHAR(NVL(M11.PACK_AMT, 0)) || ':' || TO_CHAR(NVL(M11.LGIST_AMT, 0)) || ':' || NVL(M11.OVER_YN, 'N')
+                        THEN M11.LGIST_NO || ':' || TO_CHAR(NVL(M11.PACK_AMT, 0)) || ':' || TO_CHAR(NVL(M11.LGIST_AMT, 0)) || ':'
+                             || CASE
+                                    WHEN M11.OVER_YN = 'Y' OR (NVL(LT.TRGT_TOT_AMT, 0) &lt;= 0 AND (NVL(M11.PACK_AMT, 0) + NVL(M11.LGIST_AMT, 0)) &gt; 0)
+                                    THEN 'Y'
+                                    ELSE 'N'
+                                END
                         ELSE ''
                    END AS LGIST_COST_ITEMS
                  , M11.SHIPMNT_DT
@@ -798,27 +974,17 @@
                  , NVL(C22.VER_NO, 0) AS VER_NO
                  , TO_CHAR(NVL(C22.UDT_DTTM, C22.CREAT_DTTM), 'YYYY-MM-DD HH24:MI') AS CHK_UDT_DTTM
                  , UDT_U.NAME AS CHK_UDT_NM
-              FROM TB_CR11M01 M11
+              FROM LGIST_ONLY_BASE M11
               LEFT OUTER JOIN TB_CR02M01 M01
                 ON M01.CO_CD = M11.CO_CD
                AND M01.ORDRS_NO = M11.ORDRS_NO
               LEFT OUTER JOIN TB_BM02M01 B02
                 ON B02.CLNT_CD = M01.ORDRS_CLNT_CD
-              LEFT OUTER JOIN (
-                    SELECT D1.LGIST_NO
-                         , MIN(D1.SALES_CD) AS REP_SALES_CD
-                         , MAX(D2.EQP_NM) AS EQP_NM
-                      FROM TB_CR11D01 D1
-                      LEFT OUTER JOIN (
-                            SELECT SALES_CD, MAX(EQP_NM) AS EQP_NM
-                              FROM TB_CR02D02
-                             WHERE SALES_CD IS NOT NULL
-                             GROUP BY SALES_CD
-                           ) D2
-                        ON D2.SALES_CD = D1.SALES_CD
-                     GROUP BY D1.LGIST_NO
-                   ) D1_AGG
+              LEFT OUTER JOIN LGIST_ONLY_D1 D1_AGG
                 ON D1_AGG.LGIST_NO = M11.LGIST_NO
+              LEFT OUTER JOIN LGIST_ORD_TRGT LT
+                ON LT.CO_CD = M11.CO_CD
+               AND LT.ORDRS_NO = M11.ORDRS_NO
               LEFT OUTER JOIN TB_CM06M01 REQ_U
                 ON REQ_U.ID = M11.REQ_ID
               LEFT OUTER JOIN TB_SM22M01 C22
@@ -839,43 +1005,7 @@
                               END
               LEFT OUTER JOIN TB_CM06M01 UDT_U
                 ON UDT_U.ID = NVL(C22.UDT_ID, C22.CREAT_ID)
-             WHERE M11.CO_CD = #{coCd}
-               AND (M11.REQ_NO IS NULL OR TRIM(M11.REQ_NO) = '')
-               AND NOT EXISTS (
-                       SELECT 1
-                         FROM TB_CR11D04 D4
-                        WHERE D4.LGIST_NO = M11.LGIST_NO
-                   )
-            <if test="partCdList != null and partCdList.size() &gt; 0">
-               AND 'LGIST_ONLY' IN
-                <foreach collection="partCdList" item="item" open="(" separator="," close=")">
-                    #{item}
-                </foreach>
-            </if>
-            <choose>
-                <when test="reqNo != null and !reqNo.equals('')">
-               AND UPPER(M11.LGIST_NO) LIKE '%' || UPPER(#{reqNo}) || '%'
-                </when>
-                <when test="salesCd != null and !salesCd.equals('')">
-               AND (
-                    UPPER(NVL(M11.ORDRS_NO, '')) LIKE '%' || UPPER(#{salesCd}) || '%'
-                    OR EXISTS (
-                        SELECT 1
-                          FROM TB_CR11D01 DS
-                         WHERE DS.LGIST_NO = M11.LGIST_NO
-                           AND UPPER(DS.SALES_CD) LIKE '%' || UPPER(#{salesCd}) || '%'
-                    )
-                   )
-                </when>
-                <otherwise>
-                    <if test="reqDtFrom != null and !reqDtFrom.equals('')">
-               AND M11.PBLICTE_DT &gt;= #{reqDtFrom}
-                    </if>
-                    <if test="reqDtTo != null and !reqDtTo.equals('')">
-               AND M11.PBLICTE_DT &lt;= #{reqDtTo}
-                    </if>
-                </otherwise>
-            </choose>
+             WHERE 1 = 1
             <if test="clntNm != null and !clntNm.equals('')">
                AND B02.CLNT_NM LIKE '%' || #{clntNm} || '%'
             </if>

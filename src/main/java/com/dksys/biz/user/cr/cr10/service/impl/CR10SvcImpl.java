@@ -1349,7 +1349,8 @@ public class CR10SvcImpl implements CR10Svc {
         boolean packOver = (trgtPack > 0L) && (cumPack > trgtPack);
         boolean lgistOver = (trgtLgist > 0L) && (cumLgist > trgtLgist);
         boolean totOver = (trgtTot > 0L) && ((cumPack + cumLgist) > trgtTot);
-        boolean anyOver = packOver || lgistOver || totOver;
+        boolean noTargetOver = (trgtTot <= 0L) && ((cumPack + cumLgist) > 0L);
+        boolean anyOver = packOver || lgistOver || totOver || noTargetOver;
 
         String rmk = saveRow.get("lgistComplRmk") == null ? "" : saveRow.get("lgistComplRmk").trim();
         if (anyOver && rmk.isEmpty()) {
@@ -1357,6 +1358,7 @@ public class CR10SvcImpl implements CR10Svc {
           if (packOver) overParts.add("포장비 +" + String.format("%,d", (cumPack - trgtPack)) + "원");
           if (lgistOver) overParts.add("물류비 +" + String.format("%,d", (cumLgist - trgtLgist)) + "원");
           if (totOver) overParts.add("합계 +" + String.format("%,d", ((cumPack + cumLgist) - trgtTot)) + "원");
+          if (noTargetOver) overParts.add("목표 미설정 집행 -" + String.format("%,d", (cumPack + cumLgist)) + "원");
           throw new IllegalArgumentException(
               "수주(" + ordrsNo + ") / 물류번호(" + lgistNo + ")의 목표비용을 초과했습니다("
               + String.join(", ", overParts) + "). 초과 사유를 반드시 입력해 주세요.");
@@ -1544,7 +1546,8 @@ public class CR10SvcImpl implements CR10Svc {
       boolean packOver = (trgtPack > 0L) && (cumPack > trgtPack);
       boolean lgistOver = (trgtLgist > 0L) && (cumLgist > trgtLgist);
       boolean totOver = (trgtTot > 0L) && ((cumPack + cumLgist) > trgtTot);
-      boolean anyOver = packOver || lgistOver || totOver;
+      boolean noTargetOver = (trgtTot <= 0L) && ((cumPack + cumLgist) > 0L);
+      boolean anyOver = packOver || lgistOver || totOver || noTargetOver;
 
       String rmk = saveRow.get("lgistComplRmk") == null ? "" : saveRow.get("lgistComplRmk").trim();
       if (anyOver && rmk.isEmpty()) {
@@ -1552,6 +1555,7 @@ public class CR10SvcImpl implements CR10Svc {
         if (packOver) overParts.add("포장비 +" + String.format("%,d", (cumPack - trgtPack)) + "원");
         if (lgistOver) overParts.add("물류비 +" + String.format("%,d", (cumLgist - trgtLgist)) + "원");
         if (totOver) overParts.add("합계 +" + String.format("%,d", ((cumPack + cumLgist) - trgtTot)) + "원");
+        if (noTargetOver) overParts.add("목표 미설정 집행 -" + String.format("%,d", (cumPack + cumLgist)) + "원");
         throw new IllegalArgumentException(
             "수주(" + ordrsNo + ") / 물류번호(" + lgistNo + ")의 목표비용을 초과했습니다("
             + String.join(", ", overParts) + "). 초과 사유를 반드시 입력해 주세요.");
