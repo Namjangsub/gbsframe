@@ -138,7 +138,7 @@
 					<th>SalesCode</th>
 					<td>
 						<div class="search_form">
-							<input type="text" id="salesCd_S" name="salesCd_S" data-search="salesCd" onkeyup="event.keyCode == 13 ? initDeptTree() : ''">
+							<input type="text" id="salesCd_S" name="salesCd_S" data-search="salesCd" onkeyup="if (event.key === 'Enter' && !event.isComposing) wbsSalesCodeSearch();">
 							<a onclick="wbsSalesCodeSearch();"><i class="i_search_w"></i></a>
 						</div>
 					</td>
@@ -153,7 +153,6 @@
 					<th style="width:100px;">서버종류</th>
 					<td>
 						<select id="serverName_S" name="serverName_S" data-search="serverName">
-							<option value="TEST">TEST</option>
 							<option value="PS" selected>PS</option>
 						</select>
 					</td>
@@ -337,16 +336,14 @@
 		});
 
 		gridView.initView();
-
-		gridView.initView();
-
-		// initSearch()
 		initDeptTree();
 
 		$('.off_btn').click();
 
 		// 검색조건 이벤트 bind
 		$('[data-search]').on("change", function(){
+			// 검색 팝업으로 포커스가 이동할 때 입력 중인 코드로 먼저 조회하지 않는다.
+			if (this.id === 'salesCd_S' && this.value.trim()) return;
 			initDeptTree();
 		});
 
@@ -419,23 +416,11 @@
 	}
 
 	function initSearch() {
-		$('[data-search]').off("change");	//바인딩기능 오프
-		// datepicker를 제외한 select, input 값 모두 초기화
-		$(".contents.search select").val("");
-		$(".contents.search input[type='text']:not(.input_calendar)").val("");
-		
-		// 회사 초기화
-		$("#coCd_S").val(jwt.coCd);
-		
-		// 날짜 초기화
-		$('#reqDtFrom_S').datepicker("setDate", moment(new Date()).startOf("month").toDate());
-		$('#reqDtTo_S').datepicker("setDate", moment(new Date()).endOf("month").toDate());
-		
+		$('#serverName_S').val('PS');
+		$('#salesCd_S').val('');
+		$('#reqDtFrom_S').val(moment().startOf('month').format('YYYY-MM-DD'));
+		$('#reqDtTo_S').val(moment().endOf('month').format('YYYY-MM-DD'));
 		initDeptTree();
-		
-  		$('[data-search]').on("change", function(){ //검색조건 이벤트 bind
-			gridView.setData(0);
-		});
 	}
 			
 	// 트리 초기화
@@ -459,7 +444,9 @@
 			if (json && json.length) {
 				tree.deselect_all();
 				tree.open_node(json[0].id);
-				tree.select_node(json[0].id); // 최초 진입 시 그리드 조회는 select_node에서 처리됨
+			tree.select_node(json[0].id, true); // 최초 선택 시 트리 재조회 방지
+			lastSelectedId = json[0].id;
+			gridView.setData(0);
 			}
 			})
 			.on("refresh.jstree", function() {
@@ -519,10 +506,15 @@
 			"reqDtTo"	: $('#reqDtTo_S').val()
 		};
 		postAjaxSync("/user/dw/dw03/selectDrawDocTreeList", paramObj, null, function(data){
-			var raw = data && Array.isArray(data.docTreeList) ? data.docTreeList : [];
-			deptTree = normalizeFoldersOnly(raw);
+			if (data && Array.isArray(data.docTreeList)) deptTree = normalizeFoldersOnly(data.docTreeList);
 		}, false);
-		return deptTree;
+		$('#dw03TreeEmpty').remove();
+		if (!deptTree) {
+			$('#deptTree').before('<div id="dw03TreeEmpty">폴더 조회에 실패했습니다.</div>');
+		} else if (!deptTree.length) {
+			$('#deptTree').before('<div id="dw03TreeEmpty">조회 조건에 해당하는 폴더가 없습니다.</div>');
+		}
+		return deptTree || [];
 	}
 
 	function normalizeFoldersOnly(raw){
@@ -567,6 +559,12 @@
 				if (selectedIds.length && t.get_node(selectedIds[0])) {
 					var cur = (t.get_selected() || [null])[0];
 					if (cur !== selectedIds[0]) t.select_node(selectedIds[0], true, true);
+				} else {
+					var firstId = t.get_node('#').children[0];
+					if (firstId != null) {
+						t.open_node(firstId);
+						t.select_node(firstId, true);
+					}
 				}
 
 				// 트리 DOM 갱신 후 다음 프레임에 그리드 1회
@@ -603,12 +601,12 @@
     function wbsSalesCodeSearch() {
         var paramObj = {
 			"coCd" : $('#coCd_S').val(),
-			"salesCd": $('#salesCd_S').val()
+			"searchValue": $('#salesCd_S').val().trim()
         };
         openSecondModal("/static/html/cmn/modal/wbsSalesCodeSearch.html", 1200, 700, "SALES CODE 검색", paramObj, function (grid){
             var row = grid.target.getList("selected")[0];
             $('#salesCd_S').val(row.salesCd);
-			initSearch();
+			initDeptTree();
         });
     }
 	
