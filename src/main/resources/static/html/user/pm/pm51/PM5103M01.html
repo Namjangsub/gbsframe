@@ -304,6 +304,24 @@
 			margin-top: 2px;
 		}
 
+		/* 출장바 내 항공권 신청/발권 상태 배지 (PM6001M01과 동일 색상) */
+		.gcal-air-badge {
+			display: inline-block;
+			flex-shrink: 0;
+			padding: 0 4px;
+			height: 14px;
+			line-height: 13px;
+			font-size: 9px;
+			font-weight: 700;
+			border-radius: 3px;
+			cursor: pointer;
+			border: 1px solid rgba(0,0,0,0.15);
+		}
+		.gcal-air-badge.air-sts-AIRSTS01 { background: #e3f2fd; color: #1565c0; border-color: #90caf9; }
+		.gcal-air-badge.air-sts-AIRSTS02 { background: #fff3cd; color: #856404; border-color: #ffe082; }
+		.gcal-air-badge.air-sts-AIRSTS03 { background: #d4edda; color: #155724; border-color: #a5d6a7; }
+		.gcal-air-badge.air-sts-AIRSTS09 { background: #f8d7da; color: #721c24; border-color: #ef9a9a; }
+
 		/* 범주 (Legend) */
 		.legend-box {
 			display: inline-flex;
@@ -667,6 +685,58 @@
 	}
 
 	// 겹치는 출장바 선택 팝오버 툴팁 열기 (WB0701M01 100% 동일 구조)
+	// 바/팝오버 표시용 출장지 문구: 출장국가명(해외)이 있으면 '국가명 · 출장지' 형태로 표시
+	function getTripPlaceLabel(item) {
+		var placeStr = item.tripPlace || item.clntPjtNm || item.salesCd || "출장지";
+		var nationNm = $.trim(item.tripNationNm || '');
+		if (nationNm && placeStr.indexOf(nationNm) === -1) {
+			placeStr = nationNm + ' · ' + placeStr;
+		}
+		return placeStr;
+	}
+
+	// 출장신청서 임시저장(결재 미상신, APRVSTS00) 여부
+	function isTempSaveTrip(item) {
+		return !!item && item.aprvStsCd === 'APRVSTS00';
+	}
+
+	// 임시저장 라벨 HTML (PM5101M01 목록의 임시저장 라벨과 동일 톤: label-warning)
+	function getTempSaveLabelHtml(item) {
+		return isTempSaveTrip(item)
+			? '<span class="label label-warning" style="font-size: 9px; padding: 1px 3px; margin-right: 2px;">임시저장</span>'
+			: '';
+	}
+
+	// 항공권 신청/발권 상태 배지 HTML (PM6001M01 간트 배지와 동일 라벨·색상). 클릭 시 항공권 상세(PM5104P01)
+	function getAirBadgeHtml(item) {
+		if (!item || !item.airStsCd) return '';
+		var stsCd = item.airStsCd;
+		var shortLabel = item.airStsNm || '';
+		if (stsCd === 'AIRSTS01') shortLabel = '요청';
+		else if (stsCd === 'AIRSTS02') shortLabel = '진행중';
+		else if (stsCd === 'AIRSTS03') shortLabel = '발권';
+		else if (stsCd === 'AIRSTS09') shortLabel = '취소';
+		var fullLabel = item.airStsNm || shortLabel;
+		var safeAirNo = String(item.latestAirReqNo || '').replace(/'/g, '');
+		var safeTripNo = String(item.tripReqNo || '').replace(/'/g, '');
+		return '<span class="gcal-air-badge air-sts-' + stsCd + '" '
+			+ 'onclick="event.stopPropagation(); event.preventDefault(); openAirTicketFromCalendar(\'' + safeAirNo + '\', \'' + safeTripNo + '\');" '
+			+ 'ondblclick="event.stopPropagation(); event.preventDefault();" '
+			+ 'title="항공권 상태: ' + fullLabel + ' (클릭 시 항공권 상세)">✈ ' + shortLabel + '</span>';
+	}
+
+	function openAirTicketFromCalendar(airReqNo, tripReqNo) {
+		if (!airReqNo && !tripReqNo) return;
+		hideOverlapPicker();
+		openModal("/static/html/user/pm/pm51/PM5104P01.html", 1500, 860, "항공권 발권 신청 / 비용관리", {
+			airReqNo: airReqNo || "",
+			tripReqNo: tripReqNo || "",
+			pgmId: "PM5104P01"
+		}, function () {
+			DataSearch();
+		});
+	}
+
 	function openOverlapPopover(e, tripItems) {
 		if (e) e.stopPropagation();
 		if (!tripItems || tripItems.length === 0) return;
@@ -676,7 +746,7 @@
 
 		$.each(tripItems, function(idx, item) {
 			var travelerStr = item.travelerList || item.userNm || item.creatNm || "출장자";
-			var placeStr = item.tripPlace || item.clntPjtNm || item.salesCd || "출장지";
+			var placeStr = getTripPlaceLabel(item);
 			var periodStr = item.tripPeriod || ((item.tripStDtm || item.stDt) + " ~ " + (item.tripEdDtm || item.edDt));
 			var userColor = getUserColorStyle(travelerStr);
 
@@ -684,7 +754,7 @@
 			$item.append('<div class="swatch" style="background-color: ' + (userColor.text || '#1a73e8') + ';"></div>');
 			
 			var $meta = $('<div class="meta"></div>');
-			$meta.append('<div class="nm">' + travelerStr + ' (' + placeStr + ')</div>');
+			$meta.append('<div class="nm">' + getTempSaveLabelHtml(item) + getAirBadgeHtml(item) + travelerStr + ' (' + placeStr + ')</div>');
 			$meta.append('<div class="dt">' + periodStr + '</div>');
 			$item.append($meta);
 
@@ -991,7 +1061,7 @@
 					// 이벤트 핸들러가 렌더링 루프 종료 후에도 해당 주를 참조하도록 고정
 					var eventWeekStartMoment = moment(weekStartMoment);
 					var travelerStr = item.travelerList || item.userNm || item.creatNm || "출장자";
-					var placeStr = item.tripPlace || item.clntPjtNm || item.salesCd || "출장지";
+					var placeStr = getTripPlaceLabel(item);
 
 					// 당월이 아닌 기간의 이벤트 여부 판단 (완전 전월/익월 또는 해당월 밖 일정)
 					var isCurrentMonthEvent = !(ev.st > monthEndStr || ev.ed < monthStartStr);
@@ -1009,14 +1079,23 @@
 					if (ev.contRight) barCls += " cont-right";
 					if (!isCurrentMonthEvent) barCls += " other-month-bar";
 
+					// 임시저장(결재 미상신) 출장신청서: 흰 바탕 + 주황 점선 테두리 + '임시저장' 라벨로 확정 건과 구분
+					var isTempSave = isTempSaveTrip(item);
+					if (isTempSave) barCls += " temp-save";
+
 					var opacityStyle = !isCurrentMonthEvent ? ' opacity: 0.7;' : '';
 					var gridStyleStr = 'grid-column: ' + startGridCol + ' / span ' + colSpan + '; '
 					                 + 'grid-row: ' + (ev.level + 1) + '; '
-					                 + 'background-color: ' + userColor.bg + '; color: ' + userColor.text + '; '
-					                 + 'border: 1px solid ' + userColor.border + '; border-left: 4px solid ' + userColor.text + ';' + opacityStyle;
+					                 + (isTempSave
+					                     ? ('background-color: #ffffff; color: ' + userColor.text + '; '
+					                        + 'border: 1px dashed #f0ad4e; border-left: 4px dashed #f0ad4e;')
+					                     : ('background-color: ' + userColor.bg + '; color: ' + userColor.text + '; '
+					                        + 'border: 1px solid ' + userColor.border + '; border-left: 4px solid ' + userColor.text + ';'))
+					                 + opacityStyle;
 
-					var $bar = $('<a class="' + barCls + '" data-reqno="' + item.tripReqNo + '" style="' + gridStyleStr + '"></a>');
-					$bar.html('<i class="fas fa-plane-departure"></i> ' + travelerStr + ' (' + placeStr + ')');
+					var $bar = $('<a class="' + barCls + '" data-reqno="' + item.tripReqNo + '" style="' + gridStyleStr + '"'
+					           + (isTempSave ? ' title="임시저장(결재 미상신) 출장신청서"' : '') + '></a>');
+					$bar.html(getTempSaveLabelHtml(item) + getAirBadgeHtml(item) + travelerStr + ' (' + placeStr + ')');
 
 					// 호버: 커서가 위치한 날짜에 출장건이 겹치면 선택 팝오버 표시
 					$bar.on('mouseenter', function(e) {
