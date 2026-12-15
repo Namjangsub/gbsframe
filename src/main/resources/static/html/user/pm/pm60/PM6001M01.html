@@ -458,6 +458,13 @@
 		#ganttTable .actual-bar.from-report {
 			border-left: 4px solid #2e7dd7;
 		}
+		/* 출장신청서가 임시저장(결재 미상신, APRVSTS00) 상태인 실적: 흰 바탕 + 주황 점선 테두리로 확정 건과 구분 */
+		#ganttTable .actual-bar.temp-save {
+			background: #ffffff;
+			border: 1px dashed #f0ad4e;
+			color: #b06d00;
+			font-style: italic;
+		}
 		#ganttTable .actual-bar.status-rest {
 			background: #EF4444 !important;
 			color: #ffffff !important;
@@ -890,6 +897,10 @@
 					<div class="legend-item">
 						<span class="legend-box status-office"></span>
 						<span>사내근무</span>
+					</div>
+					<div class="legend-item">
+						<span class="legend-box" style="background: #ffffff; border: 1px dashed #f0ad4e;"></span>
+						<span>실적(임시저장)</span>
 					</div>
 					<div class="legend-item">
 						<span class="legend-box" style="background: repeating-linear-gradient(45deg, #d0d5db, #d0d5db 4px, #e8eaed 4px, #e8eaed 8px); border: 1px solid #999;"></span>
@@ -1711,8 +1722,9 @@
 
 							var isFromWorkRpt = matchItem.isVacation || matchItem.isWorkRptTrip;
 							var isFromReport = !isFromWorkRpt && !!matchItem.tripRptNo;
-							var barClass = 'actual-bar' + (matchItem.isVacation || matchItem.statusName === '휴무' ? ' status-rest' : '') + (isFromReport ? ' from-report' : '');
-							var actualBarSuffix = isFromWorkRpt ? '' : (isFromReport ? '출장복명' : '출장신청');
+							var isTempSave = !isFromWorkRpt && !isFromReport && !!matchItem.isTempSave;
+							var barClass = 'actual-bar' + (matchItem.isVacation || matchItem.statusName === '휴무' ? ' status-rest' : '') + (isFromReport ? ' from-report' : '') + (isTempSave ? ' temp-save' : '');
+							var actualBarSuffix = isFromWorkRpt ? '' : (isFromReport ? '출장복명' : (isTempSave ? '임시저장' : '출장신청'));
 							var actualBarTitle = formatGanttBarTitle({
 								place: matchItem.tripPlace,
 								pjtNm: matchItem.clntPjtNm,
@@ -1728,7 +1740,8 @@
 								? (matchItem.tripPlace + ' (더블클릭 시 휴가신청서 상세보기)')
 								: (actualBarTitle + (matchItem.isWorkRptTrip
 									? ' (더블클릭 시 출장 상세)'
-									: (isFromReport ? ' (더블클릭 시 출장복명서 상세보기)' : ' (더블클릭 시 출장신청서 상세보기)')))) + airTipSuffix;
+									: (isFromReport ? ' (더블클릭 시 출장복명서 상세보기)'
+										: (isTempSave ? ' (임시저장 - 결재 미상신, 더블클릭 시 출장신청서 상세보기)' : ' (더블클릭 시 출장신청서 상세보기)'))))) + airTipSuffix;
 							var dblClickAttr = isFromWorkRpt
 								? "onWorkRptBarDblClick('" + matchItem.fileTrgtKey + "', '" + matchItem.coCd + "', event)"
 								: "onActualBarDblClick('" + matchItem.tripReqNo + "', event, '" + matchItem.tripRptNo + "')";
@@ -2313,7 +2326,9 @@
 							tripRptNo: actual.tripRptNo || '',
 							airReqNo: actual.airReqNo || '',
 							airStsCd: actual.airStsCd || '',
-							airStsNm: actual.airStsNm || ''
+							airStsNm: actual.airStsNm || '',
+							// 출장신청서 임시저장(결재 미상신) 여부 - 복명서가 없는 경우에만 임시저장으로 구분
+							isTempSave: (actual.aprvStsCd === 'APRVSTS00') && !actual.tripRptNo
 						});
 					}
 				}
@@ -2718,7 +2733,11 @@
 
 			var html = '';
 			html += '<div class="td-month">';
-			html += '<div class="td-month-title">' + stMoment.format('YYYY년 MM월') + '</div>';
+			// 월 제목은 수치(사무실/출장 %)와 같은 기준일(오늘 또는 조회기간 마지막 날)의 월로 표시
+			// (조회기간이 여러 달이면 시작월이 아니라 기준일이 속한 월이 나와야 함)
+			var repMoment = moment(repRow.workDt, 'YYYYMMDD');
+			var titleMoment = repMoment.isValid() ? repMoment : stMoment;
+			html += '<div class="td-month-title">' + titleMoment.format('YYYY년 MM월') + '</div>';
 			html += '<div class="td-office-trip">';
 			html += '<span class="tag">사무실 <span class="office-pct">' + officePct + '%</span></span>';
 			html += '<span class="tag">출장 <span class="trip-pct">' + tripPct + '%</span></span>';
