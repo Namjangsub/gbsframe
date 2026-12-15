@@ -483,4 +483,71 @@ public class CR10Ctr {
 		return "jsonView";
 	}
 
+	@PostMapping("/updateLgistCostClose")
+	public String updateLgistCostClose(@RequestBody Map<String, Object> paramMap, ModelMap model) throws Exception {
+		try {
+			Map<String, Object> res = cr10Svc.updateLgistCostClose(paramMap);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", res.get("resultMessage"));
+			model.addAttribute("processedCnt", res.get("processedCnt"));
+			model.addAttribute("skippedCnt", res.get("skippedCnt"));
+			model.addAttribute("lgistNoList", res.get("lgistNoList"));
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", "비용마감 처리 중 오류가 발생했습니다: " + e.getMessage());
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/saveLgistComplWithFiles")
+	public String saveLgistComplWithFiles(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
+		try {
+			cr10Svc.saveLgistComplWithFiles(paramMap, mRequest);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "배송완료 및 참고자료 첨부 저장이 완료되었습니다.");
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", "배송완료 저장 중 오류가 발생했습니다: " + e.getMessage());
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/saveLgistCostWithFiles")
+	public String saveLgistCostWithFiles(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
+		try {
+			cr10Svc.saveLgistCostWithFiles(paramMap, mRequest);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "포장비·물류비 및 첨부파일 수정이 완료되었습니다.");
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", "비용 수정 처리 중 오류가 발생했습니다: " + e.getMessage());
+		}
+		return "jsonView";
+	}
+
+	@PostMapping("/saveLgistFiles")
+	public String saveLgistFiles(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
+		try {
+			cr10Svc.saveLgistFiles(paramMap, mRequest);
+			model.addAttribute("resultCode", 200);
+			model.addAttribute("resultMessage", "첨부파일 저장이 완료되었습니다.");
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
+		} catch (Exception e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", "첨부파일 저장 중 오류가 발생했습니다: " + e.getMessage());
+		}
+		return "jsonView";
+	}
+
 }

@@ -1,9 +1,13 @@
 package com.dksys.biz.user.cr.cr10.service.impl;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -459,10 +463,49 @@ public class CR10SvcImpl implements CR10Svc {
       throw new Exception("결재진행된 정보는 수정이불가능 합니다.");
     }
   }
+
+  private void assertLgistNotCostClosed(Map<String, String> paramMap) {
+    if (paramMap == null) {
+      return;
+    }
+    String fileTrgtKey = paramMap.get("fileTrgtKey") == null ? "" : paramMap.get("fileTrgtKey").trim();
+    String lgistNo = paramMap.get("lgistNo") == null ? "" : paramMap.get("lgistNo").trim();
+    if (fileTrgtKey.isEmpty() && lgistNo.isEmpty()) {
+      return;
+    }
+    Map<String, String> qParam = new HashMap<String, String>();
+    qParam.put("fileTrgtKey", fileTrgtKey);
+    qParam.put("lgistNo", lgistNo);
+    Map<String, Object> lockRow = cr10Mapper.selectLgistLockStatus(qParam);
+    if (lockRow != null) {
+      String closeYn = lockRow.get("costCloseYn") == null ? "N" : String.valueOf(lockRow.get("costCloseYn")).trim().toUpperCase();
+      if ("Y".equals(closeYn)) {
+        String dispNo = lockRow.get("lgistNo") == null ? lgistNo : String.valueOf(lockRow.get("lgistNo"));
+        throw new IllegalStateException("비용마감 처리된 물류요청서(" + dispNo + ")는 수정/삭제할 수 없습니다. 비용마감취소 후 처리해 주세요.");
+      }
+    }
+  }
+
+  private void assertSpecrts03User(String userId, String actionLabel) {
+    String uid = userId == null ? "" : userId.trim();
+    String allowedRaw = cr10Mapper.selectSpecrts03UserIds();
+    Set<String> allowedUsers = new HashSet<String>();
+    if (allowedRaw != null) {
+      for (String token : allowedRaw.replace(" ", "").split(",")) {
+        if (!token.trim().isEmpty()) {
+          allowedUsers.add(token.trim());
+        }
+      }
+    }
+    if (uid.isEmpty() || (!allowedUsers.isEmpty() && !allowedUsers.contains(uid))) {
+      throw new IllegalStateException("물류담당자만 " + actionLabel + " 할 수 있습니다.");
+    }
+  }
   
   @Override
   public int updateLgistMast(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
 	assertApprovalEditable(paramMap);
+	assertLgistNotCostClosed(paramMap);
 //	Gson gson = new Gson();
 	Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
 	Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>(){}.getType();
@@ -873,6 +916,7 @@ public class CR10SvcImpl implements CR10Svc {
   
   @Override
   public int updateLgistlistImage(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws IOException {
+	assertLgistNotCostClosed(paramMap);
 	Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
 	Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>(){}.getType();
 
@@ -970,6 +1014,7 @@ public class CR10SvcImpl implements CR10Svc {
   @Override
   public int deleteLgistMast(Map<String, String> paramMap) throws Exception {
       assertApprovalEditable(paramMap);
+      assertLgistNotCostClosed(paramMap);
 	    //---------------------------------------------------------------
 		//첨부 화일 권한체크  시작 -->삭제 권한 없으면 Exception, 관련 화일 전체 체크
 	  	//   필수값 :  jobType, userId, comonCd
@@ -1037,6 +1082,7 @@ public class CR10SvcImpl implements CR10Svc {
 
   @Override
   public int updatePartListImage(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws IOException {
+	assertLgistNotCostClosed(paramMap);
 	Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
 	Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>(){}.getType();
 
@@ -1241,6 +1287,10 @@ public class CR10SvcImpl implements CR10Svc {
         throw new IllegalStateException("물류요청서(" + lgistNo + ")가 존재하지 않거나 삭제되었습니다. 재조회 후 확인해 주세요.");
       }
       String currentYn = dbRow.get("lgistComplYn") == null ? "N" : String.valueOf(dbRow.get("lgistComplYn")).trim().toUpperCase();
+      String costCloseYn = dbRow.get("costCloseYn") == null ? "N" : String.valueOf(dbRow.get("costCloseYn")).trim().toUpperCase();
+      if ("Y".equals(costCloseYn)) {
+        throw new IllegalStateException("비용마감 처리된 물류요청서(" + lgistNo + ")는 완료취소할 수 없습니다. 비용마감취소 후 처리해 주세요.");
+      }
       if ("Y".equals(status) && "Y".equals(currentYn)) {
         throw new IllegalStateException("이미 배송완료 처리된 물류요청서입니다. (" + lgistNo + ") 재조회 후 확인해 주세요.");
       }
@@ -1314,7 +1364,11 @@ public class CR10SvcImpl implements CR10Svc {
         saveRow.put("lgistComplRmk", rmk);
         saveRow.put("overYn", anyOver ? "Y" : "N");
       }
-      result += cr10Mapper.updateLgistCompl(saveRow);
+      int updated = cr10Mapper.updateLgistCompl(saveRow);
+      if (updated == 0) {
+        throw new IllegalStateException("물류요청서(" + lgistNo + ")가 비용마감 되었거나 상태가 변경되어 처리할 수 없습니다. 재조회 후 확인해 주세요.");
+      }
+      result += updated;
       syncSm22ChecklistForLgist(lgistNo, saveRow.get("lgistComplYn"), saveRow.get("userId"), saveRow.get("pgmId"));
     }
     return result;
@@ -1440,6 +1494,10 @@ public class CR10SvcImpl implements CR10Svc {
         throw new IllegalStateException("물류요청서(" + lgistNo + ")가 존재하지 않거나 삭제되었습니다. 재조회 후 확인해 주세요.");
       }
       String currentYn = dbRow.get("lgistComplYn") == null ? "N" : String.valueOf(dbRow.get("lgistComplYn")).trim().toUpperCase();
+      String costCloseYn = dbRow.get("costCloseYn") == null ? "N" : String.valueOf(dbRow.get("costCloseYn")).trim().toUpperCase();
+      if ("Y".equals(costCloseYn)) {
+        throw new IllegalStateException("비용마감 처리된 물류요청서(" + lgistNo + ")는 비용수정을 할 수 없습니다. 비용마감취소 후 처리해 주세요.");
+      }
       if (!"Y".equals(currentYn)) {
         throw new IllegalStateException("배송완료 처리된 물류요청서만 비용수정이 가능합니다. (" + lgistNo + ")");
       }
@@ -1500,9 +1558,349 @@ public class CR10SvcImpl implements CR10Svc {
       }
       saveRow.put("lgistComplRmk", rmk);
       saveRow.put("overYn", anyOver ? "Y" : "N");
-      result += cr10Mapper.updateLgistCost(saveRow);
+      int updated = cr10Mapper.updateLgistCost(saveRow);
+      if (updated == 0) {
+        throw new IllegalStateException("물류요청서(" + lgistNo + ")가 비용마감 되었거나 상태가 변경되어 비용수정을 할 수 없습니다. 재조회 후 확인해 주세요.");
+      }
+      result += updated;
     }
     return result;
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  @SuppressWarnings("unchecked")
+  public Map<String, Object> updateLgistCostClose(Map<String, Object> paramMap) throws Exception {
+    if (paramMap == null) {
+      throw new IllegalArgumentException("비용마감 처리 요청 데이터가 없습니다.");
+    }
+    String userId = paramMap.get("userId") == null ? "" : String.valueOf(paramMap.get("userId")).trim();
+    assertSpecrts03User(userId, "비용마감/비용마감취소 처리를");
+
+    String costCloseYn = paramMap.get("costCloseYn") == null ? "" : String.valueOf(paramMap.get("costCloseYn")).trim().toUpperCase();
+    if (!"Y".equals(costCloseYn) && !"N".equals(costCloseYn)) {
+      throw new IllegalArgumentException("잘못된 비용마감 상태값입니다.");
+    }
+    String pgmId = paramMap.get("pgmId") == null || String.valueOf(paramMap.get("pgmId")).trim().isEmpty()
+        ? "CR1002M01" : String.valueOf(paramMap.get("pgmId")).trim();
+
+    List<String> lgistNoList = new ArrayList<String>();
+    Object rawLgistNos = paramMap.get("lgistNoList");
+    if (rawLgistNos instanceof List) {
+      for (Object o : (List<?>) rawLgistNos) {
+        String s = o == null ? "" : String.valueOf(o).trim();
+        if (!s.isEmpty() && !lgistNoList.contains(s)) {
+          lgistNoList.add(s);
+        }
+      }
+    }
+
+    List<Map<String, String>> ordrsList = new ArrayList<Map<String, String>>();
+    Object rawOrdrsList = paramMap.get("ordrsList");
+    if (lgistNoList.isEmpty() && rawOrdrsList instanceof List) {
+      Set<String> seenOrd = new HashSet<String>();
+      for (Object o : (List<?>) rawOrdrsList) {
+        if (!(o instanceof Map)) continue;
+        Map<?, ?> m = (Map<?, ?>) o;
+        String coCd = m.get("coCd") == null ? "" : String.valueOf(m.get("coCd")).trim();
+        String ordrsNo = m.get("ordrsNo") == null ? "" : String.valueOf(m.get("ordrsNo")).trim();
+        if (coCd.isEmpty() || ordrsNo.isEmpty()) continue;
+        String key = coCd + "|" + ordrsNo;
+        if (!seenOrd.contains(key)) {
+          seenOrd.add(key);
+          Map<String, String> ord = new HashMap<String, String>();
+          ord.put("coCd", coCd);
+          ord.put("ordrsNo", ordrsNo);
+          ordrsList.add(ord);
+        }
+      }
+    }
+
+    if (lgistNoList.isEmpty() && ordrsList.isEmpty()) {
+      throw new IllegalArgumentException("처리할 대상 행을 선택해 주세요.");
+    }
+
+    // Final Pre-Check: 실시간 DB 대상 재조회
+    Map<String, Object> queryParam = new HashMap<String, Object>();
+    boolean directByLgist = !lgistNoList.isEmpty();
+    if (directByLgist) {
+      queryParam.put("lgistNoList", lgistNoList);
+    } else {
+      queryParam.put("ordrsList", ordrsList);
+      queryParam.put("strtDt", paramMap.get("strtDt") == null ? "" : String.valueOf(paramMap.get("strtDt")).trim());
+      queryParam.put("endDt", paramMap.get("endDt") == null ? "" : String.valueOf(paramMap.get("endDt")).trim());
+    }
+
+    List<Map<String, Object>> dbRows = cr10Mapper.selectLgistListForCostClose(queryParam);
+    if (dbRows == null || dbRows.isEmpty()) {
+      throw new IllegalStateException(directByLgist
+          ? "선택한 물류요청서가 존재하지 않거나 삭제되었습니다. 재조회 후 확인해 주세요."
+          : "선택한 수주의 해당 완료일자 기간에 배송완료된 물류요청서가 없습니다. 재조회 후 확인해 주세요.");
+    }
+
+    if (directByLgist) {
+      Map<String, Map<String, Object>> dbMap = new HashMap<String, Map<String, Object>>();
+      for (Map<String, Object> r : dbRows) {
+        String key = r.get("lgistNo") == null ? "" : String.valueOf(r.get("lgistNo")).trim();
+        dbMap.put(key, r);
+      }
+      for (String ln : lgistNoList) {
+        Map<String, Object> row = dbMap.get(ln);
+        if (row == null) {
+          throw new IllegalStateException("물류요청서(" + ln + ")가 존재하지 않거나 삭제되었습니다. 재조회 후 확인해 주세요.");
+        }
+        String complYn = row.get("lgistComplYn") == null ? "N" : String.valueOf(row.get("lgistComplYn")).trim().toUpperCase();
+        if (!"Y".equals(complYn)) {
+          throw new IllegalStateException("배송완료 처리되지 않은 물류요청서(" + ln + ")는 비용마감/취소 처리할 수 없습니다.");
+        }
+      }
+    }
+
+    List<String> targetLgistNos = new ArrayList<String>();
+    int skippedCnt = 0;
+    for (Map<String, Object> row : dbRows) {
+      String ln = row.get("lgistNo") == null ? "" : String.valueOf(row.get("lgistNo")).trim();
+      String complYn = row.get("lgistComplYn") == null ? "N" : String.valueOf(row.get("lgistComplYn")).trim().toUpperCase();
+      String curCloseYn = row.get("costCloseYn") == null ? "N" : String.valueOf(row.get("costCloseYn")).trim().toUpperCase();
+      if (!"Y".equals(complYn)) {
+        skippedCnt++;
+        continue;
+      }
+      if ("Y".equals(costCloseYn) && "Y".equals(curCloseYn)) {
+        skippedCnt++;
+        continue;
+      }
+      if ("N".equals(costCloseYn) && !"Y".equals(curCloseYn)) {
+        skippedCnt++;
+        continue;
+      }
+      targetLgistNos.add(ln);
+    }
+
+    if (targetLgistNos.isEmpty()) {
+      if ("Y".equals(costCloseYn)) {
+        throw new IllegalStateException("선택한 자료가 이미 모두 비용마감 처리되어 있습니다.");
+      }
+      throw new IllegalStateException("선택한 자료 중 비용마감 처리된 건이 없습니다.");
+    }
+
+    int processedCnt = 0;
+    for (String ln : targetLgistNos) {
+      Map<String, String> updParam = new HashMap<String, String>();
+      updParam.put("lgistNo", ln);
+      updParam.put("costCloseYn", costCloseYn);
+      updParam.put("userId", userId);
+      updParam.put("pgmId", pgmId);
+      int updated = cr10Mapper.updateLgistCostClose(updParam);
+      if (updated == 0) {
+        throw new IllegalStateException("물류요청서(" + ln + ")의 상태가 다른 사용자에 의해 변경되었습니다. 재조회 후 다시 시도해 주세요.");
+      }
+      processedCnt += updated;
+    }
+
+    String actionNm = "Y".equals(costCloseYn) ? "비용마감" : "비용마감취소";
+    String msg = "총 " + processedCnt + "건의 물류요청서가 " + actionNm + " 처리되었습니다.";
+    if (skippedCnt > 0) {
+      msg += " (" + ("Y".equals(costCloseYn) ? "기마감 " : "미마감 ") + skippedCnt + "건 제외)";
+    }
+
+    Map<String, Object> rtn = new HashMap<String, Object>();
+    rtn.put("processedCnt", processedCnt);
+    rtn.put("skippedCnt", skippedCnt);
+    rtn.put("lgistNoList", targetLgistNos);
+    rtn.put("resultMessage", msg);
+    return rtn;
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public int saveLgistComplWithFiles(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
+    if (paramMap == null) {
+      throw new IllegalArgumentException("배송완료 처리 데이터가 없습니다.");
+    }
+    Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+    Type listType = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+    List<Map<String, String>> items = gson.fromJson(paramMap.get("itemsJson"), listType);
+    int result = updateLgistCompl(items);
+    processLgistFileGroups(paramMap, mRequest, false);
+    return result;
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public int saveLgistCostWithFiles(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
+    if (paramMap == null) {
+      throw new IllegalArgumentException("비용수정 처리 데이터가 없습니다.");
+    }
+    Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+    Type listType = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+    List<Map<String, String>> items = gson.fromJson(paramMap.get("itemsJson"), listType);
+    int result = updateLgistCost(items);
+    processLgistFileGroups(paramMap, mRequest, false);
+    return result;
+  }
+
+  @Override
+  @Transactional(rollbackFor = Exception.class)
+  public int saveLgistFiles(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
+    if (paramMap == null) {
+      throw new IllegalArgumentException("첨부파일 저장 요청 데이터가 없습니다.");
+    }
+    String userId = paramMap.get("userId") == null ? "" : paramMap.get("userId").trim();
+    assertSpecrts03User(userId, "물류 참고자료 첨부파일을 저장");
+    int changed = processLgistFileGroups(paramMap, mRequest, true);
+    if (changed == 0) {
+      throw new IllegalArgumentException("추가하거나 삭제할 첨부파일이 없습니다.");
+    }
+    return changed;
+  }
+
+  private int processLgistFileGroups(Map<String, String> paramMap, MultipartHttpServletRequest mRequest, boolean requireTargetCheck) throws Exception {
+    if (paramMap == null || mRequest == null) {
+      return 0;
+    }
+    String rawGroups = paramMap.get("fileGroupsJson");
+    if (rawGroups == null || rawGroups.trim().isEmpty() || "[]".equals(rawGroups.trim())) {
+      return 0;
+    }
+    Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+    Type groupListType = new TypeToken<ArrayList<Map<String, Object>>>() {}.getType();
+    List<Map<String, Object>> groups = gson.fromJson(rawGroups, groupListType);
+    if (groups == null || groups.isEmpty()) {
+      return 0;
+    }
+
+    String userId = paramMap.get("userId") == null ? "" : paramMap.get("userId").trim();
+    String fixedFolderCd = cr10Mapper.selectDefaultLgistFileFolderCd();
+    fixedFolderCd = fixedFolderCd == null ? "" : fixedFolderCd.trim();
+    int totalProcessed = 0;
+
+    for (Map<String, Object> grp : groups) {
+      if (grp == null) continue;
+      String fileTrgtKey = grp.get("fileTrgtKey") == null ? "" : String.valueOf(grp.get("fileTrgtKey")).trim();
+      String lgistNo = grp.get("lgistNo") == null ? "" : String.valueOf(grp.get("lgistNo")).trim();
+      String coCd = grp.get("coCd") == null ? "" : String.valueOf(grp.get("coCd")).trim();
+      String comonCd = !fixedFolderCd.isEmpty()
+          ? fixedFolderCd
+          : (grp.get("comonCd") == null ? "" : String.valueOf(grp.get("comonCd")).trim());
+      String fileField = grp.get("fileField") == null ? "" : String.valueOf(grp.get("fileField")).trim();
+
+      List<MultipartFile> uploadFiles = fileField.isEmpty()
+          ? Collections.<MultipartFile>emptyList()
+          : mRequest.getFiles(fileField);
+      List<MultipartFile> nonEmptyUploads = new ArrayList<MultipartFile>();
+      if (uploadFiles != null) {
+        for (MultipartFile mf : uploadFiles) {
+          if (mf != null && !mf.isEmpty()) {
+            nonEmptyUploads.add(mf);
+          }
+        }
+      }
+
+      List<String> deleteFileKeys = new ArrayList<String>();
+      Object rawDel = grp.get("deleteFileArr");
+      if (rawDel instanceof List) {
+        for (Object dk : (List<?>) rawDel) {
+          String fk = dk == null ? "" : String.valueOf(dk).trim();
+          if (!fk.isEmpty() && !deleteFileKeys.contains(fk)) {
+            deleteFileKeys.add(fk);
+          }
+        }
+      }
+
+      if (nonEmptyUploads.isEmpty() && deleteFileKeys.isEmpty()) {
+        continue;
+      }
+
+      // Final Pre-Check: 대상 물류요청서 실시간 존재 확인 및 CO_CD/FILE_TRGT_KEY 보강
+      Map<String, String> lockQ = new HashMap<String, String>();
+      lockQ.put("fileTrgtKey", fileTrgtKey);
+      lockQ.put("lgistNo", lgistNo);
+      Map<String, Object> dbRow = cr10Mapper.selectLgistLockStatus(lockQ);
+      if (dbRow == null) {
+        if (requireTargetCheck) {
+          throw new IllegalStateException("대상 물류요청서(" + (lgistNo.isEmpty() ? fileTrgtKey : lgistNo) + ")가 존재하지 않거나 삭제되었습니다.");
+        }
+        continue;
+      }
+      if (fileTrgtKey.isEmpty() && dbRow.get("fileTrgtKey") != null) {
+        fileTrgtKey = String.valueOf(dbRow.get("fileTrgtKey")).trim();
+      }
+      if (coCd.isEmpty() && dbRow.get("coCd") != null) {
+        coCd = String.valueOf(dbRow.get("coCd")).trim();
+      }
+
+      // 1) 업로드 권한 검증 (CM15)
+      if (!nonEmptyUploads.isEmpty()) {
+        if (comonCd.isEmpty()) {
+          throw new IllegalArgumentException("첨부파일 저장 폴더를 선택해 주세요.");
+        }
+        HashMap<String, String> authParam = new HashMap<String, String>();
+        authParam.put("userId", userId);
+        authParam.put("coCd", coCd);
+        authParam.put("comonCd", comonCd);
+        authParam.put("jobType", "fileUp");
+        cm15Svc.selectFileAuthCheck(authParam);
+      }
+
+      // 2) 삭제 권한 검증 (CM15)
+      for (String fileKey : deleteFileKeys) {
+        Map<String, String> fileInfo = cm08Svc.selectFileInfo(fileKey);
+        if (fileInfo == null || fileInfo.isEmpty()) {
+          throw new IllegalStateException("삭제하려는 첨부파일(" + fileKey + ")이 이미 삭제되었거나 존재하지 않습니다.");
+        }
+        HashMap<String, String> delAuthParam = new HashMap<String, String>();
+        delAuthParam.put("userId", userId);
+        delAuthParam.put("coCd", coCd);
+        delAuthParam.put("comonCd", fileInfo.get("comonCd"));
+        delAuthParam.put("jobType", "fileDelete");
+        cm15Svc.selectFileAuthCheck(delAuthParam);
+      }
+
+      // 3) 업로드 실행 (CM08 공용 서비스 호출 — fileTrgtTyp = CR1001P01 동일 규격)
+      if (!nonEmptyUploads.isEmpty()) {
+        HashMap<String, String> upParam = new HashMap<String, String>();
+        upParam.put("userId", userId);
+        upParam.put("coCd", coCd);
+        upParam.put("comonCd", comonCd);
+        upParam.put("fileTrgtTyp", "CR1001P01");
+        upParam.put("fileTrgtKey", fileTrgtKey);
+        MultipartHttpServletRequest scopedReq = wrapMultipartFilesAsDefault(mRequest, nonEmptyUploads);
+        totalProcessed += cm08Svc.uploadFile(upParam, scopedReq);
+      }
+
+      // 4) 삭제 실행 (CM08 공용 서비스 호출)
+      for (String fileKey : deleteFileKeys) {
+        totalProcessed += cm08Svc.deleteFile(fileKey);
+      }
+    }
+
+    return totalProcessed;
+  }
+
+  private MultipartHttpServletRequest wrapMultipartFilesAsDefault(
+      final MultipartHttpServletRequest delegate,
+      final List<MultipartFile> scopedFiles) {
+    return (MultipartHttpServletRequest) Proxy.newProxyInstance(
+        MultipartHttpServletRequest.class.getClassLoader(),
+        new Class<?>[] { MultipartHttpServletRequest.class },
+        new InvocationHandler() {
+          @Override
+          public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            String name = method.getName();
+            if ("getFiles".equals(name) && args != null && args.length == 1 && "files".equals(args[0])) {
+              return scopedFiles;
+            }
+            if ("getFile".equals(name) && args != null && args.length == 1 && "files".equals(args[0])) {
+              return scopedFiles.isEmpty() ? null : scopedFiles.get(0);
+            }
+            try {
+              return method.invoke(delegate, args);
+            } catch (java.lang.reflect.InvocationTargetException ite) {
+              throw ite.getTargetException();
+            }
+          }
+        });
   }
 
   @Override

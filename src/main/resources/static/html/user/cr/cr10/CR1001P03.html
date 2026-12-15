@@ -208,6 +208,7 @@
 					<span style="font-size:11px; color:#555; white-space:nowrap;">물류비</span>
 					<input type="text" id="lgistAmtDisp" style="width: 92px; text-align: right; background-color: #f0f0f0;" readonly value="0">
 					<span id="overYnBadge" style="display:none; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:700; white-space:nowrap;"></span>
+					<span id="p03CostCloseBadge" style="display:none; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:700; white-space:nowrap; background:#e8eef7; color:#1f3a60; border:1px solid #b5c6e0;">비용마감</span>
 					<input type="text" id="lgistComplRmk" name="lgistComplRmk" class="form-control" style="flex: 1;" placeholder="배송완료 비고 / 목표초과 사유" readonly>
 				</div>
 			</td>
@@ -249,6 +250,7 @@
 	var ordrsNo = null;
 	var lgistNo = null;
 	var p03LgistComplYn = "N";
+	var p03CostCloseYn = "N";
 	var p03Specrts03Raw = null;
 
 	var salescdGridView = {
@@ -462,6 +464,7 @@
 				$("#packAmtDisp").val(isNaN(packVal) ? "0" : Math.round(packVal).toLocaleString("ko-KR"));
 				$("#lgistAmtDisp").val(isNaN(lgistVal) ? "0" : Math.round(lgistVal).toLocaleString("ko-KR"));
 				p03LgistComplYn = res.lgistComplYn || "N";
+				p03CostCloseYn = String(res.costCloseYn || "N").toUpperCase();
 				var $badge = $("#overYnBadge");
 				if (p03LgistComplYn === "Y") {
 					if (res.overYn === "Y") {
@@ -472,6 +475,13 @@
 				} else {
 					$badge.hide();
 				}
+				var $closeBadge = $("#p03CostCloseBadge");
+				if (p03CostCloseYn === "Y") {
+					var closeDtShort = res.costCloseDttm ? String(res.costCloseDttm).substring(0, 10) : "";
+					$closeBadge.text("비용마감" + (closeDtShort ? " (" + closeDtShort + ")" : "")).show();
+				} else {
+					$closeBadge.hide();
+				}
 				updateP03CostButtons();
 			});
 
@@ -479,6 +489,7 @@
 			ordrsNo = data.result.ordrsNo;
 			lgistNo = data.result.lgistNo;
 			p03LgistComplYn = data.result.lgistComplYn || "N";
+			p03CostCloseYn = String(data.result.costCloseYn || "N").toUpperCase();
 			updateP03CostButtons();
 			
 			gridViewPop2.initView().setData(0);
@@ -512,7 +523,13 @@
 		}
 		if (String(p03LgistComplYn).toUpperCase() === "Y") {
 			$("#btnP03LgistCompl").hide();
-			$("#btnP03LgistCostEdit, #btnP03LgistComplCancel").prop("disabled", false).show();
+			if (p03CostCloseYn === "Y") {
+				$("#btnP03LgistCostEdit").text("비용조회/첨부").prop("disabled", false).show();
+				$("#btnP03LgistComplCancel").hide();
+			} else {
+				$("#btnP03LgistCostEdit").text("비용수정").prop("disabled", false).show();
+				$("#btnP03LgistComplCancel").prop("disabled", false).show();
+			}
 		} else {
 			$("#btnP03LgistCompl").prop("disabled", false).show();
 			$("#btnP03LgistCostEdit, #btnP03LgistComplCancel").hide();
@@ -534,7 +551,7 @@
 		var curLgistNo = $.trim(lgistNo || $("#lgistNo").val() || "");
 		if (!curLgistNo) return;
 		var openFn = (typeof openAutoModal === "function") ? openAutoModal : openSecondModal;
-		openFn("/static/html/user/cr/cr10/CR1003P01.html", 1080, 620, "배송완료 및 비용등록", {
+		openFn("/static/html/user/cr/cr10/CR1003P01.html", 1080, Math.min(760, $(window).height() - 40), "배송완료 및 비용등록", {
 			mode: "COMPLETE",
 			rows: [{ lgistNo: curLgistNo }],
 			userId: jwt.userId,
@@ -550,7 +567,8 @@
 		var curLgistNo = $.trim(lgistNo || $("#lgistNo").val() || "");
 		if (!curLgistNo) return;
 		var openFn = (typeof openAutoModal === "function") ? openAutoModal : openSecondModal;
-		openFn("/static/html/user/cr/cr10/CR1003P01.html", 1080, 620, "포장비·물류비 정산 수정", {
+		var popTitle = p03CostCloseYn === "Y" ? "포장비·물류비 조회 및 첨부관리 [비용마감]" : "포장비·물류비 정산 수정";
+		openFn("/static/html/user/cr/cr10/CR1003P01.html", 1080, Math.min(760, $(window).height() - 40), popTitle, {
 			mode: "EDIT_COST",
 			rows: [{ lgistNo: curLgistNo }],
 			userId: jwt.userId,
@@ -565,6 +583,10 @@
 	function cancelP03LgistCompl() {
 		var curLgistNo = $.trim(lgistNo || $("#lgistNo").val() || "");
 		if (!curLgistNo) return;
+		if (p03CostCloseYn === "Y") {
+			alert("비용마감 처리된 물류요청서는 완료취소할 수 없습니다. 비용마감취소 후 처리해 주세요.");
+			return;
+		}
 		if (!confirm("물류요청서(" + curLgistNo + ")를 완료취소 처리하시겠습니까?\n(등록된 포장비·물류비 실적도 함께 초기화됩니다.)")) {
 			return;
 		}

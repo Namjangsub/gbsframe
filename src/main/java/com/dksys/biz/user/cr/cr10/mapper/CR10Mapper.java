@@ -86,6 +86,12 @@ public interface CR10Mapper {
 
   int updateLgistCost(Map<String, String> param);
 
+  Map<String, Object> selectLgistLockStatus(Map<String, String> param);
+
+  List<Map<String, Object>> selectLgistListForCostClose(Map<String, Object> param);
+
+  int updateLgistCostClose(Map<String, String> param);
+
   List<Map<String, Object>> selectSm22SyncTargetsByLgistNo(Map<String, String> param);
 
   int syncSm22ChecklistOnLgistCompl(Map<String, String> param);
@@ -111,6 +117,8 @@ public interface CR10Mapper {
   Map<String, String> selectQmReqMetaForLgist(Map<String, String> paramMap);
 
   String selectSpecrts03UserIds();
+
+  String selectDefaultLgistFileFolderCd();
 
   List<Map<String, Object>> selectLgistComplBudgetList(Map<String, Object> paramMap);
 

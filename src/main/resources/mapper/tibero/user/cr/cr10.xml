@@ -209,6 +209,8 @@
 	           , NVL(T.PACK_AMT, 0) AS PACK_AMT
 	           , NVL(T.LGIST_AMT, 0) AS LGIST_AMT
 	           , NVL(T.OVER_YN, 'N') AS OVER_YN
+	           , NVL(T.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
+	           , TO_CHAR(T.COST_CLOSE_DTTM, 'YYYY-MM-DD') AS COST_CLOSE_DT
 	           , NVL(OB.TRGT_PACK_AMT, 0) AS TRGT_PACK_AMT
 	           , NVL(OB.TRGT_LGIST_AMT, 0) AS TRGT_LGIST_AMT
 	           , CASE
@@ -345,6 +347,8 @@
 	             , NVL(OB.ACT_PACK_AMT, 0)               AS PACK_AMT
 	             , NVL(OB.ACT_LGIST_AMT, 0)              AS LGIST_AMT
 	             , CASE WHEN NVL(OB.BUDGET_STS_CD, 'UNSET') = 'OVER' THEN 'Y' ELSE 'N' END AS OVER_YN
+	             , ''                                    AS COST_CLOSE_YN
+	             , ''                                    AS COST_CLOSE_DT
 	             , NVL(OB.TRGT_PACK_AMT, 0)              AS TRGT_PACK_AMT
 	             , NVL(OB.TRGT_LGIST_AMT, 0)             AS TRGT_LGIST_AMT
 	             , NVL(OB.BUDGET_STS_CD, 'UNSET')        AS BUDGET_STS_CD
@@ -423,6 +427,8 @@
 	             , R.PACK_AMT
 	             , R.LGIST_AMT
 	             , R.OVER_YN
+	             , R.COST_CLOSE_YN
+	             , R.COST_CLOSE_DT
 	             , R.TRGT_PACK_AMT
 	             , R.TRGT_LGIST_AMT
 	             , R.BUDGET_STS_CD
@@ -1224,6 +1230,10 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 			, NVL(T.PACK_AMT, 0) AS PACK_AMT
 			, NVL(T.LGIST_AMT, 0) AS LGIST_AMT
 			, NVL(T.OVER_YN, 'N') AS OVER_YN
+			, NVL(T.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
+			, TO_CHAR(T.COST_CLOSE_DTTM, 'YYYY-MM-DD HH24:MI:SS') AS COST_CLOSE_DTTM
+			, T.COST_CLOSE_ID
+			, FN_CM06M01_ID_TO_NM(T.COST_CLOSE_ID) AS COST_CLOSE_ID_NM
 			, FN_CM05M01_CD_TO_NM(T.CLAS_DIV) AS CLAS_DIV_NM
 			, FN_CM05M01_CD_TO_NM(T.TRNS_DIV) AS TRNS_DIV_NM
 			, FN_CM05M01_CD_TO_NM(T.DMS_TRNS_AREA_DIV) AS DMS_TRNS_AREA_DIV_NM
@@ -2143,9 +2153,10 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		    UDT_ID           = #{userId},
 		    UDT_PGM          = #{pgmId}
 		WHERE LGIST_NO = #{lgistNo}
+		  AND NVL(COST_CLOSE_YN, 'N') != 'Y'
 	</update>
 
-	<!-- 배송완료 상태 유지 + 포장비/물류비/초과사유 정산 수정 -->
+	<!-- 배송완료 상태 유지 + 포장비/물류비/초과사유 정산 수정 (비용마감 자료 수정 차단) -->
 	<update id="updateLgistCost" parameterType="map">
 		UPDATE TB_CR11M01
 		SET PACK_AMT         = NVL(TO_NUMBER(NULLIF(REPLACE(TRIM(#{packAmt, jdbcType=VARCHAR}), ',', ''), '')), 0),
@@ -2157,6 +2168,107 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		    UDT_PGM          = #{pgmId}
 		WHERE LGIST_NO = #{lgistNo}
 		  AND LGIST_COMPL_YN = 'Y'
+		  AND NVL(COST_CLOSE_YN, 'N') != 'Y'
+	</update>
+
+	<!-- 물류 참고자료 고정 저장위치(건양통합파일 > 기타) CODE_ID 조회 -->
+	<select id="selectDefaultLgistFileFolderCd" resultType="String">
+		SELECT CODE_ID
+		  FROM (
+		        SELECT CODE_ID
+		             , CASE WHEN CODE_KIND = 'FILETREE' THEN 0 ELSE LEVEL END AS PRI
+		             , SORT_NO
+		          FROM TB_CM05M01
+		         WHERE USE_YN = 'Y'
+		           AND TRIM(CODE_NM) = '기타'
+		         START WITH CODE_ID = 'FILETREE'
+		       CONNECT BY PRIOR CODE_ID = CODE_KIND
+		         ORDER BY PRI ASC, SORT_NO ASC, CODE_ID ASC
+		       )
+		 WHERE ROWNUM = 1
+	</select>
+
+	<!-- Final Pre-Check: 물류요청서 실시간 잠금(배송완료/비용마감) 상태 조회 -->
+	<select id="selectLgistLockStatus" parameterType="Map" resultType="CamelMap">
+		SELECT M.FILE_TRGT_KEY
+		     , M.CO_CD
+		     , M.LGIST_NO
+		     , M.ORDRS_NO
+		     , NVL(M.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+		     , NVL(M.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
+		     , TO_CHAR(M.COST_CLOSE_DTTM, 'YYYY-MM-DD HH24:MI:SS') AS COST_CLOSE_DTTM
+		     , M.COST_CLOSE_ID
+		  FROM TB_CR11M01 M
+		 WHERE 1 = 1
+		 <choose>
+		   <when test="fileTrgtKey != null and !fileTrgtKey.equals('')">
+		   AND M.FILE_TRGT_KEY = #{fileTrgtKey}
+		   </when>
+		   <when test="lgistNo != null and !lgistNo.equals('')">
+		   AND M.LGIST_NO = #{lgistNo}
+		   </when>
+		   <otherwise>
+		   AND 1 = 0
+		   </otherwise>
+		 </choose>
+	</select>
+
+	<!-- 비용마감/비용마감취소 대상 물류요청서 실시간 조회 (물류번호 목록 또는 수주목록+완료기간 기준) -->
+	<select id="selectLgistListForCostClose" parameterType="Map" resultType="CamelMap">
+		SELECT M.CO_CD
+		     , M.ORDRS_NO
+		     , M.LGIST_NO
+		     , M.FILE_TRGT_KEY
+		     , NVL(M.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+		     , TO_CHAR(M.LGIST_COMPL_DTTM, 'YYYY-MM-DD') AS LGIST_COMPL_DT
+		     , NVL(M.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
+		  FROM TB_CR11M01 M
+		 WHERE 1 = 1
+		 <choose>
+		   <when test="lgistNoList != null and lgistNoList.size() &gt; 0">
+		   AND M.LGIST_NO IN
+		   <foreach collection="lgistNoList" item="ln" open="(" separator="," close=")">
+		       #{ln}
+		   </foreach>
+		   </when>
+		   <when test="ordrsList != null and ordrsList.size() &gt; 0">
+		   AND M.LGIST_COMPL_YN = 'Y'
+		   <if test="strtDt != null and !strtDt.equals('')">
+		   AND M.LGIST_COMPL_DTTM &gt;= TO_DATE(#{strtDt}, 'YYYY-MM-DD')
+		   </if>
+		   <if test="endDt != null and !endDt.equals('')">
+		   AND M.LGIST_COMPL_DTTM &lt; TO_DATE(#{endDt}, 'YYYY-MM-DD') + 1
+		   </if>
+		   AND (
+		       <foreach collection="ordrsList" item="ord" separator=" OR ">
+		           (M.CO_CD = #{ord.coCd} AND M.ORDRS_NO = #{ord.ordrsNo})
+		       </foreach>
+		   )
+		   </when>
+		   <otherwise>
+		   AND 1 = 0
+		   </otherwise>
+		 </choose>
+		 ORDER BY M.ORDRS_NO ASC, M.LGIST_NO ASC
+	</select>
+
+	<!-- 물류요청서 비용마감 / 비용마감취소 처리 -->
+	<update id="updateLgistCostClose" parameterType="Map">
+		UPDATE TB_CR11M01
+		   SET COST_CLOSE_YN   = #{costCloseYn}
+		     , COST_CLOSE_DTTM = CASE WHEN #{costCloseYn} = 'Y' THEN SYSDATE ELSE NULL END
+		     , COST_CLOSE_ID   = CASE WHEN #{costCloseYn} = 'Y' THEN #{userId, jdbcType=VARCHAR} ELSE NULL END
+		     , UDT_DTTM        = SYSDATE
+		     , UDT_ID          = #{userId, jdbcType=VARCHAR}
+		     , UDT_PGM         = #{pgmId, jdbcType=VARCHAR}
+		 WHERE LGIST_NO = #{lgistNo}
+		   AND LGIST_COMPL_YN = 'Y'
+		   <if test='costCloseYn == "Y"'>
+		   AND NVL(COST_CLOSE_YN, 'N') != 'Y'
+		   </if>
+		   <if test='costCloseYn == "N"'>
+		   AND NVL(COST_CLOSE_YN, 'N') = 'Y'
+		   </if>
 	</update>
 
 	<!-- 물류요청서 완료/취소 시 SM22 체크리스트(TB_SM22M01) 자동 동기화 대상 조회 (물류요청서 번호 단위 키 사용) -->
@@ -2338,6 +2450,8 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		     , B02.CLNT_NM AS ORDRS_CLNT_NM
 		     , FN_CM05M01_CD_TO_NM(M.TRNS_DIV) AS TRNS_DIV_NM
 		     , NVL(M.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
+		     , NVL(M.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
+		     , TO_CHAR(M.COST_CLOSE_DTTM, 'YYYY-MM-DD') AS COST_CLOSE_DT
 		     , NVL(M.PACK_AMT, 0) AS PACK_AMT
 		     , NVL(M.LGIST_AMT, 0) AS LGIST_AMT
 		     , NVL(M.OVER_YN, 'N') AS OVER_YN
@@ -2615,11 +2729,47 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 
 	<!-- ========================================================================= -->
 	<!-- CR1002M01: 수주별 물류·포장비 목표 대비 실적 현황 조회                       -->
+	<!--   조회 기준: 물류 완료일자(TB_CR11M01.LGIST_COMPL_DTTM) 기간 내 완료 자료만 집계 -->
 	<!--   목표 원천: TB_CR02D02 (ORDRS_DTL_DIV10 = 'ORDRSDTLDIV1020' 부대비용)     -->
 	<!--   우선순위: 목표구매원가(기계+전기) -> 견적예상재료비 -> 수주가             -->
 	<!-- ========================================================================= -->
 	<select id="selectOrdrsLgistCostSummary" parameterType="Map" resultType="CamelMap">
-		WITH ORD_BASE AS (
+		WITH ACT_AGG AS (
+			SELECT CO_CD
+			     , ORDRS_NO
+			     , COUNT(*) AS COMPL_CNT
+			     , SUM(NVL(PACK_AMT, 0)) AS ACT_PACK_AMT
+			     , SUM(NVL(LGIST_AMT, 0)) AS ACT_LGIST_AMT
+			     , MAX(TO_CHAR(LGIST_COMPL_DTTM, 'YYYY-MM-DD')) AS LAST_COMPL_DT
+			     , SUM(CASE WHEN NVL(COST_CLOSE_YN, 'N') = 'Y' THEN 1 ELSE 0 END) AS CLOSE_CNT
+			     , SUM(CASE WHEN NVL(COST_CLOSE_YN, 'N') != 'Y' THEN 1 ELSE 0 END) AS UNCLOSE_CNT
+			     , MAX(CASE WHEN NVL(COST_CLOSE_YN, 'N') = 'Y' THEN TO_CHAR(COST_CLOSE_DTTM, 'YYYY-MM-DD') END) AS COST_CLOSE_DT
+			  FROM TB_CR11M01
+			 WHERE CO_CD = #{coCd}
+			   AND LGIST_COMPL_YN = 'Y'
+			 <if test="strtDt != null and !strtDt.equals('')">
+			   AND LGIST_COMPL_DTTM &gt;= TO_DATE(#{strtDt}, 'YYYY-MM-DD')
+			 </if>
+			 <if test="endDt != null and !endDt.equals('')">
+			   AND LGIST_COMPL_DTTM &lt; TO_DATE(#{endDt}, 'YYYY-MM-DD') + 1
+			 </if>
+			 GROUP BY CO_CD, ORDRS_NO
+		)
+		, ALL_REQ_AGG AS (
+			SELECT M.CO_CD
+			     , M.ORDRS_NO
+			     , COUNT(*) AS LGIST_REQ_CNT
+			  FROM TB_CR11M01 M
+			 WHERE M.CO_CD = #{coCd}
+			   AND EXISTS (
+			         SELECT 1
+			           FROM ACT_AGG A
+			          WHERE A.CO_CD = M.CO_CD
+			            AND A.ORDRS_NO = M.ORDRS_NO
+			       )
+			 GROUP BY M.CO_CD, M.ORDRS_NO
+		)
+		, ORD_BASE AS (
 			SELECT M.CO_CD
 			     , M.ORDRS_NO
 			     , TO_CHAR(M.ORDRS_DT, 'YYYY-MM-DD') AS ORDRS_DT
@@ -2631,18 +2781,15 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 			     , FN_CM06M01_ID_TO_NM(M.MNG_ID) AS MNG_ID_NM
 			     , FN_CM05M01_CD_TO_NM(D04.TRNS_DIV) AS TRNS_DIV_NM
 			  FROM TB_CR02M01 M
+			  INNER JOIN ACT_AGG AA
+			    ON AA.CO_CD = M.CO_CD
+			   AND AA.ORDRS_NO = M.ORDRS_NO
 			  LEFT OUTER JOIN TB_BM02M01 B02
 			    ON B02.CLNT_CD = M.ORDRS_CLNT_CD
 			  LEFT OUTER JOIN TB_CR02D04 D04
 			    ON D04.CO_CD = M.CO_CD
 			   AND D04.ORDRS_NO = M.ORDRS_NO
 			 WHERE M.CO_CD = #{coCd}
-			 <if test="strtDt != null and !strtDt.equals('')">
-			   AND M.ORDRS_DT &gt;= TO_DATE(#{strtDt}, 'YYYY-MM-DD')
-			 </if>
-			 <if test="endDt != null and !endDt.equals('')">
-			   AND M.ORDRS_DT &lt; TO_DATE(#{endDt}, 'YYYY-MM-DD') + 1
-			 </if>
 			 <if test="ordrsNo != null and !ordrsNo.equals('')">
 			   AND UPPER(M.ORDRS_NO) LIKE '%' || UPPER(#{ordrsNo}) || '%'
 			 </if>
@@ -2697,18 +2844,6 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 			       )
 			 GROUP BY CO_CD, ORDRS_NO
 		)
-		, ACT_AGG AS (
-			SELECT CO_CD
-			     , ORDRS_NO
-			     , COUNT(*) AS LGIST_REQ_CNT
-			     , SUM(CASE WHEN LGIST_COMPL_YN = 'Y' THEN 1 ELSE 0 END) AS COMPL_CNT
-			     , SUM(CASE WHEN LGIST_COMPL_YN = 'Y' THEN NVL(PACK_AMT, 0) ELSE 0 END) AS ACT_PACK_AMT
-			     , SUM(CASE WHEN LGIST_COMPL_YN = 'Y' THEN NVL(LGIST_AMT, 0) ELSE 0 END) AS ACT_LGIST_AMT
-			     , MAX(CASE WHEN LGIST_COMPL_YN = 'Y' THEN TO_CHAR(LGIST_COMPL_DTTM, 'YYYY-MM-DD') END) AS LAST_COMPL_DT
-			  FROM TB_CR11M01
-			 WHERE CO_CD = #{coCd}
-			 GROUP BY CO_CD, ORDRS_NO
-		)
 		SELECT Z.*
 		  FROM (
 		        SELECT O.CO_CD
@@ -2726,8 +2861,21 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		             , NVL(T.TRGT_LGIST_AMT, 0) AS TRGT_LGIST_AMT
 		             , NVL(T.TRGT_MIX_AMT, 0) AS TRGT_MIX_AMT
 		             , NVL(T.TRGT_TOT_AMT, 0) AS TRGT_TOT_AMT
-		             , NVL(A.LGIST_REQ_CNT, 0) AS LGIST_REQ_CNT
+		             , NVL(R.LGIST_REQ_CNT, A.COMPL_CNT) AS LGIST_REQ_CNT
 		             , NVL(A.COMPL_CNT, 0) AS COMPL_CNT
+		             , NVL(A.CLOSE_CNT, 0) AS CLOSE_CNT
+		             , NVL(A.UNCLOSE_CNT, 0) AS UNCLOSE_CNT
+		             , A.COST_CLOSE_DT
+		             , CASE
+		                   WHEN NVL(A.CLOSE_CNT, 0) &gt;= NVL(A.COMPL_CNT, 0) AND NVL(A.COMPL_CNT, 0) &gt; 0 THEN 'CLOSED'
+		                   WHEN NVL(A.CLOSE_CNT, 0) &gt; 0 THEN 'PARTIAL'
+		                   ELSE 'OPEN'
+		               END AS COST_CLOSE_STS_CD
+		             , CASE
+		                   WHEN NVL(A.CLOSE_CNT, 0) &gt;= NVL(A.COMPL_CNT, 0) AND NVL(A.COMPL_CNT, 0) &gt; 0 THEN '마감'
+		                   WHEN NVL(A.CLOSE_CNT, 0) &gt; 0 THEN '부분마감(' || TO_CHAR(A.CLOSE_CNT) || '/' || TO_CHAR(A.COMPL_CNT) || ')'
+		                   ELSE '미마감'
+		               END AS COST_CLOSE_STS_NM
 		             , NVL(A.ACT_PACK_AMT, 0) AS ACT_PACK_AMT
 		             , NVL(A.ACT_LGIST_AMT, 0) AS ACT_LGIST_AMT
 		             , (NVL(A.ACT_PACK_AMT, 0) + NVL(A.ACT_LGIST_AMT, 0)) AS ACT_TOT_AMT
@@ -2759,13 +2907,15 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		                   ELSE '정상'
 		               END AS BUDGET_STS_NM
 		          FROM ORD_BASE O
+		          INNER JOIN ACT_AGG A
+		            ON A.CO_CD = O.CO_CD
+		           AND A.ORDRS_NO = O.ORDRS_NO
+		          LEFT OUTER JOIN ALL_REQ_AGG R
+		            ON R.CO_CD = O.CO_CD
+		           AND R.ORDRS_NO = O.ORDRS_NO
 		          LEFT OUTER JOIN TRGT_AGG T
 		            ON T.CO_CD = O.CO_CD
 		           AND T.ORDRS_NO = O.ORDRS_NO
-		          LEFT OUTER JOIN ACT_AGG A
-		            ON A.CO_CD = O.CO_CD
-		           AND A.ORDRS_NO = O.ORDRS_NO
-		         WHERE (NVL(T.TRGT_ITEM_CNT, 0) &gt; 0 OR NVL(A.LGIST_REQ_CNT, 0) &gt; 0)
 		       ) Z
 		 WHERE 1=1
 		 <if test="budgetStsCd != null and !budgetStsCd.equals('')">
@@ -2775,11 +2925,11 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		   AND Z.COMPL_CNT &gt; 0
 		 </if>
 		 ORDER BY CASE Z.BUDGET_STS_CD WHEN 'OVER' THEN 0 WHEN 'OK' THEN 1 ELSE 2 END
-		        , Z.ORDRS_DT DESC
+		        , Z.LAST_COMPL_DT DESC
 		        , Z.ORDRS_NO DESC
 	</select>
 
-	<!-- CR1002M01 하단1: 선택 수주의 물류요청서별 실적 비용 상세 목록 -->
+	<!-- CR1002M01 하단1: 선택 수주의 물류요청서별 실적 비용 상세 목록 (기간 무관 전체 + 마감상태 표시) -->
 	<select id="selectOrdrsLgistCostDetail" parameterType="Map" resultType="CamelMap">
 		SELECT M.CO_CD
 		     , M.ORDRS_NO
@@ -2792,6 +2942,10 @@ SELECT (SELECT FN_CM05M01_CD_TO_NM(T.CO_CD) FROM DUAL) AS CO_NM
 		     , NVL(M.LGIST_COMPL_YN, 'N') AS LGIST_COMPL_YN
 		     , TO_CHAR(M.LGIST_COMPL_DTTM, 'YYYY-MM-DD') AS LGIST_COMPL_DT
 		     , FN_CM06M01_ID_TO_NM(M.LGIST_COMPL_ID) AS LGIST_COMPL_NM
+		     , NVL(M.COST_CLOSE_YN, 'N') AS COST_CLOSE_YN
+		     , TO_CHAR(M.COST_CLOSE_DTTM, 'YYYY-MM-DD') AS COST_CLOSE_DT
+		     , M.COST_CLOSE_ID
+		     , FN_CM06M01_ID_TO_NM(M.COST_CLOSE_ID) AS COST_CLOSE_NM
 		     , NVL(M.PACK_AMT, 0) AS PACK_AMT
 		     , NVL(M.LGIST_AMT, 0) AS LGIST_AMT
 		     , (NVL(M.PACK_AMT, 0) + NVL(M.LGIST_AMT, 0)) AS TOT_AMT

@@ -52,6 +52,14 @@ public interface CR10Svc {
 
   int updateLgistCost(List<Map<String, String>> paramList) throws Exception;
 
+  Map<String, Object> updateLgistCostClose(Map<String, Object> paramMap) throws Exception;
+
+  int saveLgistComplWithFiles(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
+
+  int saveLgistCostWithFiles(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
+
+  int saveLgistFiles(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
+
   List<Map<String, String>> selectLgistItemPartList(Map<String, String> paramMap);
 
   List<Map<String, String>> selectLgistReqMapList(Map<String, String> paramMap);
