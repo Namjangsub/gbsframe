@@ -4077,12 +4077,12 @@ public class PM51SvcImpl implements PM51Svc {
 		pm51Mapper.updateAirTicketA01Issue(paramMap);
 
 		// 탑승자 일정 갱신 (TB_PM51A02)
-		// - 발권완료(AIRSTS03)·취소(AIRSTS09) 이전: 전체 탑승자/일정 갱신
-		// - 발권완료(AIRSTS03) 이후: 담당자에 한해 최종 출발/복귀 구간(OUT_*, IN_*)만 갱신 (탑승자 신청정보 불변)
-		// - 취소(AIRSTS09) 상태: 취소비용만 갱신하고 TB_PM51A02 신청/일정 정보는 보존
+		// - 취소(AIRSTS09) 제외 + 탑승자/비고/일정 변경 시에만 갱신 (미변경 시 기존 데이터 보존)
+		boolean paxChanged = !hasText(paramMap.get("paxChangedYn")) || "Y".equalsIgnoreCase(paramMap.get("paxChangedYn"));
+		boolean costChanged = !hasText(paramMap.get("costChangedYn")) || "Y".equalsIgnoreCase(paramMap.get("costChangedYn"));
 		Map<String, String> delParam = new HashMap<>();
 		delParam.put("airReqNo", airReqNo);
-		if (!"AIRSTS03".equals(prevSts) && !"AIRSTS09".equals(prevSts)) {
+		if (!"AIRSTS09".equals(prevSts) && paxChanged) {
 			pm51Mapper.deleteAirTicketA02(delParam);
 
 			int pSeq = 1;
@@ -4100,52 +4100,38 @@ public class PM51SvcImpl implements PM51Svc {
 				row.put("inArrDtm", normalizeDigits(row.get("inArrDtm"), 12));
 				pm51Mapper.insertAirTicketA02(row);
 			}
-		} else if ("AIRSTS03".equals(prevSts)) {
-			int pSeq = 1;
-			for (Map<String, String> pax : paxList) {
-				if (pax == null) continue;
-				Map<String, String> row = new HashMap<>(pax);
-				row.put("airReqNo", airReqNo);
-				if (!hasText(row.get("paxSeq"))) {
-					row.put("paxSeq", String.valueOf(pSeq));
-				}
-				pSeq++;
-				row.put("outDepDtm", normalizeDigits(row.get("outDepDtm"), 12));
-				row.put("outArrDtm", normalizeDigits(row.get("outArrDtm"), 12));
-				row.put("inDepDtm", normalizeDigits(row.get("inDepDtm"), 12));
-				row.put("inArrDtm", normalizeDigits(row.get("inArrDtm"), 12));
-				pm51Mapper.updateAirTicketA02Itinerary(row);
-			}
 		}
 
-		// 비용/정산 상세 갱신 (TB_PM51A03)
-		pm51Mapper.deleteAirTicketA03(delParam);
-		int cSeq = 1;
-		String todayYmd = new java.text.SimpleDateFormat("yyyyMMdd").format(new java.util.Date());
-		if (costList != null) {
-			for (Map<String, String> cost : costList) {
-				if (cost == null) continue;
-				Map<String, String> cRow = new HashMap<>(cost);
-				cRow.put("airReqNo", airReqNo);
-				cRow.put("costSeq", String.valueOf(cSeq++));
-				if (!hasText(cRow.get("paxSeq"))) cRow.put("paxSeq", "1");
-				if (!hasText(cRow.get("issueNo"))) cRow.put("issueNo", issueNo);
-				String iDt = normalizeDigits(cRow.get("issueDt"), 8);
-				cRow.put("issueDt", hasText(iDt) ? iDt : todayYmd);
-				cRow.put("ticketNo", hasText(cRow.get("ticketNo")) ? cRow.get("ticketNo").trim() : "");
-				cRow.put("airlineCd", hasText(cRow.get("airlineCd")) ? cRow.get("airlineCd").trim() : "");
-				if (!hasText(cRow.get("costDiv"))) cRow.put("costDiv", "AIRCOST01");
-				cRow.put("amt", String.valueOf(parseDoubleSafe(cRow.get("amt"))));
-				cRow.put("feeAmt", String.valueOf(parseDoubleSafe(cRow.get("feeAmt"))));
-				cRow.put("ktxAmt", String.valueOf(parseDoubleSafe(cRow.get("ktxAmt"))));
-				cRow.put("insAmt", String.valueOf(parseDoubleSafe(cRow.get("insAmt"))));
-				cRow.put("visaAmt", String.valueOf(parseDoubleSafe(cRow.get("visaAmt"))));
-				cRow.put("hotelAmt", String.valueOf(parseDoubleSafe(cRow.get("hotelAmt"))));
-				cRow.put("noshowFeeAmt", String.valueOf(parseDoubleSafe(cRow.get("noshowFeeAmt"))));
-				cRow.put("ticketAmt", String.valueOf(parseDoubleSafe(cRow.get("ticketAmt"))));
-				cRow.put("refundFeeAmt", String.valueOf(parseDoubleSafe(cRow.get("refundFeeAmt"))));
-				cRow.put("userId", loginUserId);
-				pm51Mapper.insertAirTicketA03(cRow);
+		// 비용/정산 상세 갱신 (TB_PM51A03) — 비용 변경 시에만 갱신
+		if (costChanged) {
+			pm51Mapper.deleteAirTicketA03(delParam);
+			int cSeq = 1;
+			String todayYmd = new java.text.SimpleDateFormat("yyyyMMdd").format(new java.util.Date());
+			if (costList != null) {
+				for (Map<String, String> cost : costList) {
+					if (cost == null) continue;
+					Map<String, String> cRow = new HashMap<>(cost);
+					cRow.put("airReqNo", airReqNo);
+					cRow.put("costSeq", String.valueOf(cSeq++));
+					if (!hasText(cRow.get("paxSeq"))) cRow.put("paxSeq", "1");
+					if (!hasText(cRow.get("issueNo"))) cRow.put("issueNo", issueNo);
+					String iDt = normalizeDigits(cRow.get("issueDt"), 8);
+					cRow.put("issueDt", hasText(iDt) ? iDt : todayYmd);
+					cRow.put("ticketNo", hasText(cRow.get("ticketNo")) ? cRow.get("ticketNo").trim() : "");
+					cRow.put("airlineCd", hasText(cRow.get("airlineCd")) ? cRow.get("airlineCd").trim() : "");
+					if (!hasText(cRow.get("costDiv"))) cRow.put("costDiv", "AIRCOST01");
+					cRow.put("amt", String.valueOf(parseDoubleSafe(cRow.get("amt"))));
+					cRow.put("feeAmt", String.valueOf(parseDoubleSafe(cRow.get("feeAmt"))));
+					cRow.put("ktxAmt", String.valueOf(parseDoubleSafe(cRow.get("ktxAmt"))));
+					cRow.put("insAmt", String.valueOf(parseDoubleSafe(cRow.get("insAmt"))));
+					cRow.put("visaAmt", String.valueOf(parseDoubleSafe(cRow.get("visaAmt"))));
+					cRow.put("hotelAmt", String.valueOf(parseDoubleSafe(cRow.get("hotelAmt"))));
+					cRow.put("noshowFeeAmt", String.valueOf(parseDoubleSafe(cRow.get("noshowFeeAmt"))));
+					cRow.put("ticketAmt", String.valueOf(parseDoubleSafe(cRow.get("ticketAmt"))));
+					cRow.put("refundFeeAmt", String.valueOf(parseDoubleSafe(cRow.get("refundFeeAmt"))));
+					cRow.put("userId", loginUserId);
+					pm51Mapper.insertAirTicketA03(cRow);
+				}
 			}
 		}
 

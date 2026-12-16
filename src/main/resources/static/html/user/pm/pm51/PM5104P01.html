@@ -1313,8 +1313,11 @@
 	}
 
 	function isAirReqLocked() {
-		if (airCurrentSts === 'AIRSTS03' || airCurrentSts === 'AIRSTS09') return true;
-		if (!airCanManageIssue && hasAirIssueInfo()) return true;
+		if (airCurrentSts === 'AIRSTS09') return true;
+		// 발권담당자는 취소(AIRSTS09) 외 단독/출장신청서 연계 구분 없이 발권완료 이후에도 신청정보·탑승자·일정 수정 가능
+		if (airCanManageIssue) return false;
+		if (airCurrentSts === 'AIRSTS03') return true;
+		if (hasAirIssueInfo()) return true;
 		return false;
 	}
 
@@ -2078,7 +2081,7 @@
 		$root.find('#airReqSectionTitle').text(hasTripReq
 			? '항공권 발권 요청 정보 (출장신청서 연계 — 결재 진행 전에도 신청 가능)'
 			: '항공권 발권 요청 정보 (단독 신규 신청 — 출장신청서 미연계)');
-		var standaloneEditable = !hasTripReq && !reqLocked;
+		var standaloneEditable = (!hasTripReq || airCanManageIssue) && !reqLocked;
 		$root.find('#repSalesCdBtn, #salesCdsBtn').toggle(standaloneEditable);
 		$root.find('#airReqSection').find('#salesCds, #nationNm')
 			.prop('readonly', !standaloneEditable)
@@ -2281,7 +2284,7 @@
 	}
 
 	window.openAirOrdrsNoSearch = function() {
-		if (isAirReqLocked() || !!$.trim($form.find('#tripReqNo').val() || '')) return;
+		if (isAirReqLocked() || (!airCanManageIssue && !!$.trim($form.find('#tripReqNo').val() || ''))) return;
 		var curFirstOrdrs = $.trim(($form.find('#salesCds').val() || '').split(',')[0] || '');
 		var paramObj = {
 			coCd: $form.find('#coCd').val() || jwt.coCd || 'GUN',
@@ -2317,7 +2320,7 @@
 	};
 
 	window.openAirSalesCodeSearch = function() {
-		if (isAirReqLocked() || !!$.trim($form.find('#tripReqNo').val() || '')) return;
+		if (isAirReqLocked() || (!airCanManageIssue && !!$.trim($form.find('#tripReqNo').val() || ''))) return;
 		var paramObj = {
 			coCd: $form.find('#coCd').val() || jwt.coCd || 'GUN',
 			salesCd: $.trim($form.find('#repSalesCd').val() || '')
@@ -2602,6 +2605,90 @@
 		lastAutoNationNm = $.trim($form.find('#nationNm').val() || '');
 		renderAirPassportCrossCheckBanner();
 		initAirFileTree();
+		airInitialSnapshot = captureAirTicketSnapshot();
+	}
+
+	var airInitialSnapshot = null;
+
+	function hasAirPendingFileChanges() {
+		if (typeof treeModule === 'undefined') return false;
+		var delArr = (typeof treeModule.getDeleteFileArr === 'function') ? (treeModule.getDeleteFileArr() || []) : [];
+		if (delArr.length > 0) return true;
+		var fArr = (typeof treeModule.getFileArr === 'function') ? (treeModule.getFileArr() || []) : [];
+		for (var i = 0; i < fArr.length; i++) {
+			if (fArr[i] && (!fArr[i].fileKey || Number(fArr[i].fileKey) === 0)) return true;
+		}
+		return false;
+	}
+
+	function captureAirTicketParts() {
+		syncAirCostRmkFromDom();
+		var reqFieldIds = [
+			'tripTypeCd', 'repSalesCd', 'salesCds', 'clntCd', 'clntNm',
+			'nationNm', 'tripPurpose', 'reqTitle', 'prefAirline',
+			'handlerId', 'reqRmk'
+		];
+		var reqFields = {};
+		$.each(reqFieldIds, function(_, id) {
+			reqFields[id] = $.trim($form.find('#' + id).val() || '');
+		});
+		var paxRows = $.map((airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [], function(p, idx) {
+			return [
+				String(p.paxSeq || (idx + 1)),
+				$.trim(p.userId || ''), $.trim(p.userNm || ''), $.trim(p.outSrcYn || 'N'),
+				$.trim(p.compNm || ''), $.trim(p.positionNm || ''), $.trim(p.partDiv || ''),
+				$.trim(p.tripEtc !== undefined ? p.tripEtc : (p.rmk || '')),
+				$.trim(p.outAirlineCd || ''), $.trim(p.outDepPort || ''), $.trim(p.outViaPort || ''), $.trim(p.outArrPort || ''),
+				String(p.outDepDtm || '').replace(/[^0-9]/g, ''), String(p.outArrDtm || '').replace(/[^0-9]/g, ''),
+				$.trim(p.outItineraryTxt || ''),
+				$.trim(p.inAirlineCd || ''), $.trim(p.inDepPort || ''), $.trim(p.inViaPort || ''), $.trim(p.inArrPort || ''),
+				String(p.inDepDtm || '').replace(/[^0-9]/g, ''), String(p.inArrDtm || '').replace(/[^0-9]/g, ''),
+				$.trim(p.inItineraryTxt || '')
+			].join('|');
+		});
+		var costRows = $.map((airCostGrid && airCostGrid.getList) ? (airCostGrid.getList() || []) : [], function(c) {
+			var n = normalizeAirCostRow(c);
+			return [
+				$.trim(n.issueNo || ''), String(n.issueDt || '').replace(/[^0-9]/g, ''),
+				String(n.paxSeq || '1'), $.trim(n.userNm || ''), $.trim(n.ticketNo || ''), $.trim(n.airlineCd || ''),
+				String(parseAmtNum(n.amt)), String(parseAmtNum(n.feeAmt)),
+				String(parseAmtNum(n.ktxAmt)), String(parseAmtNum(n.insAmt)), String(parseAmtNum(n.visaAmt)),
+				String(parseAmtNum(n.hotelAmt)), String(parseAmtNum(n.noshowFeeAmt)),
+				String(parseAmtNum(n.ticketAmt)), String(parseAmtNum(n.refundFeeAmt)),
+				$.trim(n.costDiv || ''), $.trim(n.payMethod || ''), $.trim(n.ticketDiv || ''),
+				$.trim(n.costType || ''), $.trim(n.acctSubjCd || ''), $.trim(n.tripDir || ''),
+				$.trim(n.rmk || '')
+			].join('|');
+		});
+		return {
+			req: JSON.stringify(reqFields),
+			pax: JSON.stringify(paxRows),
+			cost: JSON.stringify({ issueNo: $.trim($form.find('#issueNo').val() || ''), rows: costRows })
+		};
+	}
+
+	function captureAirTicketSnapshot() {
+		return captureAirTicketParts();
+	}
+
+	function getAirTicketChangeFlags() {
+		var cur = captureAirTicketParts();
+		var init = airInitialSnapshot;
+		var reqChanged = !init || cur.req !== init.req;
+		var paxChanged = !init || cur.pax !== init.pax;
+		var costChanged = !init || cur.cost !== init.cost;
+		var fileChanged = hasAirPendingFileChanges();
+		return {
+			reqChanged: reqChanged,
+			paxChanged: paxChanged,
+			costChanged: costChanged,
+			fileChanged: fileChanged,
+			anyChanged: reqChanged || paxChanged || costChanged || fileChanged
+		};
+	}
+
+	function hasAirTicketChanges() {
+		return getAirTicketChangeFlags().anyChanged;
 	}
 
 	function applyAirStandalonePrefill(pre) {
@@ -3084,6 +3171,11 @@
 				return;
 			}
 		}
+		var hasExistingReq = !!$.trim($form.find('#airReqNo').val() || '');
+		if (hasExistingReq && !hasAirTicketChanges()) {
+			alert('변경된 내용이 없습니다.');
+			return;
+		}
 		if (!confirm('항공권 발권 요청을 저장하고 담당자에게 알림톡을 발송하시겠습니까?')) return;
 		var fd = buildAirFormData({ sendAlertYn: 'Y' });
 		if (!fd) return;
@@ -3106,6 +3198,12 @@
 		var sts = (airCurrentSts === 'AIRSTS09' && targetSts !== 'AIRSTS03')
 			? 'AIRSTS09'
 			: (targetSts || $form.find('#reqStsCd').val() || 'AIRSTS02');
+		var statusChanged = (sts !== airCurrentSts);
+		var changeFlags = getAirTicketChangeFlags();
+		if (!statusChanged && !changeFlags.anyChanged) {
+			alert('변경된 내용이 없습니다.');
+			return;
+		}
 		if (sts === 'AIRSTS03') {
 			var paxList = airPaxGrid.getList() || [];
 			if (paxList.length === 0) {
@@ -3136,7 +3234,13 @@
 			}
 			if (!confirm(doneMsg)) return;
 		}
-		var fd = buildAirFormData({ reqStsCd: sts, sendAlertYn: isSendAlert ? 'Y' : 'N' });
+		var fd = buildAirFormData({
+			reqStsCd: sts,
+			sendAlertYn: isSendAlert ? 'Y' : 'N',
+			reqInfoChangedYn: changeFlags.reqChanged ? 'Y' : 'N',
+			paxChangedYn: changeFlags.paxChanged ? 'Y' : 'N',
+			costChangedYn: changeFlags.costChanged ? 'Y' : 'N'
+		});
 		if (!fd) return;
 		filePostAjax('/user/pm/pm51/saveAirTicketIssue', fd, function(data) {
 			if (data && data.resultCode == 200) {
@@ -3533,7 +3637,7 @@
 				syncAirTripTypeNm();
 			});
 			$form.find('#repSalesCd').off('keyup.pm5104Sales').on('keyup.pm5104Sales', function(e) {
-				if ((e.keyCode === 8 || e.keyCode === 46) && !isAirReqLocked() && !$.trim($form.find('#tripReqNo').val() || '')) {
+				if ((e.keyCode === 8 || e.keyCode === 46) && !isAirReqLocked() && (airCanManageIssue || !$.trim($form.find('#tripReqNo').val() || ''))) {
 					$form.find('#repSalesCd, #clntCd, #clntNm, #clntPjtDisp').val('');
 				}
 			});
