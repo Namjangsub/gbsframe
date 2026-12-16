@@ -1,0 +1,1301 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.dksys.biz.user.cr.cr06.mapper.CR06Mapper">
+
+	<!-- 공통 메인 목록 WHERE / FROM 절 재사용용 카운트 -->
+	<select id="grid1_selectCount" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		FROM   (
+				SELECT A.CO_CD
+				     , A.ORDRS_NO
+				     , P.CLMN_PLAN_SEQ
+				     , B.CLMN_NO
+				     , CASE WHEN (NVL(P.CLMN_AMT, 0) - NVL(SS.CLMN_DTL_AMT, 0)) &gt; 0 THEN 'N' ELSE 'Y' END AS CLMN_YN
+				     , CASE WHEN TRIM(B.ETC_FIELD1) = 'CR06' THEN 'Y'
+				            WHEN B.CLMN_NO IS NOT NULL THEN 'N'
+				            ELSE ''
+				       END AS BATCH_YN
+				FROM   TB_CR02M01 AS A
+				       INNER JOIN TB_CR02D01 AS P ON P.CO_CD    = A.CO_CD
+				                                 AND P.ORDRS_NO = A.ORDRS_NO
+				       LEFT OUTER JOIN (
+				                        SELECT SM.CO_CD
+				                             , SD.ORDRS_NO
+				                             , SD.CLMN_PLAN_SEQ
+				                             , SUM(NVL(SD.CLMN_DTL_AMT, 0)) AS CLMN_DTL_AMT
+				                        FROM   TB_CR05M01 AS SM
+				                               INNER JOIN TB_CR05D01 AS SD ON SD.CO_CD   = SM.CO_CD
+				                                                          AND SD.CLMN_NO = SM.CLMN_NO
+				                        <if test="coCd != null and !coCd.equals('')">
+				                        WHERE  SM.CO_CD = #{coCd}
+				                        </if>
+				                        GROUP BY SM.CO_CD, SD.ORDRS_NO, SD.CLMN_PLAN_SEQ
+				                       ) AS SS ON SS.CO_CD         = P.CO_CD
+				                              AND SS.ORDRS_NO      = P.ORDRS_NO
+				                              AND SS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+				       LEFT OUTER JOIN (
+				                        SELECT SM.FILE_TRGT_KEY
+				                             , SM.CO_CD
+				                             , SM.CLMN_NO
+				                             , SM.CLMN_DT
+				                             , SM.ETC_FIELD1
+				                             , SD.ORDRS_NO
+				                             , SD.CLMN_PLAN_SEQ
+				                        FROM   TB_CR05M01 AS SM
+				                               INNER JOIN TB_CR05D01 AS SD ON SD.CO_CD   = SM.CO_CD
+				                                                          AND SD.CLMN_NO = SM.CLMN_NO
+				                        <if test="coCd != null and !coCd.equals('')">
+				                        WHERE  SM.CO_CD = #{coCd}
+				                        </if>
+				                       ) AS B ON B.CO_CD         = P.CO_CD
+				                             AND B.ORDRS_NO      = P.ORDRS_NO
+				                             AND B.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+				       LEFT OUTER JOIN TB_BM02M01 AS S ON S.CLNT_CD = A.ORDRS_CLNT_CD
+				       LEFT OUTER JOIN TB_CM06M01 AS U ON U.ID      = A.MNG_ID
+				WHERE  1 = 1
+				AND    NVL(A.ORDRS_AMT, 0) != 0
+				<if test="coCd != null and !coCd.equals('')">
+				AND    A.CO_CD = #{coCd}
+				</if>
+				<choose>
+					<when test="ordrsClntNm != null and !ordrsClntNm.equals('')">
+					AND    S.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
+					</when>
+					<when test="ordrsNo != null and !ordrsNo.equals('')">
+					AND    A.ORDRS_NO LIKE '%' || #{ordrsNo} || '%'
+					</when>
+					<when test="ordrsClntCd != null and !ordrsClntCd.equals('')">
+					AND    A.ORDRS_CLNT_CD = #{ordrsClntCd}
+					</when>
+					<when test="dateDiv != null and dateDiv.equals('CLMN')">
+					AND    B.CLMN_DT BETWEEN TO_DATE(#{strtDt}, 'YYYYMMDD') AND TO_DATE(#{endDt}, 'YYYYMMDD')
+					</when>
+					<otherwise>
+					AND    A.ORDRS_DT BETWEEN TO_DATE(#{strtDt}, 'YYYYMMDD') AND TO_DATE(#{endDt}, 'YYYYMMDD')
+					</otherwise>
+				</choose>
+				<if test="clntPjt != null and !clntPjt.equals('')">
+				AND    A.CLNT_PJT LIKE '%' || #{clntPjt} || '%'
+				</if>
+				<if test="ordrsDiv != null and !ordrsDiv.equals('')">
+				AND    A.ORDRS_DIV = #{ordrsDiv}
+				</if>
+				<if test="mngNm != null and !mngNm.equals('')">
+				AND    U.NAME LIKE '%' || #{mngNm} || '%'
+				</if>
+		       ) AS X
+		WHERE  1 = 1
+		<if test="clmnYn != null and !clmnYn.equals('')">
+		AND    X.CLMN_YN = #{clmnYn}
+		</if>
+		<if test="batchYn != null and !batchYn.equals('')">
+		AND    X.BATCH_YN = #{batchYn}
+		</if>
+	</select>
+
+	<!-- 메인 그리드 목록 조회 -->
+	<select id="grid1_selectList" parameterType="Map" resultType="camelMap">
+		SELECT A.*
+		FROM   (
+				SELECT X.*
+				     , ROWNUM AS RN
+				FROM   (
+						SELECT A.FILE_TRGT_KEY                               AS ORDRS_FILE_TRGT_KEY
+						     , A.CO_CD
+						     , R.CODE_NM                                     AS CO_NM
+						     , A.ORDRS_CLNT_CD
+						     , S.CLNT_NM                                     AS ORDRS_CLNT_NM
+						     , NVL(A.VAT_CD, S.SELL_VAT_CD)                  AS SELL_VAT_CD
+						     , (SELECT CODE_RPRC FROM TB_CM05M01 WHERE CODE_KIND = 'VAT' AND USE_YN = 'Y' AND CODE_ID = NVL(A.VAT_CD, S.SELL_VAT_CD)) AS SELL_VAT_VAL
+						     , A.CLNT_PJT
+						     , R4.CODE_NM                                    AS CLNT_PJT_NM
+						     , A.ORDRS_NO
+						     , TO_CHAR(A.ORDRS_DT, 'YYYY-MM-DD')             AS ORDRS_DT
+						     , A.ORDRS_DIV
+						     , R1.CODE_NM                                    AS ORDRS_DIV_NM
+						     , A.CTRT_NM
+						     , A.CURR_CD
+						     , R2.CODE_NM                                    AS CURR_NM
+						     , NVL(A.EXRATE, 1)                              AS EXRATE
+						     , NVL(A.ORDRS_AMT, 0)                           AS ORDRS_AMT
+						     , P.CLMN_PLAN_SEQ
+						     , P.CLMN_PLAN_DIV
+						     , R3.CODE_NM                                    AS CLMN_PLAN_DIV_NM
+						     , P.CLMN_DIV_SEQ
+						     , DECODE(Z.CLMN_TOT_CNT, 1, '', TO_CHAR(NVL(P.CLMN_DIV_SEQ, 1)) || '차') AS CLMN_DIV_SEQ_NM
+						     , NVL(P.CLMN_RATE, 0)                           AS CLMN_RATE
+						     , TO_CHAR(NVL(P.CLMN_RATE, 0)) || ' %'          AS CLMN_RATE_NM
+						     , NVL(P.CLMN_AMT, 0)                            AS PLAN_CLMN_AMT
+						     , TO_CHAR(P.BILL_PBLS_DT, 'YYYY-MM-DD')         AS BILL_PBLS_DT
+						     , TO_CHAR(P.CLMN_DT, 'YYYY-MM-DD')              AS PLAN_CLMN_DT
+						     , NVL(CS.SELL_DCSN_DTL_AMT, 0)                  AS SELL_DCSN_AMT_SUM
+						     , NVL(CS.UNBILLED_CONF_AMT, 0)                  AS UNBILLED_CONF_AMT
+						     , NVL(BS.SELL_BILL_DTL_AMT, 0)                  AS SELL_BILL_AMT_SUM
+						     , NVL(BS.LAST_SELL_BILL_DT, '')                 AS SELL_BILL_DT
+						     , NVL(SS.CLMN_DTL_AMT, 0)                       AS CLMN_DTL_AMT_SUM
+						     , NVL(SS.CLMN_DTL_VAT, 0)                       AS CLMN_DTL_VAT_SUM
+						     , NVL(SS.CLMN_DTL_TOT, 0)                       AS CLMN_DTL_TOT_SUM
+						     , CASE WHEN (NVL(P.CLMN_AMT, 0) - NVL(SS.CLMN_DTL_AMT, 0)) &gt; 0 THEN 'N' ELSE 'Y' END AS CLMN_YN
+						     , NVL(P.CLMN_AMT, 0) - NVL(SS.CLMN_DTL_AMT, 0)  AS MI_AMT
+						     , CASE WHEN (NVL(P.CLMN_AMT, 0) - NVL(SS.CLMN_DTL_AMT, 0)) &lt;= 0 THEN '수금완료'
+						            WHEN NVL(BS.SELL_BILL_DTL_AMT, 0) &gt; NVL(SS.CLMN_DTL_AMT, 0) THEN '계산서완료·수금대기'
+						            WHEN NVL(CS.UNBILLED_CONF_AMT, 0) &gt; 0 THEN '확정완료·계산서대기'
+						            WHEN NVL(SS.CLMN_DTL_AMT, 0) &gt; 0 THEN '부분수금'
+						            ELSE '미처리'
+						       END AS PROC_STAT_NM
+						     , NVL(B.FILE_TRGT_KEY, 0)                       AS FILE_TRGT_KEY
+						     , B.CLMN_NO                                     AS CLMN_NO
+						     , B.CLMN_DT                                     AS CLMN_DT
+						     , NVL(B.CLMN_DTL_AMT, 0)                        AS CLMN_DTL_AMT
+						     , NVL(B.CLMN_DTL_VAT, 0)                        AS CLMN_DTL_VAT
+						     , NVL(B.CLMN_DTL_TOT, 0)                        AS CLMN_DTL_TOT
+						     , NVL(B.BATCH_SELL_DCSN_NO, CS.LAST_SELL_DCSN_NO) AS SELL_DCSN_NO
+						     , NVL(B.BATCH_SELL_BILL_NO, BS.LAST_SELL_BILL_NO) AS SELL_BILL_NO
+						     , B.BATCH_SELL_DCSN_NO                          AS BATCH_SELL_DCSN_NO
+						     , B.BATCH_SELL_BILL_NO                          AS BATCH_SELL_BILL_NO
+						     , CASE WHEN TRIM(B.ETC_FIELD1) = 'CR06' THEN 'Y'
+						            WHEN B.CLMN_NO IS NOT NULL THEN 'N'
+						            ELSE ''
+						       END AS BATCH_YN
+						     , CASE WHEN TRIM(B.ETC_FIELD1) = 'CR06' THEN '일괄'
+						            WHEN B.CLMN_NO IS NOT NULL THEN '개별'
+						            ELSE ''
+						       END AS BATCH_YN_NM
+						     , A.MNG_ID
+						     , U.NAME                                        AS MNG_NM
+						     , 'N'                                           AS PRT_CHK
+						FROM   TB_CR02M01 AS A
+						       INNER JOIN TB_CR02D01 AS P ON P.CO_CD    = A.CO_CD
+						                                 AND P.ORDRS_NO = A.ORDRS_NO
+						       LEFT OUTER JOIN (
+						                        SELECT CO_CD
+						                             , ORDRS_NO
+						                             , CLMN_PLAN_DIV
+						                             , COUNT(*) AS CLMN_TOT_CNT
+						                        FROM   TB_CR02D01
+						                        <if test="coCd != null and !coCd.equals('')">
+						                        WHERE  CO_CD = #{coCd}
+						                        </if>
+						                        GROUP BY CO_CD, ORDRS_NO, CLMN_PLAN_DIV
+						                       ) AS Z ON Z.CO_CD         = P.CO_CD
+						                             AND Z.ORDRS_NO      = P.ORDRS_NO
+						                             AND Z.CLMN_PLAN_DIV = P.CLMN_PLAN_DIV
+						       LEFT OUTER JOIN (
+						                        SELECT CM.CO_CD
+						                             , CD.ORDRS_NO
+						                             , CD.CLMN_PLAN_SEQ
+						                             , SUM(NVL(CD.SELL_DCSN_DTL_AMT, 0)) AS SELL_DCSN_DTL_AMT
+						                             , SUM(CASE WHEN CD.SELL_BILL_NO IS NULL THEN NVL(CD.SELL_DCSN_DTL_AMT, 0) ELSE 0 END) AS UNBILLED_CONF_AMT
+						                             , MAX(CM.SELL_DCSN_NO) AS LAST_SELL_DCSN_NO
+						                        FROM   TB_CR03M01 AS CM
+						                               INNER JOIN TB_CR03D01 AS CD ON CD.CO_CD        = CM.CO_CD
+						                                                          AND CD.SELL_DCSN_NO = CM.SELL_DCSN_NO
+						                        <if test="coCd != null and !coCd.equals('')">
+						                        WHERE  CM.CO_CD = #{coCd}
+						                        </if>
+						                        GROUP BY CM.CO_CD, CD.ORDRS_NO, CD.CLMN_PLAN_SEQ
+						                       ) AS CS ON CS.CO_CD         = P.CO_CD
+						                              AND CS.ORDRS_NO      = P.ORDRS_NO
+						                              AND CS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+						       LEFT OUTER JOIN (
+						                        SELECT BM.CO_CD
+						                             , BD.ORDRS_NO
+						                             , BD.CLMN_PLAN_SEQ
+						                             , SUM(NVL(BD.SELL_BILL_DTL_AMT, 0)) AS SELL_BILL_DTL_AMT
+						                             , MAX(TO_CHAR(BM.SELL_BILL_DT, 'YYYY-MM-DD')) AS LAST_SELL_BILL_DT
+						                             , MAX(BM.SELL_BILL_NO) AS LAST_SELL_BILL_NO
+						                        FROM   TB_CR04M01 AS BM
+						                               INNER JOIN TB_CR04D01 AS BD ON BD.CO_CD        = BM.CO_CD
+						                                                          AND BD.SELL_BILL_NO = BM.SELL_BILL_NO
+						                        <if test="coCd != null and !coCd.equals('')">
+						                        WHERE  BM.CO_CD = #{coCd}
+						                        </if>
+						                        GROUP BY BM.CO_CD, BD.ORDRS_NO, BD.CLMN_PLAN_SEQ
+						                       ) AS BS ON BS.CO_CD         = P.CO_CD
+						                              AND BS.ORDRS_NO      = P.ORDRS_NO
+						                              AND BS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+						       LEFT OUTER JOIN (
+						                        SELECT SM.CO_CD
+						                             , SD.ORDRS_NO
+						                             , SD.CLMN_PLAN_SEQ
+						                             , SUM(NVL(SD.CLMN_DTL_AMT, 0)) AS CLMN_DTL_AMT
+						                             , SUM(NVL(SD.CLMN_DTL_VAT, 0)) AS CLMN_DTL_VAT
+						                             , SUM(NVL(SD.CLMN_DTL_TOT, 0)) AS CLMN_DTL_TOT
+						                        FROM   TB_CR05M01 AS SM
+						                               INNER JOIN TB_CR05D01 AS SD ON SD.CO_CD   = SM.CO_CD
+						                                                          AND SD.CLMN_NO = SM.CLMN_NO
+						                        <if test="coCd != null and !coCd.equals('')">
+						                        WHERE  SM.CO_CD = #{coCd}
+						                        </if>
+						                        GROUP BY SM.CO_CD, SD.ORDRS_NO, SD.CLMN_PLAN_SEQ
+						                       ) AS SS ON SS.CO_CD         = P.CO_CD
+						                              AND SS.ORDRS_NO      = P.ORDRS_NO
+						                              AND SS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+						       LEFT OUTER JOIN (
+						                        SELECT SM.FILE_TRGT_KEY
+						                             , SM.CO_CD
+						                             , SM.CLMN_NO
+						                             , TO_CHAR(SM.CLMN_DT, 'YYYY-MM-DD') AS CLMN_DT
+						                             , SM.CLMN_DT                        AS CLMN_DT_RAW
+						                             , CASE WHEN TRIM(SM.ETC_FIELD1) = 'CR06' AND INSTR(SM.ETC_FIELD3, '|') &gt; 0
+						                                    THEN SUBSTR(SM.ETC_FIELD3, 1, INSTR(SM.ETC_FIELD3, '|') - 1)
+						                               END AS BATCH_SELL_DCSN_NO
+						                             , CASE WHEN TRIM(SM.ETC_FIELD1) = 'CR06' AND INSTR(SM.ETC_FIELD3, '|') &gt; 0
+						                                    THEN SUBSTR(SM.ETC_FIELD3, INSTR(SM.ETC_FIELD3, '|') + 1)
+						                               END AS BATCH_SELL_BILL_NO
+						                             , SM.ETC_FIELD1
+						                             , SD.ORDRS_NO
+						                             , SD.CLMN_PLAN_SEQ
+						                             , NVL(SD.CLMN_DTL_AMT, 0)           AS CLMN_DTL_AMT
+						                             , NVL(SD.CLMN_DTL_VAT, 0)           AS CLMN_DTL_VAT
+						                             , NVL(SD.CLMN_DTL_TOT, 0)           AS CLMN_DTL_TOT
+						                        FROM   TB_CR05M01 AS SM
+						                               INNER JOIN TB_CR05D01 AS SD ON SD.CO_CD   = SM.CO_CD
+						                                                          AND SD.CLMN_NO = SM.CLMN_NO
+						                        <if test="coCd != null and !coCd.equals('')">
+						                        WHERE  SM.CO_CD = #{coCd}
+						                        </if>
+						                       ) AS B ON B.CO_CD         = P.CO_CD
+						                             AND B.ORDRS_NO      = P.ORDRS_NO
+						                             AND B.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+						       LEFT OUTER JOIN TB_CM05M01 AS R  ON R.CODE_ID  = A.CO_CD
+						       LEFT OUTER JOIN TB_CM05M01 AS R1 ON R1.CODE_ID = A.ORDRS_DIV
+						       LEFT OUTER JOIN TB_CM05M01 AS R2 ON R2.CODE_ID = A.CURR_CD
+						       LEFT OUTER JOIN TB_CM05M01 AS R3 ON R3.CODE_ID = P.CLMN_PLAN_DIV
+						       LEFT OUTER JOIN TB_CM05M01 AS R4 ON R4.CODE_ID = A.CLNT_PJT
+						       LEFT OUTER JOIN TB_BM02M01 AS S  ON S.CLNT_CD  = A.ORDRS_CLNT_CD
+						       LEFT OUTER JOIN TB_CM06M01 AS U  ON U.ID       = A.MNG_ID
+						WHERE  1 = 1
+						AND    NVL(A.ORDRS_AMT, 0) != 0
+						<if test="coCd != null and !coCd.equals('')">
+						AND    A.CO_CD = #{coCd}
+						</if>
+						<choose>
+							<when test="ordrsClntNm != null and !ordrsClntNm.equals('')">
+							AND    S.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
+							</when>
+							<when test="ordrsNo != null and !ordrsNo.equals('')">
+							AND    A.ORDRS_NO LIKE '%' || #{ordrsNo} || '%'
+							</when>
+							<when test="ordrsClntCd != null and !ordrsClntCd.equals('')">
+							AND    A.ORDRS_CLNT_CD = #{ordrsClntCd}
+							</when>
+							<when test="dateDiv != null and dateDiv.equals('CLMN')">
+							AND    B.CLMN_DT_RAW BETWEEN TO_DATE(#{strtDt}, 'YYYYMMDD') AND TO_DATE(#{endDt}, 'YYYYMMDD')
+							</when>
+							<otherwise>
+							AND    A.ORDRS_DT BETWEEN TO_DATE(#{strtDt}, 'YYYYMMDD') AND TO_DATE(#{endDt}, 'YYYYMMDD')
+							</otherwise>
+						</choose>
+						<if test="clntPjt != null and !clntPjt.equals('')">
+						AND    A.CLNT_PJT LIKE '%' || #{clntPjt} || '%'
+						</if>
+						<if test="ordrsDiv != null and !ordrsDiv.equals('')">
+						AND    A.ORDRS_DIV = #{ordrsDiv}
+						</if>
+						<if test="mngNm != null and !mngNm.equals('')">
+						AND    U.NAME LIKE '%' || #{mngNm} || '%'
+						</if>
+						ORDER BY A.CO_CD, A.ORDRS_CLNT_CD, A.ORDRS_NO DESC, P.CLMN_PLAN_SEQ, B.CLMN_NO
+				       ) AS X
+				WHERE  1 = 1
+				<if test="clmnYn != null and !clmnYn.equals('')">
+				AND    X.CLMN_YN = #{clmnYn}
+				</if>
+				<if test="batchYn != null and !batchYn.equals('')">
+				AND    X.BATCH_YN = #{batchYn}
+				</if>
+		       ) AS A
+		WHERE  1 = 1
+		AND    A.RN BETWEEN TO_NUMBER(#{firstIndex}) AND TO_NUMBER(#{lastIndex})
+	</select>
+
+	<!-- 팝업 일괄등록 대상 조회: 상태별 누락단계 자동 판별 (BILL_CLMN / ALL_3 / CLMN_ONLY) -->
+	<select id="select_insert_target_modal" parameterType="Map" resultType="camelMap">
+		WITH BASE_PLAN AS (
+			SELECT A.FILE_TRGT_KEY                                   AS ORDRS_FILE_TRGT_KEY
+			     , A.CO_CD                                           AS CO_CD
+			     , R.CODE_NM                                         AS CO_NM
+			     , A.ORDRS_CLNT_CD                                   AS ORDRS_CLNT_CD
+			     , S.CLNT_NM                                         AS ORDRS_CLNT_NM
+			     , NVL(A.VAT_CD, S.SELL_VAT_CD)                      AS VAT_CD
+			     , NVL(A.VAT_CD, S.SELL_VAT_CD)                      AS SELL_VAT_CD
+			     , NVL(R5.CODE_NM, '')                               AS VAT_NM
+			     , NVL(TO_NUMBER(R5.CODE_RPRC), 0)                   AS SELL_VAT_VAL
+			     , A.CLNT_PJT                                        AS CLNT_PJT
+			     , R4.CODE_NM                                        AS CLNT_PJT_NM
+			     , A.ORDRS_NO                                        AS ORDRS_NO
+			     , TO_CHAR(A.ORDRS_DT, 'YYYY-MM-DD')                 AS ORDRS_DT
+			     , A.ORDRS_DIV                                       AS ORDRS_DIV
+			     , R1.CODE_NM                                        AS ORDRS_DIV_NM
+			     , A.CTRT_NM                                         AS CTRT_NM
+			     , A.CURR_CD                                         AS CURR_CD
+			     , R2.CODE_NM                                        AS CURR_NM
+			     , NVL(A.EXRATE, 1)                                  AS EXRATE
+			     , NVL(A.ORDRS_AMT, 0)                               AS ORDRS_AMT
+			     , P.CLMN_PLAN_SEQ                                   AS CLMN_PLAN_SEQ
+			     , P.CLMN_PLAN_DIV                                   AS CLMN_PLAN_DIV
+			     , R3.CODE_NM                                        AS CLMN_PLAN_DIV_NM
+			     , P.CLMN_DIV_SEQ                                    AS CLMN_DIV_SEQ
+			     , TO_CHAR(NVL(P.CLMN_DIV_SEQ, 1)) || '차'           AS CLMN_DIV_SEQ_NM
+			     , NVL(P.CLMN_RATE, 0)                               AS CLMN_RATE
+			     , TO_CHAR(NVL(P.CLMN_RATE, 0)) || ' %'              AS CLMN_RATE_NM
+			     , NVL(P.CLMN_AMT, 0)                                AS PLAN_CLMN_AMT
+			     , ROUND(NVL(P.CLMN_AMT, 0) * NVL(TO_NUMBER(R5.CODE_RPRC), 0) / 100, CASE WHEN A.CURR_CD = 'CURR01' THEN 0 ELSE 2 END) AS PLAN_CLMN_VAT
+			     , TO_CHAR(P.BILL_PBLS_DT, 'YYYY-MM-DD')             AS BILL_PBLS_DT
+			     , TO_CHAR(P.CLMN_DT, 'YYYY-MM-DD')                  AS CLMN_DT
+			     , NVL(CS.SELL_DCSN_DTL_AMT, 0)                      AS BEF_CONF_AMT
+			     , NVL(BS.SELL_BILL_DTL_AMT, 0)                      AS BEF_BILL_AMT
+			     , NVL(SS.CLMN_DTL_AMT, 0)                           AS BEF_CLMN_AMT
+			     , NVL(SS.CLMN_DTL_VAT, 0)                           AS BEF_CLMN_VAT
+			     , NVL(SS.CLMN_DTL_TOT, 0)                           AS BEF_CLMN_TOT
+			     , NVL(P.CLMN_AMT, 0) - NVL(CS.SELL_DCSN_DTL_AMT, 0) AS MI_CONF_AMT
+			     , NVL(P.CLMN_AMT, 0) - NVL(BS.SELL_BILL_DTL_AMT, 0) AS MI_BILL_AMT
+			     , NVL(P.CLMN_AMT, 0) - NVL(SS.CLMN_DTL_AMT, 0)      AS MI_CLMN_AMT
+			     , ROUND(NVL(P.CLMN_AMT, 0) * NVL(TO_NUMBER(R5.CODE_RPRC), 0) / 100, CASE WHEN A.CURR_CD = 'CURR01' THEN 0 ELSE 2 END) - NVL(SS.CLMN_DTL_VAT, 0) AS MI_CLMN_VAT
+			FROM   TB_CR02M01 AS A
+			       INNER JOIN TB_CR02D01 AS P ON P.CO_CD    = A.CO_CD
+			                                 AND P.ORDRS_NO = A.ORDRS_NO
+			       LEFT OUTER JOIN (
+			                        SELECT CM.CO_CD
+			                             , CD.ORDRS_NO
+			                             , CD.CLMN_PLAN_SEQ
+			                             , SUM(NVL(CD.SELL_DCSN_DTL_AMT, 0)) AS SELL_DCSN_DTL_AMT
+			                        FROM   TB_CR03M01 AS CM
+			                               INNER JOIN TB_CR03D01 AS CD ON CD.CO_CD        = CM.CO_CD
+			                                                          AND CD.SELL_DCSN_NO = CM.SELL_DCSN_NO
+			                        WHERE  CM.CO_CD = #{coCd}
+			                        GROUP BY CM.CO_CD, CD.ORDRS_NO, CD.CLMN_PLAN_SEQ
+			                       ) AS CS ON CS.CO_CD         = P.CO_CD
+			                              AND CS.ORDRS_NO      = P.ORDRS_NO
+			                              AND CS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+			       LEFT OUTER JOIN (
+			                        SELECT BM.CO_CD
+			                             , BD.ORDRS_NO
+			                             , BD.CLMN_PLAN_SEQ
+			                             , SUM(NVL(BD.SELL_BILL_DTL_AMT, 0)) AS SELL_BILL_DTL_AMT
+			                        FROM   TB_CR04M01 AS BM
+			                               INNER JOIN TB_CR04D01 AS BD ON BD.CO_CD        = BM.CO_CD
+			                                                          AND BD.SELL_BILL_NO = BM.SELL_BILL_NO
+			                        WHERE  BM.CO_CD = #{coCd}
+			                        GROUP BY BM.CO_CD, BD.ORDRS_NO, BD.CLMN_PLAN_SEQ
+			                       ) AS BS ON BS.CO_CD         = P.CO_CD
+			                              AND BS.ORDRS_NO      = P.ORDRS_NO
+			                              AND BS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+			       LEFT OUTER JOIN (
+			                        SELECT SM.CO_CD
+			                             , SD.ORDRS_NO
+			                             , SD.CLMN_PLAN_SEQ
+			                             , SUM(NVL(SD.CLMN_DTL_AMT, 0)) AS CLMN_DTL_AMT
+			                             , SUM(NVL(SD.CLMN_DTL_VAT, 0)) AS CLMN_DTL_VAT
+			                             , SUM(NVL(SD.CLMN_DTL_TOT, 0)) AS CLMN_DTL_TOT
+			                        FROM   TB_CR05M01 AS SM
+			                               INNER JOIN TB_CR05D01 AS SD ON SD.CO_CD   = SM.CO_CD
+			                                                          AND SD.CLMN_NO = SM.CLMN_NO
+			                        WHERE  SM.CO_CD = #{coCd}
+			                        GROUP BY SM.CO_CD, SD.ORDRS_NO, SD.CLMN_PLAN_SEQ
+			                       ) AS SS ON SS.CO_CD         = P.CO_CD
+			                              AND SS.ORDRS_NO      = P.ORDRS_NO
+			                              AND SS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+			       LEFT OUTER JOIN TB_CM05M01 AS R  ON R.CODE_ID  = A.CO_CD
+			       LEFT OUTER JOIN TB_CM05M01 AS R1 ON R1.CODE_ID = A.ORDRS_DIV
+			       LEFT OUTER JOIN TB_CM05M01 AS R2 ON R2.CODE_ID = A.CURR_CD
+			       LEFT OUTER JOIN TB_CM05M01 AS R3 ON R3.CODE_ID = P.CLMN_PLAN_DIV
+			       LEFT OUTER JOIN TB_CM05M01 AS R4 ON R4.CODE_ID = A.CLNT_PJT
+			       LEFT OUTER JOIN TB_BM02M01 AS S  ON S.CLNT_CD  = A.ORDRS_CLNT_CD
+			       LEFT OUTER JOIN TB_CM05M01 AS R5 ON R5.CODE_KIND = 'VAT'
+			                                       AND R5.USE_YN    = 'Y'
+			                                       AND R5.CODE_ID   = NVL(A.VAT_CD, S.SELL_VAT_CD)
+			WHERE  A.CO_CD         = #{coCd}
+			AND    A.ORDRS_CLNT_CD = #{ordrsClntCd}
+			AND    A.CURR_CD       = #{currCd}
+			AND    NVL(A.ORDRS_AMT, 0) != 0
+			AND    NVL(P.CLMN_AMT, 0) - NVL(SS.CLMN_DTL_AMT, 0) &gt; 0
+		)
+		SELECT T.*
+		     , ROWNUM AS RN
+		FROM   (
+				-- Part 1: 이미 매출확정됐으나 계산서 미발행 건 -> 계산서 + 수금 자동 보완
+				SELECT B.ORDRS_FILE_TRGT_KEY
+				     , B.CO_CD
+				     , B.CO_NM
+				     , B.ORDRS_CLNT_CD
+				     , B.ORDRS_CLNT_NM
+				     , B.VAT_CD
+				     , B.SELL_VAT_CD
+				     , B.VAT_NM
+				     , B.SELL_VAT_VAL
+				     , B.CLNT_PJT
+				     , B.CLNT_PJT_NM
+				     , B.ORDRS_NO
+				     , B.ORDRS_DT
+				     , B.ORDRS_DIV
+				     , B.ORDRS_DIV_NM
+				     , B.CTRT_NM
+				     , B.CURR_CD
+				     , B.CURR_NM
+				     , B.EXRATE
+				     , B.ORDRS_AMT
+				     , B.CLMN_PLAN_SEQ
+				     , B.CLMN_PLAN_DIV
+				     , B.CLMN_PLAN_DIV_NM
+				     , B.CLMN_DIV_SEQ
+				     , B.CLMN_DIV_SEQ_NM
+				     , B.CLMN_RATE
+				     , B.CLMN_RATE_NM
+				     , B.PLAN_CLMN_AMT
+				     , B.PLAN_CLMN_VAT
+				     , B.PLAN_CLMN_AMT + B.PLAN_CLMN_VAT AS PLAN_CLMN_TOT
+				     , B.BILL_PBLS_DT
+				     , B.CLMN_DT
+				     , B.BEF_CONF_AMT
+				     , B.BEF_BILL_AMT
+				     , B.BEF_CLMN_AMT
+				     , B.BEF_CLMN_VAT
+				     , B.BEF_CLMN_TOT
+				     , B.MI_CONF_AMT
+				     , B.MI_BILL_AMT
+				     , B.MI_CLMN_AMT
+				     , B.MI_CLMN_VAT
+				     , B.MI_CLMN_AMT + B.MI_CLMN_VAT     AS MI_CLMN_TOT
+				     , 'BILL_CLMN'                       AS PROC_TYPE
+				     , '계산서+수금'                       AS PROC_TYPE_NM
+				     , 1                                 AS PROC_SORT
+				     , CD.SELL_DCSN_NO                   AS SELL_DCSN_NO
+				     , TO_CHAR(CM.SELL_DCSN_DT, 'YYYY-MM-DD') AS SELL_DCSN_DT
+				     , NVL(CD.SELL_DCSN_DTL_AMT, 0)      AS SELL_DCSN_DTL_AMT
+				     , LEAST(NVL(CD.SELL_DCSN_DTL_AMT, 0), B.MI_CLMN_AMT) AS AVAIL_AMT
+				     , 'N'                               AS CHK
+				     , 0                                 AS INPUT_CLMN_DTL_AMT
+				     , 0                                 AS INPUT_CLMN_DTL_VAT
+				     , 0                                 AS INPUT_CLMN_DTL_TOT
+				     , 'I'                               AS DATA_CHK
+				FROM   BASE_PLAN AS B
+				       INNER JOIN TB_CR03D01 AS CD ON CD.CO_CD         = B.CO_CD
+				                                  AND CD.ORDRS_NO      = B.ORDRS_NO
+				                                  AND CD.CLMN_PLAN_SEQ = B.CLMN_PLAN_SEQ
+				                                  AND CD.SELL_BILL_NO IS NULL
+				       INNER JOIN TB_CR03M01 AS CM ON CM.CO_CD        = CD.CO_CD
+				                                  AND CM.SELL_DCSN_NO = CD.SELL_DCSN_NO
+				WHERE  NVL(CD.SELL_DCSN_DTL_AMT, 0) &gt; 0
+
+				UNION ALL
+
+				-- Part 2: 미확정 잔액 -> 매출확정 + 계산서 + 수금 3단계 일괄 실행
+				SELECT B.ORDRS_FILE_TRGT_KEY
+				     , B.CO_CD
+				     , B.CO_NM
+				     , B.ORDRS_CLNT_CD
+				     , B.ORDRS_CLNT_NM
+				     , B.VAT_CD
+				     , B.SELL_VAT_CD
+				     , B.VAT_NM
+				     , B.SELL_VAT_VAL
+				     , B.CLNT_PJT
+				     , B.CLNT_PJT_NM
+				     , B.ORDRS_NO
+				     , B.ORDRS_DT
+				     , B.ORDRS_DIV
+				     , B.ORDRS_DIV_NM
+				     , B.CTRT_NM
+				     , B.CURR_CD
+				     , B.CURR_NM
+				     , B.EXRATE
+				     , B.ORDRS_AMT
+				     , B.CLMN_PLAN_SEQ
+				     , B.CLMN_PLAN_DIV
+				     , B.CLMN_PLAN_DIV_NM
+				     , B.CLMN_DIV_SEQ
+				     , B.CLMN_DIV_SEQ_NM
+				     , B.CLMN_RATE
+				     , B.CLMN_RATE_NM
+				     , B.PLAN_CLMN_AMT
+				     , B.PLAN_CLMN_VAT
+				     , B.PLAN_CLMN_AMT + B.PLAN_CLMN_VAT AS PLAN_CLMN_TOT
+				     , B.BILL_PBLS_DT
+				     , B.CLMN_DT
+				     , B.BEF_CONF_AMT
+				     , B.BEF_BILL_AMT
+				     , B.BEF_CLMN_AMT
+				     , B.BEF_CLMN_VAT
+				     , B.BEF_CLMN_TOT
+				     , B.MI_CONF_AMT
+				     , B.MI_BILL_AMT
+				     , B.MI_CLMN_AMT
+				     , B.MI_CLMN_VAT
+				     , B.MI_CLMN_AMT + B.MI_CLMN_VAT     AS MI_CLMN_TOT
+				     , 'ALL_3'                           AS PROC_TYPE
+				     , '확정+계산서+수금'                  AS PROC_TYPE_NM
+				     , 2                                 AS PROC_SORT
+				     , ''                                AS SELL_DCSN_NO
+				     , ''                                AS SELL_DCSN_DT
+				     , 0                                 AS SELL_DCSN_DTL_AMT
+				     , LEAST(B.MI_CONF_AMT, B.MI_CLMN_AMT) AS AVAIL_AMT
+				     , 'N'                               AS CHK
+				     , 0                                 AS INPUT_CLMN_DTL_AMT
+				     , 0                                 AS INPUT_CLMN_DTL_VAT
+				     , 0                                 AS INPUT_CLMN_DTL_TOT
+				     , 'I'                               AS DATA_CHK
+				FROM   BASE_PLAN AS B
+				WHERE  B.MI_CONF_AMT &gt; 0
+
+				UNION ALL
+
+				-- Part 3: 이미 계산서 발행 완료·미수금 잔액 -> 수금만 보완 실행
+				SELECT B.ORDRS_FILE_TRGT_KEY
+				     , B.CO_CD
+				     , B.CO_NM
+				     , B.ORDRS_CLNT_CD
+				     , B.ORDRS_CLNT_NM
+				     , B.VAT_CD
+				     , B.SELL_VAT_CD
+				     , B.VAT_NM
+				     , B.SELL_VAT_VAL
+				     , B.CLNT_PJT
+				     , B.CLNT_PJT_NM
+				     , B.ORDRS_NO
+				     , B.ORDRS_DT
+				     , B.ORDRS_DIV
+				     , B.ORDRS_DIV_NM
+				     , B.CTRT_NM
+				     , B.CURR_CD
+				     , B.CURR_NM
+				     , B.EXRATE
+				     , B.ORDRS_AMT
+				     , B.CLMN_PLAN_SEQ
+				     , B.CLMN_PLAN_DIV
+				     , B.CLMN_PLAN_DIV_NM
+				     , B.CLMN_DIV_SEQ
+				     , B.CLMN_DIV_SEQ_NM
+				     , B.CLMN_RATE
+				     , B.CLMN_RATE_NM
+				     , B.PLAN_CLMN_AMT
+				     , B.PLAN_CLMN_VAT
+				     , B.PLAN_CLMN_AMT + B.PLAN_CLMN_VAT AS PLAN_CLMN_TOT
+				     , B.BILL_PBLS_DT
+				     , B.CLMN_DT
+				     , B.BEF_CONF_AMT
+				     , B.BEF_BILL_AMT
+				     , B.BEF_CLMN_AMT
+				     , B.BEF_CLMN_VAT
+				     , B.BEF_CLMN_TOT
+				     , B.MI_CONF_AMT
+				     , B.MI_BILL_AMT
+				     , B.MI_CLMN_AMT
+				     , B.MI_CLMN_VAT
+				     , B.MI_CLMN_AMT + B.MI_CLMN_VAT     AS MI_CLMN_TOT
+				     , 'CLMN_ONLY'                       AS PROC_TYPE
+				     , '수금만'                           AS PROC_TYPE_NM
+				     , 3                                 AS PROC_SORT
+				     , ''                                AS SELL_DCSN_NO
+				     , ''                                AS SELL_DCSN_DT
+				     , 0                                 AS SELL_DCSN_DTL_AMT
+				     , LEAST(B.BEF_BILL_AMT - B.BEF_CLMN_AMT, B.MI_CLMN_AMT) AS AVAIL_AMT
+				     , 'N'                               AS CHK
+				     , 0                                 AS INPUT_CLMN_DTL_AMT
+				     , 0                                 AS INPUT_CLMN_DTL_VAT
+				     , 0                                 AS INPUT_CLMN_DTL_TOT
+				     , 'I'                               AS DATA_CHK
+				FROM   BASE_PLAN AS B
+				WHERE  (B.BEF_BILL_AMT - B.BEF_CLMN_AMT) &gt; 0
+		       ) AS T
+		ORDER BY T.ORDRS_NO, T.CLMN_PLAN_SEQ, T.PROC_SORT, T.SELL_DCSN_NO
+	</select>
+
+	<!-- 수정/상세 마스터 조회 (수금 + 일괄연결 계산서/매출확정 마스터 통합) -->
+	<select id="select_cr06_Info" parameterType="Map" resultType="camelMap">
+		SELECT A.FILE_TRGT_KEY
+		     , A.CO_CD
+		     , A.CLMN_NO
+		     , A.ORDRS_CLNT_CD
+		     , S.CLNT_NM                                     AS ORDRS_CLNT_NM
+		     , TO_CHAR(A.CLMN_DT, 'YYYY-MM-DD')              AS CLMN_DT
+		     , A.CURR_CD
+		     , A.EXRATE
+		     , A.PMNTMTD_CD
+		     , A.BKAC_CD
+		     , NVL(B.CLMN_DTL_AMT, 0)                        AS CLMN_AMT
+		     , NVL(B.CLMN_DTL_VAT, 0)                        AS CLMN_VAT
+		     , NVL(B.CLMN_DTL_TOT, 0)                        AS CLMN_TOT
+		     , A.CLMN_RMK
+		     , CASE WHEN TRIM(A.ETC_FIELD1) = 'CR06' AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		            THEN SUBSTR(A.ETC_FIELD3, 1, INSTR(A.ETC_FIELD3, '|') - 1)
+		       END AS BATCH_SELL_DCSN_NO
+		     , CASE WHEN TRIM(A.ETC_FIELD1) = 'CR06' AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		            THEN SUBSTR(A.ETC_FIELD3, INSTR(A.ETC_FIELD3, '|') + 1)
+		       END AS BATCH_SELL_BILL_NO
+		     , TRIM(A.ETC_FIELD1)                            AS BATCH_TAG
+		     , CASE WHEN TRIM(A.ETC_FIELD1) = 'CR06' THEN 'Y' ELSE 'N' END AS BATCH_YN
+		     , C3.SELL_DCSN_NO                               AS SELL_DCSN_NO
+		     , TO_CHAR(C3.SELL_DCSN_DT, 'YYYY-MM-DD')        AS SELL_DCSN_DT
+		     , NVL(C3.SELL_DCSN_AMT, 0)                      AS SELL_DCSN_AMT
+		     , C3.SELL_DCSN_RMK                              AS SELL_DCSN_RMK
+		     , C4.SELL_BILL_NO                               AS SELL_BILL_NO
+		     , TO_CHAR(C4.SELL_BILL_DT, 'YYYY-MM-DD')        AS SELL_BILL_DT
+		     , NVL(C4.SELL_BILL_AMT, 0)                      AS SELL_BILL_AMT
+		     , NVL(C4.SELL_BILL_VAT, 0)                      AS SELL_BILL_VAT
+		     , NVL(C4.SELL_BILL_AMT, 0) + NVL(C4.SELL_BILL_VAT, 0) AS PRINT_SUM_AMT
+		     , C4.UDT_RESN
+		     , C4.SELL_BILL_RMK1
+		     , C4.SELL_BILL_RMK2
+		     , C4.SELL_BILL_RMK3
+		     , C4.SELL_BILL_GOODS
+		     , C4.SELL_BILL_SPEC
+		     , C4.SELL_BILL_QTY
+		     , C4.SELL_BILL_PRC
+		     , C4.SELL_BILL_RMK
+		     , U1.NAME                                       AS CREAT_ID_NM
+		     , TO_CHAR(A.CREAT_DTTM, 'YYYY-MM-DD')           AS CREAT_DTTM
+		     , U2.NAME                                       AS UDT_ID_NM
+		     , TO_CHAR(A.UDT_DTTM, 'YYYY-MM-DD')             AS UDT_DTTM
+		FROM   TB_CR05M01 AS A
+		       LEFT OUTER JOIN (
+		                        SELECT CO_CD
+		                             , CLMN_NO
+		                             , SUM(NVL(CLMN_DTL_AMT, 0)) AS CLMN_DTL_AMT
+		                             , SUM(NVL(CLMN_DTL_VAT, 0)) AS CLMN_DTL_VAT
+		                             , SUM(NVL(CLMN_DTL_TOT, 0)) AS CLMN_DTL_TOT
+		                        FROM   TB_CR05D01
+		                        GROUP BY CO_CD, CLMN_NO
+		                       ) AS B ON B.CO_CD   = A.CO_CD
+		                             AND B.CLMN_NO = A.CLMN_NO
+		       LEFT OUTER JOIN TB_CR03M01 AS C3 ON C3.CO_CD        = A.CO_CD
+		                                       AND TRIM(A.ETC_FIELD1) = 'CR06'
+		                                       AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		                                       AND C3.SELL_DCSN_NO = SUBSTR(A.ETC_FIELD3, 1, INSTR(A.ETC_FIELD3, '|') - 1)
+		       LEFT OUTER JOIN TB_CR04M01 AS C4 ON C4.CO_CD        = A.CO_CD
+		                                       AND TRIM(A.ETC_FIELD1) = 'CR06'
+		                                       AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		                                       AND C4.SELL_BILL_NO = SUBSTR(A.ETC_FIELD3, INSTR(A.ETC_FIELD3, '|') + 1)
+		       LEFT OUTER JOIN TB_BM02M01 AS S  ON S.CLNT_CD = A.ORDRS_CLNT_CD
+		       LEFT OUTER JOIN TB_CM06M01 AS U1 ON U1.ID     = A.CREAT_ID
+		       LEFT OUTER JOIN TB_CM06M01 AS U2 ON U2.ID     = A.UDT_ID
+		WHERE  A.FILE_TRGT_KEY = #{fileTrgtKey}
+	</select>
+
+	<!-- 수정/상세 그리드 조회 -->
+	<select id="select_cr06_Info_Dtl" parameterType="Map" resultType="camelMap">
+		SELECT B.FILE_TRGT_KEY
+		     , A.CO_CD
+		     , A.CLMN_NO
+		     , O.CLNT_PJT
+		     , R4.CODE_NM                                    AS CLNT_PJT_NM
+		     , A.ORDRS_NO
+		     , TO_CHAR(O.ORDRS_DT, 'YYYY-MM-DD')             AS ORDRS_DT
+		     , O.ORDRS_DIV
+		     , R1.CODE_NM                                    AS ORDRS_DIV_NM
+		     , O.CTRT_NM
+		     , O.CURR_CD
+		     , R2.CODE_NM                                    AS CURR_NM
+		     , NVL(O.EXRATE, 1)                              AS EXRATE
+		     , NVL(O.ORDRS_AMT, 0)                           AS ORDRS_AMT
+		     , A.CLMN_PLAN_SEQ
+		     , P.CLMN_PLAN_DIV
+		     , R3.CODE_NM                                    AS CLMN_PLAN_DIV_NM
+		     , P.CLMN_DIV_SEQ
+		     , TO_CHAR(NVL(P.CLMN_DIV_SEQ, 1)) || '차'       AS CLMN_DIV_SEQ_NM
+		     , NVL(P.CLMN_RATE, 0)                           AS CLMN_RATE
+		     , TO_CHAR(NVL(P.CLMN_RATE, 0)) || ' %'          AS CLMN_RATE_NM
+		     , NVL(P.CLMN_AMT, 0)                            AS PLAN_CLMN_AMT
+		     , TO_CHAR(P.BILL_PBLS_DT, 'YYYY-MM-DD')         AS BILL_PBLS_DT
+		     , TO_CHAR(P.CLMN_DT, 'YYYY-MM-DD')              AS CLMN_DT
+		     , NVL(O.VAT_CD, S.SELL_VAT_CD)                  AS VAT_CD
+		     , NVL(O.VAT_CD, S.SELL_VAT_CD)                  AS SELL_VAT_CD
+		     , NVL(R5.CODE_NM, '')                           AS VAT_NM
+		     , NVL(TO_NUMBER(R5.CODE_RPRC), 0)               AS SELL_VAT_VAL
+		     , NVL(A.CLMN_DTL_AMT, 0)                        AS CLMN_DTL_AMT
+		     , NVL(A.CLMN_DTL_VAT, 0)                        AS CLMN_DTL_VAT
+		     , NVL(A.CLMN_DTL_TOT, 0)                        AS CLMN_DTL_TOT
+		     , NVL(A.CLMN_DTL_AMT, 0)                        AS INPUT_CLMN_DTL_AMT
+		     , NVL(A.CLMN_DTL_VAT, 0)                        AS INPUT_CLMN_DTL_VAT
+		     , NVL(A.CLMN_DTL_TOT, 0)                        AS INPUT_CLMN_DTL_TOT
+		     , CASE WHEN TRIM(B.ETC_FIELD1) = 'CR06' AND INSTR(B.ETC_FIELD3, '|') &gt; 0 AND SUBSTR(B.ETC_FIELD3, 1, INSTR(B.ETC_FIELD3, '|') - 1) IS NOT NULL THEN '확정+계산서+수금'
+		            WHEN TRIM(B.ETC_FIELD1) = 'CR06' AND INSTR(B.ETC_FIELD3, '|') &gt; 0 AND SUBSTR(B.ETC_FIELD3, INSTR(B.ETC_FIELD3, '|') + 1) IS NOT NULL THEN '계산서+수금'
+		            ELSE '수금'
+		       END AS PROC_TYPE_NM
+		     , CASE WHEN TRIM(B.ETC_FIELD1) = 'CR06' AND INSTR(B.ETC_FIELD3, '|') &gt; 0
+		            THEN SUBSTR(B.ETC_FIELD3, 1, INSTR(B.ETC_FIELD3, '|') - 1)
+		       END AS SELL_DCSN_NO
+		     , 'U'                                           AS DATA_CHK
+		FROM   TB_CR05D01 AS A
+		       INNER JOIN TB_CR05M01 AS B ON B.CO_CD   = A.CO_CD
+		                                 AND B.CLMN_NO = A.CLMN_NO
+		       LEFT OUTER JOIN TB_CR02M01 AS O  ON O.CO_CD    = A.CO_CD
+		                                       AND O.ORDRS_NO = A.ORDRS_NO
+		       LEFT OUTER JOIN TB_CR02D01 AS P  ON P.CO_CD         = A.CO_CD
+		                                       AND P.ORDRS_NO      = A.ORDRS_NO
+		                                       AND P.CLMN_PLAN_SEQ = A.CLMN_PLAN_SEQ
+		       LEFT OUTER JOIN TB_CM05M01 AS R1 ON R1.CODE_ID = O.ORDRS_DIV
+		       LEFT OUTER JOIN TB_CM05M01 AS R2 ON R2.CODE_ID = O.CURR_CD
+		       LEFT OUTER JOIN TB_CM05M01 AS R3 ON R3.CODE_ID = P.CLMN_PLAN_DIV
+		       LEFT OUTER JOIN TB_CM05M01 AS R4 ON R4.CODE_ID = O.CLNT_PJT
+		       LEFT OUTER JOIN TB_BM02M01 AS S  ON S.CLNT_CD  = O.ORDRS_CLNT_CD
+		       LEFT OUTER JOIN TB_CM05M01 AS R5 ON R5.CODE_KIND = 'VAT'
+		                                       AND R5.USE_YN    = 'Y'
+		                                       AND R5.CODE_ID   = NVL(O.VAT_CD, S.SELL_VAT_CD)
+		WHERE  A.CO_CD   = #{coCd}
+		AND    A.CLMN_NO = #{clmnNo}
+		ORDER BY A.ORDRS_NO, A.CLMN_PLAN_SEQ
+	</select>
+
+	<!-- 계좌번호 조회 -->
+	<select id="selectBkacCd" parameterType="Map" resultType="camelMap">
+		SELECT CODE_ID                    AS CODE_ID
+		     , CODE_NM || ' ' || CODE_DESC AS CODE_NM
+		FROM   TB_CM05M01
+		WHERE  CODE_KIND = 'BKAC'
+		AND    USE_YN    = 'Y'
+		ORDER BY SORT_NO, CODE_ID
+	</select>
+
+	<!-- Final Pre-Check: 월마감 조회 (TB_SD07M01 매출마감 기준) -->
+	<select id="select_month_close_chk" parameterType="Map" resultType="camelMap">
+		SELECT A.*
+		FROM   (
+				SELECT TO_CHAR(A.SELL_CLOSE_DT, 'YYYY-MM-DD') AS SELL_CLOSE_DT
+				     , CASE WHEN TO_CHAR(A.SELL_CLOSE_DT, 'YYYYMMDD') &gt;= #{chkValue} THEN 'Y' ELSE 'N' END AS SELL_CLOSE_YN
+				FROM   TB_SD07M01 AS A
+				WHERE  A.CO_CD  = #{coCd}
+				AND    A.USE_YN = 'Y'
+				ORDER BY A.CLOSE_YM DESC
+		       ) AS A
+		WHERE  ROWNUM = 1
+	</select>
+
+	<!-- Final Pre-Check: 수금계획 실시간 상태·잔액 조회 -->
+	<select id="select_plan_realtime_status" parameterType="Map" resultType="camelMap">
+		SELECT A.CO_CD
+		     , A.ORDRS_NO
+		     , P.CLMN_PLAN_SEQ
+		     , A.ORDRS_CLNT_CD
+		     , A.CLNT_PJT
+		     , A.CURR_CD
+		     , NVL(A.EXRATE, 1)                                  AS EXRATE
+		     , NVL(A.VAT_CD, S.SELL_VAT_CD)                      AS VAT_CD
+		     , NVL(TO_NUMBER(R5.CODE_RPRC), 0)                   AS VAT_RATE
+		     , NVL(P.CLMN_AMT, 0)                                AS CLMN_AMT
+		     , NVL(CS.SELL_DCSN_DTL_AMT, 0)                      AS BEF_CONF_AMT
+		     , NVL(BS.SELL_BILL_DTL_AMT, 0)                      AS BEF_BILL_AMT
+		     , NVL(SS.CLMN_DTL_AMT, 0)                           AS BEF_CLMN_AMT
+		     , NVL(SS.CLMN_DTL_VAT, 0)                           AS BEF_CLMN_VAT
+		     , NVL(P.CLMN_AMT, 0) - NVL(CS.SELL_DCSN_DTL_AMT, 0) AS MI_CONF_AMT
+		     , NVL(P.CLMN_AMT, 0) - NVL(BS.SELL_BILL_DTL_AMT, 0) AS MI_BILL_AMT
+		     , NVL(P.CLMN_AMT, 0) - NVL(SS.CLMN_DTL_AMT, 0)      AS MI_CLMN_AMT
+		     , ROUND(NVL(P.CLMN_AMT, 0) * NVL(TO_NUMBER(R5.CODE_RPRC), 0) / 100, CASE WHEN A.CURR_CD = 'CURR01' THEN 0 ELSE 2 END) - NVL(SS.CLMN_DTL_VAT, 0) AS MI_CLMN_VAT
+		FROM   TB_CR02M01 AS A
+		       INNER JOIN TB_CR02D01 AS P ON P.CO_CD    = A.CO_CD
+		                                 AND P.ORDRS_NO = A.ORDRS_NO
+		       LEFT OUTER JOIN (
+		                        SELECT CO_CD, ORDRS_NO, CLMN_PLAN_SEQ
+		                             , SUM(NVL(SELL_DCSN_DTL_AMT, 0)) AS SELL_DCSN_DTL_AMT
+		                        FROM   TB_CR03D01
+		                        WHERE  CO_CD         = #{coCd}
+		                        AND    ORDRS_NO      = #{ordrsNo}
+		                        AND    CLMN_PLAN_SEQ = #{clmnPlanSeq}
+		                        GROUP BY CO_CD, ORDRS_NO, CLMN_PLAN_SEQ
+		                       ) AS CS ON CS.CO_CD         = P.CO_CD
+		                              AND CS.ORDRS_NO      = P.ORDRS_NO
+		                              AND CS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+		       LEFT OUTER JOIN (
+		                        SELECT CO_CD, ORDRS_NO, CLMN_PLAN_SEQ
+		                             , SUM(NVL(SELL_BILL_DTL_AMT, 0)) AS SELL_BILL_DTL_AMT
+		                        FROM   TB_CR04D01
+		                        WHERE  CO_CD         = #{coCd}
+		                        AND    ORDRS_NO      = #{ordrsNo}
+		                        AND    CLMN_PLAN_SEQ = #{clmnPlanSeq}
+		                        GROUP BY CO_CD, ORDRS_NO, CLMN_PLAN_SEQ
+		                       ) AS BS ON BS.CO_CD         = P.CO_CD
+		                              AND BS.ORDRS_NO      = P.ORDRS_NO
+		                              AND BS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+		       LEFT OUTER JOIN (
+		                        SELECT CO_CD, ORDRS_NO, CLMN_PLAN_SEQ
+		                             , SUM(NVL(CLMN_DTL_AMT, 0)) AS CLMN_DTL_AMT
+		                             , SUM(NVL(CLMN_DTL_VAT, 0)) AS CLMN_DTL_VAT
+		                        FROM   TB_CR05D01
+		                        WHERE  CO_CD         = #{coCd}
+		                        AND    ORDRS_NO      = #{ordrsNo}
+		                        AND    CLMN_PLAN_SEQ = #{clmnPlanSeq}
+		                        GROUP BY CO_CD, ORDRS_NO, CLMN_PLAN_SEQ
+		                       ) AS SS ON SS.CO_CD         = P.CO_CD
+		                              AND SS.ORDRS_NO      = P.ORDRS_NO
+		                              AND SS.CLMN_PLAN_SEQ = P.CLMN_PLAN_SEQ
+		       LEFT OUTER JOIN TB_BM02M01 AS S  ON S.CLNT_CD    = A.ORDRS_CLNT_CD
+		       LEFT OUTER JOIN TB_CM05M01 AS R5 ON R5.CODE_KIND = 'VAT'
+		                                       AND R5.USE_YN    = 'Y'
+		                                       AND R5.CODE_ID   = NVL(A.VAT_CD, S.SELL_VAT_CD)
+		WHERE  A.CO_CD         = #{coCd}
+		AND    A.ORDRS_NO      = #{ordrsNo}
+		AND    P.CLMN_PLAN_SEQ = #{clmnPlanSeq}
+	</select>
+
+	<!-- Final Pre-Check: 기확정 상세 실시간 조회 -->
+	<select id="select_unbilled_dcsn_info" parameterType="Map" resultType="camelMap">
+		SELECT CO_CD
+		     , SELL_DCSN_NO
+		     , ORDRS_NO
+		     , CLMN_PLAN_SEQ
+		     , NVL(SELL_DCSN_DTL_AMT, 0) AS SELL_DCSN_DTL_AMT
+		     , SELL_BILL_NO
+		FROM   TB_CR03D01
+		WHERE  CO_CD         = #{coCd}
+		AND    SELL_DCSN_NO  = #{sellDcsnNo}
+		AND    ORDRS_NO      = #{ordrsNo}
+		AND    CLMN_PLAN_SEQ = #{clmnPlanSeq}
+	</select>
+
+	<!-- Final Pre-Check: 일괄세트 마스터 실시간 조회 -->
+	<select id="select_cr06_batch_info" parameterType="Map" resultType="camelMap">
+		SELECT A.FILE_TRGT_KEY
+		     , A.CO_CD
+		     , A.CLMN_NO
+		     , A.ORDRS_CLNT_CD
+		     , TO_CHAR(A.CLMN_DT, 'YYYYMMDD')       AS CLMN_DT_YMD
+		     , CASE WHEN TRIM(A.ETC_FIELD1) = 'CR06' AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		            THEN SUBSTR(A.ETC_FIELD3, 1, INSTR(A.ETC_FIELD3, '|') - 1)
+		       END AS BATCH_SELL_DCSN_NO
+		     , CASE WHEN TRIM(A.ETC_FIELD1) = 'CR06' AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		            THEN SUBSTR(A.ETC_FIELD3, INSTR(A.ETC_FIELD3, '|') + 1)
+		       END AS BATCH_SELL_BILL_NO
+		     , TRIM(A.ETC_FIELD1)                   AS BATCH_TAG
+		     , TO_CHAR(C3.SELL_DCSN_DT, 'YYYYMMDD') AS SELL_DCSN_DT_YMD
+		     , C3.ETC_FIELD3                        AS CONF_BATCH_CLMN_NO
+		     , TRIM(C3.ETC_FIELD1)                  AS CONF_BATCH_TAG
+		     , TO_CHAR(C4.SELL_BILL_DT, 'YYYYMMDD') AS SELL_BILL_DT_YMD
+		     , C4.ETC_FIELD3                        AS BILL_BATCH_CLMN_NO
+		     , TRIM(C4.ETC_FIELD1)                  AS BILL_BATCH_TAG
+		FROM   TB_CR05M01 AS A
+		       LEFT OUTER JOIN TB_CR03M01 AS C3 ON C3.CO_CD        = A.CO_CD
+		                                       AND TRIM(A.ETC_FIELD1) = 'CR06'
+		                                       AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		                                       AND C3.SELL_DCSN_NO = SUBSTR(A.ETC_FIELD3, 1, INSTR(A.ETC_FIELD3, '|') - 1)
+		       LEFT OUTER JOIN TB_CR04M01 AS C4 ON C4.CO_CD        = A.CO_CD
+		                                       AND TRIM(A.ETC_FIELD1) = 'CR06'
+		                                       AND INSTR(A.ETC_FIELD3, '|') &gt; 0
+		                                       AND C4.SELL_BILL_NO = SUBSTR(A.ETC_FIELD3, INSTR(A.ETC_FIELD3, '|') + 1)
+		WHERE  A.FILE_TRGT_KEY = #{fileTrgtKey}
+	</select>
+
+	<!-- Final Pre-Check: 매출확정 상세에 타 계산서 연결 건수 확인 -->
+	<select id="select_cr06_other_bill_cnt" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		FROM   TB_CR03D01
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_DCSN_NO = #{sellDcsnNo}
+		AND    SELL_BILL_NO IS NOT NULL
+		<if test="sellBillNo != null and !sellBillNo.equals('')">
+		AND    SELL_BILL_NO != #{sellBillNo}
+		</if>
+	</select>
+
+	<!-- 채번 - 매출확정(TB_CR03M01) -->
+	<select id="select_cr03_seq_next" parameterType="Map" resultType="int">
+		SELECT NVL(MAX(TO_NUMBER(FILE_TRGT_KEY)), 0) + 1
+		FROM   TB_CR03M01
+	</select>
+
+	<select id="select_cr03_next_no" parameterType="Map" resultType="java.lang.String">
+		SELECT CASE WHEN MAX(SELL_DCSN_NO) IS NULL THEN 'CONF' || SUBSTR(#{sellDcsnDt}, 3, 2) || '00001'
+		                                           ELSE 'CONF' || SUBSTR(#{sellDcsnDt}, 3, 2) || LPAD(TO_NUMBER(SUBSTR(MAX(SELL_DCSN_NO), -5)) + 1, 5, 0)
+		       END AS MNGM_NO
+		FROM   TB_CR03M01
+		WHERE  CO_CD = #{coCd}
+		AND    SELL_DCSN_NO LIKE 'CONF' || SUBSTR(#{sellDcsnDt}, 3, 2) || '%'
+	</select>
+
+	<!-- 채번 - 매출계산서(TB_CR04M01) -->
+	<select id="select_cr04_seq_next" parameterType="Map" resultType="int">
+		SELECT NVL(MAX(TO_NUMBER(FILE_TRGT_KEY)), 0) + 1
+		FROM   TB_CR04M01
+	</select>
+
+	<select id="select_cr04_next_no" parameterType="Map" resultType="java.lang.String">
+		SELECT CASE WHEN MAX(SELL_BILL_NO) IS NULL THEN 'BILL' || SUBSTR(#{sellBillDt}, 3, 2) || '00001'
+		                                           ELSE 'BILL' || SUBSTR(#{sellBillDt}, 3, 2) || LPAD(TO_NUMBER(SUBSTR(MAX(SELL_BILL_NO), -5)) + 1, 5, 0)
+		       END AS MNGM_NO
+		FROM   TB_CR04M01
+		WHERE  CO_CD = #{coCd}
+		AND    SELL_BILL_NO LIKE 'BILL' || SUBSTR(#{sellBillDt}, 3, 2) || '%'
+	</select>
+
+	<!-- 채번 - 수금(TB_CR05M01) -->
+	<select id="select_cr05_seq_next" parameterType="Map" resultType="int">
+		SELECT NVL(MAX(TO_NUMBER(FILE_TRGT_KEY)), 0) + 1
+		FROM   TB_CR05M01
+	</select>
+
+	<select id="select_cr05_next_no" parameterType="Map" resultType="java.lang.String">
+		SELECT CASE WHEN MAX(CLMN_NO) IS NULL THEN 'CLMN' || SUBSTR(#{clmnDt}, 3, 2) || '00001'
+		                                      ELSE 'CLMN' || SUBSTR(#{clmnDt}, 3, 2) || LPAD(TO_NUMBER(SUBSTR(MAX(CLMN_NO), -5)) + 1, 5, 0)
+		       END AS MNGM_NO
+		FROM   TB_CR05M01
+		WHERE  CO_CD = #{coCd}
+		AND    CLMN_NO LIKE 'CLMN' || SUBSTR(#{clmnDt}, 3, 2) || '%'
+	</select>
+
+	<!-- INSERT: 매출확정(TB_CR03M01 / TB_CR03D01) -->
+	<insert id="insert_cr03_master" parameterType="Map">
+		INSERT INTO TB_CR03M01
+		(
+			  FILE_TRGT_KEY
+			, CO_CD
+			, SELL_DCSN_NO
+			, ORDRS_CLNT_CD
+			, SELL_DCSN_DT
+			, CURR_CD
+			, EXRATE
+			, SELL_DCSN_AMT
+			, SELL_DCSN_RMK
+			, ETC_FIELD1
+			, ETC_FIELD2
+			, ETC_FIELD3
+			, CREAT_ID
+			, CREAT_PGM
+			, CREAT_DTTM
+		)
+		VALUES
+		(
+			  #{fileTrgtKey}
+			, #{coCd}
+			, #{sellDcsnNo}
+			, #{ordrsClntCd}
+			, #{sellDcsnDt}
+			, #{currCd}
+			, #{exrate, jdbcType=VARCHAR}
+			, #{sellDcsnAmt}
+			, #{sellDcsnRmk, jdbcType=VARCHAR}
+			, #{etcField1, jdbcType=VARCHAR}
+			, #{etcField2, jdbcType=NUMERIC}
+			, #{etcField3, jdbcType=VARCHAR}
+			, #{userId}
+			, #{pgmId}
+			, SYSDATE
+		)
+	</insert>
+
+	<insert id="insert_cr03_dtl" parameterType="Map">
+		INSERT INTO TB_CR03D01
+		(
+			  CO_CD
+			, SELL_DCSN_NO
+			, ORDRS_NO
+			, CLMN_PLAN_SEQ
+			, CURR_CD
+			, EXRATE
+			, SELL_DCSN_DTL_AMT
+			, SELL_DCSN_DTL_RMK
+			, ETC_FIELD1
+			, ETC_FIELD2
+			, ETC_FIELD3
+			, CREAT_ID
+			, CREAT_PGM
+			, CREAT_DTTM
+		)
+		VALUES
+		(
+			  #{coCd}
+			, #{sellDcsnNo}
+			, #{ordrsNo}
+			, #{clmnPlanSeq}
+			, #{currCd}
+			, #{exrate, jdbcType=VARCHAR}
+			, #{sellDcsnDtlAmt}
+			, #{sellDcsnDtlRmk, jdbcType=VARCHAR}
+			, #{etcField1, jdbcType=VARCHAR}
+			, #{etcField2, jdbcType=NUMERIC}
+			, #{etcField3, jdbcType=VARCHAR}
+			, #{userId}
+			, #{pgmId}
+			, SYSDATE
+		)
+	</insert>
+
+	<!-- INSERT: 매출계산서(TB_CR04M01 / TB_CR04D01) 및 TB_CR03D01.SELL_BILL_NO 역갱신 -->
+	<insert id="insert_cr04_master" parameterType="Map">
+		INSERT INTO TB_CR04M01
+		(
+			  FILE_TRGT_KEY
+			, CO_CD
+			, SELL_BILL_NO
+			, ORDRS_CLNT_CD
+			, SELL_BILL_DT
+			, CURR_CD
+			, EXRATE
+			, SELL_BILL_AMT
+			, SELL_BILL_VAT
+			, UDT_RESN
+			, SELL_BILL_RMK1
+			, SELL_BILL_RMK2
+			, SELL_BILL_RMK3
+			, SELL_BILL_GOODS
+			, SELL_BILL_SPEC
+			, SELL_BILL_QTY
+			, SELL_BILL_PRC
+			, SELL_BILL_RMK
+			, ETC_FIELD1
+			, ETC_FIELD2
+			, ETC_FIELD3
+			, CREAT_ID
+			, CREAT_PGM
+			, CREAT_DTTM
+		)
+		VALUES
+		(
+			  #{fileTrgtKey}
+			, #{coCd}
+			, #{sellBillNo}
+			, #{ordrsClntCd}
+			, #{sellBillDt}
+			, #{currCd}
+			, #{exrate, jdbcType=VARCHAR}
+			, #{sellBillAmt}
+			, #{sellBillVat}
+			, #{udtResn, jdbcType=VARCHAR}
+			, #{sellBillRmk1, jdbcType=VARCHAR}
+			, #{sellBillRmk2, jdbcType=VARCHAR}
+			, #{sellBillRmk3, jdbcType=VARCHAR}
+			, #{sellBillGoods, jdbcType=VARCHAR}
+			, #{sellBillSpec, jdbcType=VARCHAR}
+			, #{sellBillQty, jdbcType=VARCHAR}
+			, #{sellBillPrc, jdbcType=VARCHAR}
+			, #{sellBillRmk, jdbcType=VARCHAR}
+			, #{etcField1, jdbcType=VARCHAR}
+			, #{etcField2, jdbcType=NUMERIC}
+			, #{etcField3, jdbcType=VARCHAR}
+			, #{userId}
+			, #{pgmId}
+			, SYSDATE
+		)
+	</insert>
+
+	<insert id="insert_cr04_dtl" parameterType="Map">
+		INSERT INTO TB_CR04D01
+		(
+			  CO_CD
+			, SELL_BILL_NO
+			, SELL_DCSN_NO
+			, ORDRS_NO
+			, CLMN_PLAN_SEQ
+			, CURR_CD
+			, EXRATE
+			, SELL_BILL_DTL_AMT
+			, SELL_BILL_DTL_RMK
+			, ETC_FIELD1
+			, ETC_FIELD2
+			, ETC_FIELD3
+			, CREAT_ID
+			, CREAT_PGM
+			, CREAT_DTTM
+		)
+		VALUES
+		(
+			  #{coCd}
+			, #{sellBillNo}
+			, #{sellDcsnNo}
+			, #{ordrsNo}
+			, #{clmnPlanSeq}
+			, #{currCdM}
+			, #{exrateM, jdbcType=VARCHAR}
+			, #{sellBillDtlAmt}
+			, #{sellBillDtlRmk, jdbcType=VARCHAR}
+			, #{etcField1, jdbcType=VARCHAR}
+			, #{etcField2, jdbcType=NUMERIC}
+			, #{etcField3, jdbcType=VARCHAR}
+			, #{userId}
+			, #{pgmId}
+			, SYSDATE
+		)
+	</insert>
+
+	<update id="update_cr03_dtl_bill_no" parameterType="Map">
+		UPDATE TB_CR03D01
+		SET    SELL_BILL_NO = #{sellBillNo}
+		     , UDT_ID       = #{userId}
+		     , UDT_PGM      = #{pgmId}
+		     , UDT_DTTM     = SYSDATE
+		WHERE  CO_CD         = #{coCd}
+		AND    SELL_DCSN_NO  = #{sellDcsnNo}
+		AND    ORDRS_NO      = #{ordrsNo}
+		AND    CLMN_PLAN_SEQ = #{clmnPlanSeq}
+		AND    SELL_BILL_NO IS NULL
+	</update>
+
+	<!-- INSERT: 수금(TB_CR05M01 / TB_CR05D01) -->
+	<insert id="insert_cr05_master" parameterType="Map">
+		INSERT INTO TB_CR05M01
+		(
+			  FILE_TRGT_KEY
+			, CO_CD
+			, CLMN_NO
+			, ORDRS_CLNT_CD
+			, CLMN_DT
+			, CURR_CD
+			, EXRATE
+			, PMNTMTD_CD
+			, BKAC_CD
+			, CLMN_AMT
+			, CLMN_VAT
+			, CLMN_TOT
+			, CLMN_RMK
+			, ETC_FIELD1
+			, ETC_FIELD2
+			, ETC_FIELD3
+			, CREAT_ID
+			, CREAT_PGM
+			, CREAT_DTTM
+		)
+		VALUES
+		(
+			  #{fileTrgtKey}
+			, #{coCd}
+			, #{clmnNo}
+			, #{ordrsClntCd}
+			, #{clmnDt}
+			, #{currCd}
+			, #{exrate, jdbcType=VARCHAR}
+			, #{pmntmtdCd}
+			, #{bkacCd}
+			, #{clmnAmt}
+			, #{clmnVat}
+			, #{clmnTot}
+			, #{clmnRmk, jdbcType=VARCHAR}
+			, #{etcField1, jdbcType=VARCHAR}
+			, #{etcField2, jdbcType=NUMERIC}
+			, #{etcField3, jdbcType=VARCHAR}
+			, #{userId}
+			, #{pgmId}
+			, SYSDATE
+		)
+	</insert>
+
+	<insert id="insert_cr05_dtl" parameterType="Map">
+		INSERT INTO TB_CR05D01
+		(
+			  CO_CD
+			, CLMN_NO
+			, ORDRS_NO
+			, CLMN_PLAN_SEQ
+			, CURR_CD
+			, EXRATE
+			, CLMN_DTL_AMT
+			, CLMN_DTL_VAT
+			, CLMN_DTL_TOT
+			, CLMN_DTL_RMK
+			, ETC_FIELD1
+			, ETC_FIELD2
+			, ETC_FIELD3
+			, CREAT_ID
+			, CREAT_PGM
+			, CREAT_DTTM
+		)
+		VALUES
+		(
+			  #{coCd}
+			, #{clmnNo}
+			, #{ordrsNo}
+			, #{clmnPlanSeq}
+			, #{currCdM}
+			, #{exrateM, jdbcType=VARCHAR}
+			, #{clmnDtlAmt}
+			, #{clmnDtlVat}
+			, #{clmnDtlTot}
+			, #{clmnDtlRmk, jdbcType=VARCHAR}
+			, #{etcField1, jdbcType=VARCHAR}
+			, #{etcField2, jdbcType=NUMERIC}
+			, #{etcField3, jdbcType=VARCHAR}
+			, #{userId}
+			, #{pgmId}
+			, SYSDATE
+		)
+	</insert>
+
+	<!-- UPDATE: 일괄 마스터 수정 -->
+	<update id="update_cr03_master" parameterType="Map">
+		UPDATE TB_CR03M01
+		SET    SELL_DCSN_DT  = #{sellDcsnDt}
+		     , SELL_DCSN_RMK = #{sellDcsnRmk, jdbcType=VARCHAR}
+		     , UDT_ID        = #{userId}
+		     , UDT_PGM       = #{pgmId}
+		     , UDT_DTTM      = SYSDATE
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_DCSN_NO = #{sellDcsnNo}
+	</update>
+
+	<update id="update_cr04_master" parameterType="Map">
+		UPDATE TB_CR04M01
+		SET    SELL_BILL_DT    = #{sellBillDt}
+		     , UDT_RESN        = #{udtResn, jdbcType=VARCHAR}
+		     , SELL_BILL_RMK1  = #{sellBillRmk1, jdbcType=VARCHAR}
+		     , SELL_BILL_RMK2  = #{sellBillRmk2, jdbcType=VARCHAR}
+		     , SELL_BILL_RMK3  = #{sellBillRmk3, jdbcType=VARCHAR}
+		     , SELL_BILL_GOODS = #{sellBillGoods, jdbcType=VARCHAR}
+		     , SELL_BILL_SPEC  = #{sellBillSpec, jdbcType=VARCHAR}
+		     , SELL_BILL_QTY   = #{sellBillQty, jdbcType=VARCHAR}
+		     , SELL_BILL_PRC   = #{sellBillPrc, jdbcType=VARCHAR}
+		     , SELL_BILL_RMK   = #{sellBillRmk, jdbcType=VARCHAR}
+		     , UDT_ID          = #{userId}
+		     , UDT_PGM         = #{pgmId}
+		     , UDT_DTTM        = SYSDATE
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_BILL_NO = #{sellBillNo}
+	</update>
+
+	<update id="update_cr05_master" parameterType="Map">
+		UPDATE TB_CR05M01
+		SET    PMNTMTD_CD = #{pmntmtdCd}
+		     , CLMN_DT    = #{clmnDt}
+		     , BKAC_CD    = #{bkacCd}
+		     , CLMN_RMK   = #{clmnRmk, jdbcType=VARCHAR}
+		     , UDT_ID     = #{userId}
+		     , UDT_PGM    = #{pgmId}
+		     , UDT_DTTM   = SYSDATE
+		WHERE  FILE_TRGT_KEY = #{fileTrgtKey}
+		AND    CO_CD         = #{coCd}
+		AND    CLMN_NO       = #{clmnNo}
+	</update>
+
+	<!-- DELETE: 일괄 역순 삭제 -->
+	<delete id="delete_cr05_dtl_all" parameterType="Map">
+		DELETE FROM TB_CR05D01
+		WHERE  CO_CD   = #{coCd}
+		AND    CLMN_NO = #{clmnNo}
+	</delete>
+
+	<delete id="delete_cr05_master" parameterType="Map">
+		DELETE FROM TB_CR05M01
+		WHERE  CO_CD   = #{coCd}
+		AND    CLMN_NO = #{clmnNo}
+	</delete>
+
+	<update id="clear_cr03_dtl_bill_no" parameterType="Map">
+		UPDATE TB_CR03D01
+		SET    SELL_BILL_NO = NULL
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_BILL_NO = #{sellBillNo}
+	</update>
+
+	<delete id="delete_cr04_dtl_all" parameterType="Map">
+		DELETE FROM TB_CR04D01
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_BILL_NO = #{sellBillNo}
+	</delete>
+
+	<delete id="delete_cr04_master" parameterType="Map">
+		DELETE FROM TB_CR04M01
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_BILL_NO = #{sellBillNo}
+	</delete>
+
+	<delete id="delete_cr03_dtl_all" parameterType="Map">
+		DELETE FROM TB_CR03D01
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_DCSN_NO = #{sellDcsnNo}
+	</delete>
+
+	<delete id="delete_cr03_master" parameterType="Map">
+		DELETE FROM TB_CR03M01
+		WHERE  CO_CD        = #{coCd}
+		AND    SELL_DCSN_NO = #{sellDcsnNo}
+	</delete>
+
+</mapper>
