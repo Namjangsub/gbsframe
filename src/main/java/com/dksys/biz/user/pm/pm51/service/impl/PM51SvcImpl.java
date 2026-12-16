@@ -4575,10 +4575,6 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Override
 	public List<Map<String, String>> selectPassportVisaList(Map<String, String> paramMap) {
-		String loginUserId = paramMap != null && hasText(paramMap.get("loginUserId")) ? paramMap.get("loginUserId").trim() : "";
-		if (!canManageAirTicketIssue(loginUserId)) {
-			throw new RuntimeException("여권/비자 관리는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 접근할 수 있습니다.");
-		}
 		List<Map<String, String>> list = pm51Mapper.selectPassportVisaList(paramMap);
 		if (list == null || list.isEmpty()) {
 			return list;
@@ -4785,9 +4781,6 @@ public class PM51SvcImpl implements PM51Svc {
 
 	@Override
 	public Map<String, String> selectPassportVisaImageFile(String fileKey, String loginUserId) {
-		if (!canManageAirTicketIssue(loginUserId)) {
-			throw new RuntimeException("여권/비자 이미지는 항공권 담당자(SPECRTS21) 또는 회계 담당자(SPECRTS15)만 조회할 수 있습니다.");
-		}
 		if (!hasText(fileKey)) {
 			return null;
 		}
