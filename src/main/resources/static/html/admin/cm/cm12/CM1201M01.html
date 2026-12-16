@@ -84,7 +84,6 @@
 	 div#treeview {
 		margin: 10px 10px 0px 0px;
 	/*   width: 470px; */
-		height: 640px;
 		border: 1px solid;
 		overflow: auto;
 	 }
@@ -220,7 +219,7 @@
 		<!-- 콘텐츠 -->
 	<div class="row" style="margin-top: 15px;">
 		<div class="col-xs-2" style="padding-right: 5px;">
-			<div class="contents" id="file_tree_area" style="margin: 0px; padding: 0px; height: 711px; width: 100%; min-width: 200px">
+			<div class="contents" id="file_tree_area" style="margin: 0px; padding: 0px; width: 100%; min-width: 200px">
 				<h3 class="location">
 					<span class="page_tit" style="text-align: left;"> 파일트리</span>
 				</h3>
@@ -230,12 +229,12 @@
 			</div>
 		</div>
 		<div class="col-xs-10" style="padding-left: 0;">
-			<div class="contents" id="file_area" style="margin:0px; padding:0px; height: 667px; width: 100%; min-width: 200px">
+			<div class="contents" id="file_area" style="margin:0px; padding:0px; width: 100%; min-width: 200px">
 				<h3 class="location">
 					<a class="file_tag" id="file_tag" style="font-weight:bold ; color: blue; padding-left: 20px;padding-right: 10px;"></a>
 					<span class="page_tit" style="text-align: right;"> 문서현황</span>
 				</h3>
-				<div class="contents" style="margin:0px;padding:0 5px;height:100%; width:100%; min-width:300px">
+				<div class="contents" style="margin:0px;padding:0 5px; width:100%; min-width:300px">
 					<div id="my-grid" data-ax5grid="cm1201-file-grid" data-ax5grid-config="{}" style="height: 100%; width: 100%"></div>
 				</div>
 			</div>
@@ -425,9 +424,7 @@
 							});
 						}
 						updateButtonsBySelection();
-						$('#treeview').height($('body').height() - 265) // 화면 Body 높이 919 - 그리드 기본크기 700px = 264
-						$('#file_tree_area').height($('body').height() - 200) // 화면 Body 높이 919 - 그리드 기본크기 700px = 264
-						$('#file_area').height($('body').height() - 244) // 화면 Body 높이 919 - 그리드 기본크기 655 = 264
+						resizeGrid();
 					} catch (error) {
 						customAlert("오류 발생!! 전산실 연락 바랍니다", error.message);
 						return null; // 오류 발생 시 null 반환
@@ -490,10 +487,24 @@
 		});
 		initDeptTree();
 		gridView.initView();
+		resizeGrid();
+		setTimeout(resizeGrid, 150);
+
+		// 브라우저 해상도/창 크기 변경 시 트리 및 그리드 높이 동적 재계산
+		var resizeDebounceTimer = null;
+		$(window).off('resize.cm1201Grid').on('resize.cm1201Grid', function() {
+			clearTimeout(resizeDebounceTimer);
+			resizeDebounceTimer = setTimeout(function() {
+				resizeGrid();
+			}, 150);
+		});
 
 		// initSearch()
 
 		$('.off_btn').click();
+		$(document).off('click.cm1201OffBtn', '.off_btn').on('click.cm1201OffBtn', '.off_btn', function() {
+			setTimeout(resizeGrid, 220);
+		});
 		$('#selectBtnAuth').hide();
 
 		// 검색조건 이벤트 bind
@@ -504,6 +515,45 @@
 		authChk();
 	});
 
+
+	function resizeGrid() {
+		var winH = window.innerHeight || $(window).height();
+		var bottomReserve = 15;
+
+		// 1. 좌측 파일트리 영역 (#file_tree_area, #treeview) — 우측 그리드와 하단선 일치
+		var $treeArea = $('#file_tree_area');
+		var $treeView = $('#treeview');
+		if ($treeArea.length && $treeView.length) {
+			var treeAreaTop = $treeArea.offset().top;
+			var treeAreaH = Math.max(260, Math.floor(winH - treeAreaTop - bottomReserve));
+			$treeArea.css('height', treeAreaH + 'px');
+			var treeViewTop = $treeView.offset().top;
+			var treeViewH = Math.max(220, Math.floor(winH - treeViewTop - bottomReserve));
+			$treeView.css('height', treeViewH + 'px');
+		}
+
+		// 2. 우측 문서현황 영역 (#file_area) 및 AX5-Grid (cm1201-file-grid)
+		var $fileArea = $('#file_area');
+		var $grid = $('[data-ax5grid="cm1201-file-grid"]');
+		if ($fileArea.length && $grid.length) {
+			var areaTop = $fileArea.offset().top;
+			var areaH = Math.max(260, Math.floor(winH - areaTop - bottomReserve));
+			$fileArea.css('height', areaH + 'px');
+
+			var gridTop = $grid.offset().top;
+			var gridH = Math.max(220, Math.floor(winH - gridTop - bottomReserve));
+			$grid.parent().css('height', gridH + 'px');
+			$grid.css('height', gridH + 'px');
+			if (gridView && gridView.target) {
+				if (typeof gridView.target.setHeight === 'function') {
+					gridView.target.setHeight(gridH);
+				}
+				if (typeof gridView.target.align === 'function') {
+					gridView.target.align();
+				}
+			}
+		}
+	}
 
 	function initSearch() {
 		$('[data-search]').off("change");	//바인딩기능 오프
