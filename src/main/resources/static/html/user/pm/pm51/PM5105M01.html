@@ -220,6 +220,18 @@
 		font-size: 11px; font-weight: 600; background: rgba(0, 0, 0, 0.08); color: inherit;
 	}
 	.pv-tab-btn.active .pv-tab-cnt { background: rgba(255, 255, 255, 0.25); color: #fff; }
+	.pv-file-badge {
+		display: flex; flex-direction: column; align-items: center; justify-content: center;
+		width: 100%; height: 100%; padding: 2px 4px; box-sizing: border-box;
+		background: #f4f7fb; color: #1f3b6f; text-align: center; overflow: hidden;
+	}
+	.pv-file-badge i { font-size: 16px; margin-bottom: 2px; }
+	.pv-file-badge.is-pdf i { color: #d9534f; }
+	.pv-file-badge .pv-file-ext { font-size: 10px; font-weight: 700; line-height: 1.1; }
+	.pv-file-badge .pv-file-nm {
+		font-size: 9.5px; color: #444; line-height: 1.1; max-width: 100%;
+		white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px;
+	}
 	body.pv-readonly .pv-img-actions,
 	body.pv-readonly .pv-visa-add-btn { display: none !important; }
 	body.pv-readonly .pv-img-cell.empty { cursor: default; color: #bbb; border-color: #e5e7eb; }
@@ -243,7 +255,7 @@
 		<!-- 검색 조건 (PM5104M01 동일 table_input type04 톤앤매너 적용) -->
 		<div class="contents search">
 			<div class="">
-				<table class="table_input type04">
+				<table class="table_input type05">
 					<tr>
 						<th>검색어</th>
 						<td>
@@ -266,7 +278,7 @@
 						</td>
 
 						<th>안내</th>
-						<td colspan="3" style="font-size: 11px; color: #555; text-align: left; padding-left: 8px;">
+						<td colspan="5" style="font-size: 11px; color: #555; text-align: left; padding-left: 8px;">
 							※ 셀 더블클릭 편집 및 엑셀 <b>Ctrl+C / Ctrl+V</b> 붙여넣기 지원 (여권 6개월전·ESTA 2주전·B1B2 3개월전·중국 1개월전·인도 2주전 자동체크)
 						</td>
 					</tr>
@@ -484,7 +496,43 @@
 		}
 	}
 
+	function isPvPreviewableImage(nameOrFile, mimeType) {
+		var t = '';
+		var n = '';
+		if (nameOrFile && typeof nameOrFile === 'object') {
+			t = String(nameOrFile.type || '').toLowerCase();
+			n = String(nameOrFile.name || '').toLowerCase();
+		} else {
+			t = String(mimeType || '').toLowerCase();
+			n = String(nameOrFile || '').toLowerCase();
+		}
+		if (t.indexOf('image/') === 0) return true;
+		return /\.(png|jpe?g|gif|webp|bmp|heic|heif|svg|tiff?)$/i.test(n);
+	}
+
+	function getPvFileExtLabel(fileName) {
+		var n = String(fileName || '');
+		var dot = n.lastIndexOf('.');
+		if (dot > -1 && dot < n.length - 1) {
+			return n.substring(dot + 1).toUpperCase().substring(0, 6);
+		}
+		return 'FILE';
+	}
+
+	function renderPvNonImageBadge(fileName) {
+		var ext = getPvFileExtLabel(fileName);
+		var isPdf = ext === 'PDF';
+		var iconCls = isPdf ? 'fas fa-file-pdf' : (/^(XLS|XLSX|CSV)$/.test(ext) ? 'fas fa-file-excel' : (/^(DOC|DOCX|HWP|HWPX)$/.test(ext) ? 'fas fa-file-word' : (/^(ZIP|7Z|RAR)$/.test(ext) ? 'fas fa-file-archive' : 'fas fa-file-alt')));
+		var safeNm = $('<span>').text(fileName || ext).html();
+		return '<div class="pv-file-badge' + (isPdf ? ' is-pdf' : '') + '">'
+			+ '<i class="' + iconCls + '"></i>'
+			+ '<span class="pv-file-ext">' + ext + '</span>'
+			+ '<span class="pv-file-nm">' + safeNm + '</span>'
+			+ '</div>';
+	}
+
 	function fetchPvServerThumb(fileKey, coCd, fileName) {
+		if (!isPvPreviewableImage(fileName || '')) return;
 		var fk = String(fileKey || '');
 		if (!fk || pvServerThumbCache[fk]) return;
 		pvServerThumbCache[fk] = 'LOADING';
@@ -532,11 +580,7 @@
 		for (var i = 0; i < fileList.length; i++) {
 			var f = fileList[i];
 			if (!f) continue;
-			var t = String(f.type || '').toLowerCase();
-			var n = String(f.name || '').toLowerCase();
-			if (t.indexOf('image/') === 0 || /\.(png|jpe?g|gif|webp|bmp|heic|heif)$/i.test(n)) {
-				out.push(f);
-			}
+			out.push(f);
 		}
 		return out;
 	}
@@ -547,12 +591,16 @@
 		if (cd.items && cd.items.length) {
 			for (var i = 0; i < cd.items.length; i++) {
 				var it = cd.items[i];
-				if (it && it.kind === 'file' && String(it.type || '').toLowerCase().indexOf('image/') === 0) {
+				if (it && it.kind === 'file') {
 					var f = it.getAsFile();
 					if (f) {
-						var ext = (String(f.type || 'image/png').split('/')[1] || 'png').replace('jpeg', 'jpg');
-						var named = f.name && f.name !== 'image.png' ? f : new File([f], 'paste_' + Date.now() + '_' + i + '.' + ext, { type: f.type || 'image/png' });
-						out.push(named);
+						var mime = String(f.type || '').toLowerCase();
+						if (mime.indexOf('image/') === 0 && (!f.name || f.name === 'image.png')) {
+							var ext = (mime.split('/')[1] || 'png').replace('jpeg', 'jpg');
+							out.push(new File([f], 'paste_' + Date.now() + '_' + i + '.' + ext, { type: f.type || 'image/png' }));
+						} else {
+							out.push(f);
+						}
 					}
 				}
 			}
@@ -665,7 +713,7 @@
 		if (!pvCanManage) return;
 		pvImgPickerCtx = { rowUid: rowUid, kind: kind, replaceVisaId: replaceVisaId || null };
 		if (!pvImgFileInput) {
-			pvImgFileInput = $('<input type="file" accept="image/*,.heic,.heif" style="display:none;">').appendTo('body');
+			pvImgFileInput = $('<input type="file" style="display:none;">').appendTo('body');
 			pvImgFileInput.on('change', function() {
 				var files = this.files;
 				if (files && files.length && pvImgPickerCtx) {
@@ -774,10 +822,91 @@
 		return null;
 	}
 
+	function openPvNonImageBlob(blob, fileName) {
+		var objUrl = URL.createObjectURL(blob);
+		if (/\.pdf$/i.test(String(fileName || '')) || (blob && String(blob.type || '').toLowerCase() === 'application/pdf')) {
+			window.open(objUrl, '_blank');
+		} else {
+			var a = document.createElement('a');
+			a.href = objUrl;
+			a.download = fileName || 'download';
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+		}
+		setTimeout(function() { try { URL.revokeObjectURL(objUrl); } catch (e) {} }, 60000);
+	}
+
+	function buildPvViewerFileList(targetFileKey) {
+		var list = [];
+		var defaultCoCd = (typeof jwt !== 'undefined' && jwt && jwt.coCd) ? jwt.coCd : 'GUN';
+		for (var uid in pvImgStore) {
+			if (!pvImgStore.hasOwnProperty(uid)) continue;
+			var st = pvImgStore[uid];
+			if (!st) continue;
+			var rowFiles = [];
+			if (st.pp && !st.pp.deleted && st.pp.fileKey) {
+				rowFiles.push(st.pp);
+			}
+			if (Array.isArray(st.visa)) {
+				for (var i = 0; i < st.visa.length; i++) {
+					if (st.visa[i] && st.visa[i].fileKey) rowFiles.push(st.visa[i]);
+				}
+			}
+			var hasTarget = false;
+			for (var j = 0; j < rowFiles.length; j++) {
+				if (String(rowFiles[j].fileKey) === String(targetFileKey)) {
+					hasTarget = true;
+					break;
+				}
+			}
+			if (hasTarget) {
+				for (var k = 0; k < rowFiles.length; k++) {
+					var rf = rowFiles[k];
+					var fn = rf.fileName || 'file';
+					var ext = getPvFileExtLabel(fn).toLowerCase();
+					list.push({
+						coCd: rf.coCd || defaultCoCd,
+						fileKey: rf.fileKey,
+						fileName: fn,
+						fileType: ext,
+						fileDown: 'Y'
+					});
+				}
+				break;
+			}
+		}
+		return list;
+	}
+
 	function openPvImageViewer(item) {
 		if (!item) return;
-		var fileName = item.fileName || 'image.png';
+		var fileName = item.fileName || 'file';
+		var defaultCoCd = (typeof jwt !== 'undefined' && jwt && jwt.coCd) ? jwt.coCd : 'GUN';
+
+		// 서버 저장 파일(이미지·PDF·오피스·기타 전체): 기존 공용 파일뷰어(imageViewPopup / attachImageView.html)로 통합 연결
+		if (!item.file && item.fileKey) {
+			var coCd = item.coCd || defaultCoCd;
+			var viewerList = buildPvViewerFileList(item.fileKey);
+			if (typeof imageViewPopup === 'function') {
+				imageViewPopup(coCd, item.fileKey, fileName, viewerList);
+			} else {
+				openModal('/static/html/cmn/modal/attachImageView.html', Math.min($(window).width() - 40, 1400), Math.min($(window).height() - 50, 860), fileName, {
+					coCd: coCd,
+					fileKey: item.fileKey,
+					fileName: fileName,
+					fileList: viewerList
+				}, function() {});
+			}
+			return;
+		}
+
+		// 아직 서버 미저장 로컬 파일
 		if (item.file) {
+			if (!isPvPreviewableImage(item.file)) {
+				openPvNonImageBlob(item.file, fileName);
+				return;
+			}
 			var reader = new FileReader();
 			reader.onloadend = function() {
 				openModal('/static/html/cmn/modal/attachImageView.html', Math.min($(window).width() - 40, 1400), Math.min($(window).height() - 50, 860), fileName, {
@@ -786,40 +915,6 @@
 				}, function() {});
 			};
 			reader.readAsDataURL(item.file);
-		} else if (item.previewUrl) {
-			fetch(item.previewUrl).then(function(r) { return r.blob(); }).then(function(blob) {
-				var reader = new FileReader();
-				reader.onloadend = function() {
-					openModal('/static/html/cmn/modal/attachImageView.html', Math.min($(window).width() - 40, 1400), Math.min($(window).height() - 50, 860), fileName, {
-						fileName: fileName,
-						imgDataUrl: reader.result
-					}, function() {});
-				};
-				reader.readAsDataURL(blob);
-			});
-		} else if (item.fileKey) {
-			var uid = (typeof jwt !== 'undefined' && jwt && jwt.userId) ? jwt.userId : '';
-			var viewUrl = '/user/pm/pm51/viewPassportVisaImage?fileKey=' + encodeURIComponent(item.fileKey)
-				+ '&userId=' + encodeURIComponent(uid);
-			fetch(viewUrl, {
-				method: 'GET',
-				headers: { 'Authorization': (typeof authorizationToken !== 'undefined' ? authorizationToken : '') }
-			}).then(function(r) {
-				if (!r.ok) throw new Error('HTTP ' + r.status);
-				return r.blob();
-			}).then(async function(blob) {
-				var renderBlob = isHeicFile(fileName, blob && blob.type) ? await convertHeicBlobToJpeg(blob) : blob;
-				var reader = new FileReader();
-				reader.onloadend = function() {
-					openModal('/static/html/cmn/modal/attachImageView.html', Math.min($(window).width() - 40, 1400), Math.min($(window).height() - 50, 860), fileName, {
-						fileName: fileName,
-						imgDataUrl: reader.result
-					}, function() {});
-				};
-				reader.readAsDataURL(renderBlob);
-			}).catch(function() {
-				alert('이미지를 불러올 수 없습니다.');
-			});
 		}
 	}
 
@@ -828,11 +923,14 @@
 		if (!st) return '';
 		var uid = row._rowUid;
 		var pp = st.pp;
-		if (pp && !pp.deleted && (pp.previewUrl || pp.fileKey)) {
-			var imgHtml = pp.previewUrl
-				? '<img src="' + pp.previewUrl + '" draggable="false" />'
-				: '<span style="font-size:10px;color:#666;">로딩중...</span>';
-			return '<div class="pv-img-cell hasImg" data-img-kind="PP" data-row-uid="' + uid + '" tabindex="0" title="클릭 후 Ctrl+V(대체) / 더블클릭(확대)">'
+		if (pp && !pp.deleted && (pp.previewUrl || pp.fileKey || pp.file)) {
+			var isImg = isPvPreviewableImage(pp.file || pp.fileName || '');
+			var imgHtml = !isImg
+				? renderPvNonImageBadge(pp.fileName || '파일')
+				: (pp.previewUrl
+					? '<img src="' + pp.previewUrl + '" draggable="false" />'
+					: '<span style="font-size:10px;color:#666;">로딩중...</span>');
+			return '<div class="pv-img-cell hasImg" data-img-kind="PP" data-row-uid="' + uid + '" tabindex="0" title="' + $('<span>').text((pp.fileName || '여권파일') + ' (더블클릭: 열기/다운로드)').html() + '">'
 				+ imgHtml
 				+ '<div class="pv-img-actions">'
 				+ '<button type="button" class="pv-img-act-btn pv-btn-rep" data-act="replace" title="여권이미지 교체"><i class="fas fa-sync-alt"></i></button>'
@@ -856,10 +954,13 @@
 		var html = '<div class="pv-visa-strip" data-img-kind="VISA" data-row-uid="' + uid + '" tabindex="0">';
 		for (var i = 0; i < list.length; i++) {
 			var v = list[i];
-			var imgHtml = v.previewUrl
-				? '<img src="' + v.previewUrl + '" draggable="false" />'
-				: '<span style="font-size:10px;color:#666;">로딩..</span>';
-			html += '<div class="pv-visa-thumb" data-img-kind="VISA" data-row-uid="' + uid + '" data-visa-id="' + v.id + '" tabindex="0" title="' + $('<span>').text(v.fileName || '비자이미지').html() + ' (클릭 후 Ctrl+V: 대체 / 더블클릭: 확대)">'
+			var isVImg = isPvPreviewableImage(v.file || v.fileName || '');
+			var imgHtml = !isVImg
+				? renderPvNonImageBadge(v.fileName || '파일')
+				: (v.previewUrl
+					? '<img src="' + v.previewUrl + '" draggable="false" />'
+					: '<span style="font-size:10px;color:#666;">로딩..</span>');
+			html += '<div class="pv-visa-thumb" data-img-kind="VISA" data-row-uid="' + uid + '" data-visa-id="' + v.id + '" tabindex="0" title="' + $('<span>').text((v.fileName || '비자파일') + ' (더블클릭: 열기/다운로드)').html() + '">'
 				+ imgHtml
 				+ '<div class="pv-img-actions">'
 				+ '<button type="button" class="pv-img-act-btn pv-btn-rep" data-act="replace" title="이 이미지 교체"><i class="fas fa-sync-alt"></i></button>'

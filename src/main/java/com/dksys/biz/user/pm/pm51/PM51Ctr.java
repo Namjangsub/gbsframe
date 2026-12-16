@@ -652,8 +652,11 @@ public class PM51Ctr {
 			else if (lower.endsWith(".webp")) contentType = "image/webp";
 			else if (lower.endsWith(".bmp")) contentType = "image/bmp";
 			else if (lower.endsWith(".heic") || lower.endsWith(".heif")) contentType = "image/heic";
+			else if (lower.endsWith(".pdf")) contentType = "application/pdf";
 			response.setContentType(contentType);
 			response.setContentLengthLong(target.length());
+			String encodedName = java.net.URLEncoder.encode(fName, "UTF-8").replaceAll("\\+", "%20");
+			response.setHeader("Content-Disposition", "inline; filename*=UTF-8''" + encodedName);
 			response.setHeader("Cache-Control", "private, max-age=300");
 			try (java.io.InputStream in = new java.io.FileInputStream(target);
 					java.io.OutputStream out = response.getOutputStream()) {
