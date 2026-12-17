@@ -171,6 +171,12 @@
 			padding: 12px;
 			margin-top: 15px;
 		}
+		#approvalDetailModalArea #wb24ActHr::placeholder,
+		#approvalDetailModalArea #wb24ActDay::placeholder {
+			font-size: 12px;
+			font-weight: normal;
+			color: #999;
+		}
 	</style>
 
 	<div class="tit_contents">
@@ -368,9 +374,19 @@
 					</table>
 				</div>
 				<div style="display:flex; gap:10px; align-items:flex-start; margin-bottom:8px;">
-					<div id="wb24ActMhArea" style="display:none; width:165px; flex:0 0 165px;">
-						<label for="wb24ActMh" style="display:block; margin-bottom:4px; color:#b25900; font-weight:bold; font-size:12px;">* 투입공수 (150 이하)</label>
-						<input type="text" id="wb24ActMh" name="wb24ActMh" class="form-control input-sm" style="width:100%; height:62px; text-align:center; font-size:14px; font-weight:bold;" placeholder="0 ~ 150" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');">
+					<div id="wb24ActMhArea" style="display:none; width:260px; flex:0 0 260px;">
+						<!-- <label for="wb24ActMh" style="display:block; margin-bottom:4px; color:#b25900; font-weight:bold; font-size:12px;">* 투입공수 (150 이하)</label>
+						<input type="text" id="wb24ActMh" name="wb24ActMh" class="form-control input-sm" style="width:100%; height:62px; text-align:center; font-size:14px; font-weight:bold;" placeholder="0 ~ 150" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');"> -->
+						<div style="display:flex; gap:6px;">
+							<div style="flex:1;">
+								<label for="wb24ActHr" style="display:block; margin-bottom:4px; color:#b25900; font-weight:bold; font-size:12px;">* 투입시간 (≤1200)</label>
+								<input type="text" id="wb24ActHr" name="wb24ActHr" class="form-control input-sm" style="width:100%; height:62px; text-align:center; font-size:14px; font-weight:bold;" placeholder="시간(소수)" onfocus="if(!this.readOnly && this.value==='0') this.value='';" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1').replace(/^0+(?=\d)/, '');">
+							</div>
+							<div style="flex:1;">
+								<label for="wb24ActDay" style="display:block; margin-bottom:4px; color:#b25900; font-weight:bold; font-size:12px;">* 소요일수 (≤150)</label>
+								<input type="text" id="wb24ActDay" name="wb24ActDay" class="form-control input-sm" style="width:100%; height:62px; text-align:center; font-size:14px; font-weight:bold;" placeholder="일수(정수)" onfocus="if(!this.readOnly && this.value==='0') this.value='';" oninput="this.value = this.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');">
+							</div>
+						</div>
 					</div>
 					<div style="flex:1 1 auto; min-width:0;">
 						<label id="lblApprOpinion" for="apprOpinion" style="display:none; margin-bottom:4px; color:#555; font-weight:bold; font-size:12px;">결재 의견</label>
@@ -748,8 +764,16 @@
 			}
 
 			var actMhBadge = '';
-			if (line.actMh !== undefined && line.actMh !== null && String(line.actMh).trim() !== '') {
-				actMhBadge = '<div style="font-size:10px; color:#b25900; font-weight:bold; margin-top:2px;">투입공수: ' + line.actMh + '</div>';
+			// if (line.actMh !== undefined && line.actMh !== null && String(line.actMh).trim() !== '') {
+			// 	actMhBadge = '<div style="font-size:10px; color:#b25900; font-weight:bold; margin-top:2px;">투입공수: ' + line.actMh + '</div>';
+			// }
+			var hasActHr = line.actHr !== undefined && line.actHr !== null && String(line.actHr).trim() !== '';
+			var hasActDay = line.actDay !== undefined && line.actDay !== null && String(line.actDay).trim() !== '';
+			if (hasActHr || hasActDay) {
+				var parts = [];
+				if (hasActHr) parts.push('시간:' + line.actHr);
+				if (hasActDay) parts.push('일수:' + line.actDay);
+				actMhBadge = '<div style="font-size:10px; color:#b25900; font-weight:bold; margin-top:2px;">' + parts.join(' / ') + '</div>';
 			}
 
 			var nodeHtml = '<div class="' + nodeClasses + '">'
@@ -980,9 +1004,13 @@
 			$('#wb24ActMhArea').toggle(wb24ActMhRequired);
 			$('#lblApprOpinion').toggle(wb24ActMhRequired);
 			if (wb24ActMhRequired) {
-				$('#wb24ActMh').val(currentDocDetail.docInfo.wb24ActMhDefault || '');
+				// $('#wb24ActMh').val(currentDocDetail.docInfo.wb24ActMhDefault || '');
+				$('#wb24ActHr').val(currentDocDetail.docInfo.wb24ActHrDefault || '');
+				$('#wb24ActDay').val(currentDocDetail.docInfo.wb24ActDayDefault || '');
 			} else {
-				$('#wb24ActMh').val('');
+				// $('#wb24ActMh').val('');
+				$('#wb24ActHr').val('');
+				$('#wb24ActDay').val('');
 			}
 			renderBizCoachingArea(currentDocDetail.docInfo, !(myNoRejectTurn && !myRejectTurn));
 		} else {
@@ -1369,25 +1397,47 @@
 
 		var wb24ActMhRequired = String((currentDocDetail && currentDocDetail.docInfo && currentDocDetail.docInfo.wb24ActMhInputRequired) || '').toUpperCase() === 'Y'
 				&& $('#wb24ActMhArea').is(':visible');
-		var actMhVal = '';
+		// var actMhVal = '';
+		var actHrVal = '';
+		var actDayVal = '';
 		if ((actionType === 'APPROVE' || actionType === 'ARBIT') && wb24ActMhRequired) {
-			actMhVal = ($('#wb24ActMh').val() || '').replace(/,/g, '').trim();
-			if (!actMhVal) {
-				alert('팀장은 투입공수를 입력해야 결재를 처리할 수 있습니다.');
-				$('#wb24ActMh').css('border', '1px solid #d9534f').focus()
+			actHrVal = ($('#wb24ActHr').val() || '').replace(/,/g, '').trim();
+			if (!actHrVal) {
+				alert('팀장은 투입시간을 입력해야 결재를 처리할 수 있습니다.');
+				$('#wb24ActHr').css('border', '1px solid #d9534f').focus()
 					.off('input.reqErr').on('input.reqErr', function(){ $(this).css('border', ''); });
 				return;
 			}
-			var actMhNum = Number(actMhVal);
-			if (isNaN(actMhNum) || actMhNum < 0) {
-				alert('투입공수는 0 이상의 숫자로 입력해주세요.');
-				$('#wb24ActMh').css('border', '1px solid #d9534f').focus()
+			var actHrNum = Number(actHrVal);
+			if (isNaN(actHrNum) || actHrNum < 0) {
+				alert('투입시간은 0 이상의 숫자로 입력해주세요.');
+				$('#wb24ActHr').css('border', '1px solid #d9534f').focus()
 					.off('input.reqErr').on('input.reqErr', function(){ $(this).css('border', ''); });
 				return;
 			}
-			if (actMhNum > 150) {
-				alert('투입공수는 150 이하로 입력해주세요.');
-				$('#wb24ActMh').css('border', '1px solid #d9534f').focus()
+			if (actHrNum > 1200) {
+				alert('투입시간은 1200 이하로 입력해주세요.');
+				$('#wb24ActHr').css('border', '1px solid #d9534f').focus()
+					.off('input.reqErr').on('input.reqErr', function(){ $(this).css('border', ''); });
+				return;
+			}
+			actDayVal = ($('#wb24ActDay').val() || '').replace(/,/g, '').trim();
+			if (!actDayVal) {
+				alert('팀장은 소요일수를 입력해야 결재를 처리할 수 있습니다.');
+				$('#wb24ActDay').css('border', '1px solid #d9534f').focus()
+					.off('input.reqErr').on('input.reqErr', function(){ $(this).css('border', ''); });
+				return;
+			}
+			if (!/^[0-9]+$/.test(actDayVal)) {
+				alert('소요일수는 0 이상의 정수로 입력해주세요.');
+				$('#wb24ActDay').css('border', '1px solid #d9534f').focus()
+					.off('input.reqErr').on('input.reqErr', function(){ $(this).css('border', ''); });
+				return;
+			}
+			var actDayNum = parseInt(actDayVal, 10);
+			if (isNaN(actDayNum) || actDayNum < 0 || actDayNum > 150) {
+				alert('소요일수는 0 ~ 150 사이의 정수로 입력해주세요.');
+				$('#wb24ActDay').css('border', '1px solid #d9534f').focus()
 					.off('input.reqErr').on('input.reqErr', function(){ $(this).css('border', ''); });
 				return;
 			}
@@ -1426,8 +1476,12 @@
 			userNm: jwt.userNm,
 			apprOpinion: opinion
 		};
-		if (wb24ActMhRequired && actMhVal !== '') {
-			param.actMh = actMhVal;
+		// if (wb24ActMhRequired && actMhVal !== '') {
+		// 	param.actMh = actMhVal;
+		// }
+		if (wb24ActMhRequired) {
+			if (actHrVal !== '') param.actHr = actHrVal;
+			if (actDayVal !== '') param.actDay = actDayVal;
 		}
 		if (bizCoachingPayload) {
 			$.extend(param, bizCoachingPayload);

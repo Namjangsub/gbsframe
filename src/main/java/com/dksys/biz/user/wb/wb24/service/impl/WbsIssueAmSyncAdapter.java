@@ -141,12 +141,16 @@ public class WbsIssueAmSyncAdapter implements ErpAmSyncAdapter {
         if (isAction) {
             String actsDt = pick(dbInfo, paramMap, "actsDt");
             String acteDt = pick(dbInfo, paramMap, "acteDt");
-            String actMh = pick(dbInfo, paramMap, "actMh");
+            // String actMh = pick(dbInfo, paramMap, "actMh");
+            String actHr = pick(dbInfo, paramMap, "actHr");
+            String actDay = pick(dbInfo, paramMap, "actDay");
             String measRst = pick(dbInfo, paramMap, "measRst");
             String actCnts = pick(dbInfo, paramMap, "actCnts");
             String fdmtSolutNm = pick(dbInfo, paramMap, "fdmtSolutNm");
             String fdmtSolutCnt = pick(dbInfo, paramMap, "fdmtSolutCnt");
-            appendRow(sb, "조치기간", actsDt + " ~ " + acteDt, "투입공수", actMh);
+            // appendRow(sb, "조치기간", actsDt + " ~ " + acteDt, "투입공수", actMh);
+            appendWideRow(sb, "조치기간", actsDt + " ~ " + acteDt);
+            appendRow(sb, "투입시간", actHr, "소요일수", actDay);
             appendWideRow(sb, "원인(측정결과)", measRst);
             appendWideRow(sb, "결과(조치내용)", actCnts);
             appendWideRow(sb, "근본원인", fdmtSolutNm);

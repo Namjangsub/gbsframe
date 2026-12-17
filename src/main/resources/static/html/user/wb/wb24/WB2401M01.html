@@ -236,7 +236,9 @@
                             {key: "reqNo",           label: "발주요청번호",     width: 90,   align: "center"},
                             {key: "actsDt",          label: "시작일",         width: 80,   align: "center"},
                             {key: "acteDt",          label: "종료일",         width: 80,   align: "center"},
-                            {key: "actMh",           label: "투입공수",        width: 70,   align: "right", formatter: "money"},
+                            // {key: "actMh",           label: "투입공수",        width: 70,   align: "right", formatter: "money"},
+                            {key: "actHr",           label: "투입시간",        width: 70,   align: "right", formatter: "money"},
+                            {key: "actDay",          label: "소요일수",        width: 70,   align: "right", formatter: "money"},
                             {key: "actAmt",          label: "투입비용",        width: 70,   align: "right", formatter: "money"},
                             {key: "actCnts",         label: "조치내용",        width: 150,   align: "left"},
                             {key: "actFdmtSolutCd",  label: "근본원인CD",        width: 200,   align: "left", hidden: true},
@@ -405,7 +407,9 @@
                 try {
                     var list = data.fileList;
                     for (let i = 0; i < list.length; i++) {
-                        list[i].actMh = gPasFloatChk(list[i].actMh);
+                        // list[i].actMh = gPasFloatChk(list[i].actMh);
+                        list[i].actHr = gPasFloatChk(list[i].actHr);
+                        list[i].actDay = gPasFloatChk(list[i].actDay);
                         list[i].actAmt = gPasFloatChk(list[i].actAmt);
                     }
                     targetObj.setData({
@@ -428,28 +432,39 @@
         }
     }
 
-    var excelView = {
-        initView: function() {
-            this.target = new ax5.ui.grid();
-            this.target.setConfig({
-                target: $('[data-ax5grid="excel-grid"]'),
-                columns: [
-                    {key: "coCd",                label: "회사코드",          hidden:false},
-                    {key: "clntCd",              label: "고객코드",          hidden:false},
-                    {key: "clntPjt",             label: "고객사프로젝트",      hidden:false},
+    function filterVisibleExcelColumns(cols) {
+        var result = [];
+        $.each(cols || [], function(i, col) {
+            if (col.hidden) return true;
+            if (col.columns) {
+                var children = filterVisibleExcelColumns(col.columns);
+                if (children.length > 0) {
+                    result.push($.extend({}, col, { columns: children }));
+                }
+            } else {
+                result.push(col);
+            }
+        });
+        return result;
+    }
+
+    var excelDefaultColumns = [
+                    {key: "coCd",                label: "회사코드",          hidden:true},
+                    {key: "clntCd",              label: "고객코드",          hidden:true},
+                    {key: "clntPjt",             label: "고객사프로젝트",      hidden:true},
                     {key: "clntNm",              label: "고객명",           width: 110,  align: "left"},
                     {key: "clntPjtNm",           label: "프로젝트명",        width: 80,   align: "left"},
                     {key: "sjNm",                label: "과제명",           width: 200,   align: "left"},
                     {key: "salesCd",             label: "SALES CODE",     width: 130,   align: "center"},
-                    {key: "ordrsNo",             label: "수주번호",          hidden:false},
-                    {key: "verNo",               label: "Ver.",           hidden:false},
-                    {key: "wbsPlanCodeKind",     label: "상위코드",         hidden:false},
-                    {key: "wbsPlanCodeId",       label: "TASK",           hidden:false},
-                    {key: "wbsMngNm",            label: "담당자",           hidden:false},
-                    {key: "upperCd",             label: "상위코드",          hidden:false},
-                    {key: "lowerCd",             label: "하위코드",          hidden:false},
-                    {key: "lvl",                 label: "lvl",            hidden:false},
-                    {key: "wbsPlanCodeNm",       label: "TASK명",         width: 300,   align: "left", hidden:false, treeControl: true},
+                    {key: "ordrsNo",             label: "수주번호",          hidden:true},
+                    {key: "verNo",               label: "Ver.",           hidden:true},
+                    {key: "wbsPlanCodeKind",     label: "상위코드",         hidden:true},
+                    {key: "wbsPlanCodeId",       label: "TASK",           hidden:true},
+                    {key: "wbsMngNm",            label: "담당자",           hidden:true},
+                    {key: "pid",                 label: "상위코드",          hidden:true},
+                    {key: "id",                  label: "하위코드",          hidden:true},
+                    {key: "lvl",                 label: "lvl",            hidden:true},
+                    {key: "wbsPlanCodeNm",       label: "TASK명",         width: 300,   align: "left", hidden:false},
                     {key: "wbsPlansDt",          label: "시작일",          width: 100,   align: "center"},
                     {key: "wbsPlaneDt",          label: "종료일",          width: 100,   align: "center"},
                     {label: "등록여부",
@@ -461,7 +476,7 @@
                     {label: "문제정보",
                         columns: [
                             {key: "gubun",           label: "구분",           width: 60,   align: "center" },
-                            {key: "issStsNm",        label: "진행상태",        width: 60,   align: "center"},
+                            {key: "issSts",          label: "진행상태",        width: 60,   align: "center", formatter: function() { return this.item.issStsNm || this.value || ""; }},
                             {key: "issSj",           label: "제목",           width: 200,   align: "left"},
                             {key: "issDivNm",        label: "유형",           width: 80,   align: "center"},
                             {key: "issCnts",         label: "내용",           width: 230,   align: "left"},
@@ -470,15 +485,28 @@
                     {label: "조치내역",
                         columns: [
                             {key: "actIdNm",         label: "담당자",         width: 70,   align: "center"},
+                            {key: "reqNo",           label: "발주요청번호",     width: 90,   align: "center"},
                             {key: "actsDt",          label: "시작일",         width: 80,   align: "center"},
                             {key: "acteDt",          label: "종료일",         width: 80,   align: "center"},
-                            {key: "reqNo",           label: "발주요청번호",     width: 90,   align: "center"},
-                            {key: "actMh",           label: "투입공수",        width: 70,   align: "right", formatter: "money"},
+                            // {key: "actMh",           label: "투입공수",        width: 70,   align: "right", formatter: "money"},
+                            {key: "actHr",           label: "투입시간",        width: 70,   align: "right", formatter: "money"},
+                            {key: "actDay",          label: "소요일수",        width: 70,   align: "right", formatter: "money"},
                             {key: "actAmt",          label: "투입비용",        width: 70,   align: "right", formatter: "money"},
-                            {key: "actCnts",         label: "조치내용",        width: 150,   align: "left"}
+                            {key: "actCnts",         label: "조치내용",        width: 150,   align: "left"},
+                            {key: "actFdmtSolutCd",  label: "근본원인CD",       width: 200,   align: "left", hidden: true},
+                            {key: "actFdmtSolutNm",  label: "근본원인",         width: 200,   align: "left"}
                         ]
                     },
-                ],
+                    {key: "issNo",               label: "문제번호",        width: 100,   align: "center"}
+    ];
+
+    var excelView = {
+        initView: function() {
+            this.target = new ax5.ui.grid();
+            var excelCols = filterVisibleExcelColumns(GridColumnConfig.apply("WB2401M01", "first-grid", excelDefaultColumns));
+            this.target.setConfig({
+                target: $('[data-ax5grid="excel-grid"]'),
+                columns: excelCols,
             });
             return this;
         }
@@ -553,6 +581,8 @@
 		GridColumnConfig.openEditor("WB2401M01", "first-grid", defaultColumns, function() {
 			$('[data-ax5grid="first-grid"]').empty();
 			salesGridView.initView().setData(0);
+			$('[data-ax5grid="excel-grid"]').empty();
+			excelView.initView();
 		});
 	}
 

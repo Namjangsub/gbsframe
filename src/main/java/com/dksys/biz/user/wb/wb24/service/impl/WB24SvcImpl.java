@@ -458,8 +458,10 @@ public class WB24SvcImpl implements WB24Svc {
 								"TRN50".equals(appDeptId) ||
 								"GUN60".equals(appDeptId) ||
 								"GUN70".equals(appDeptId)) {
-									approvalMap2.put("actMh", paramMap.get("actMh"));
-									approvalMap2.put("etcField1", paramMap.get("actMh"));
+									// approvalMap2.put("actMh", paramMap.get("actMh"));
+									// approvalMap2.put("etcField1", paramMap.get("actMh"));
+									approvalMap2.put("actHr", paramMap.get("actHr"));
+									approvalMap2.put("actDay", paramMap.get("actDay"));
 									approvalMap2.put("deptId", appDeptId);
 							}
 							wb20Svc.insertApprovalLine(approvalMap2);
@@ -764,8 +766,10 @@ public class WB24SvcImpl implements WB24Svc {
 			Map<String, String> selfParam = new HashMap<>();
 			selfParam.put("issNo", paramMap.get("issNo"));
 			selfParam.put("userId", userId);
-			selfParam.put("etcField1", drafterRow.get("etcField1"));
-			selfParam.put("actMh", drafterRow.get("actMh"));
+			// selfParam.put("etcField1", drafterRow.get("etcField1"));
+			// selfParam.put("actMh", drafterRow.get("actMh"));
+			selfParam.put("actHr", drafterRow.get("actHr"));
+			selfParam.put("actDay", drafterRow.get("actDay"));
 			wb24Mapper.updateIssueDrafterSelfApproval(selfParam);
 		}
 

@@ -249,17 +249,20 @@ function Approval(htmlParam, param, popParam) {
 			    	<!-- 결재라인 table -->
 			    	<table id="appLine" class="table_input">
 			    		<colgroup>
+			    			<col width="9%">
+			    			<col width="14%">
+							<col width="11%">
+							<col width="11%">
+			    			<col width="23%">
 			    			<col width="12%">
-			    			<col width="15%">
-							<col width="15%">
-			    			<col width="24%">
-			    			<col width="12%">
-			    			<col width="22%">
+			    			<col width="20%">
 			    		</colgroup>
 			    		<tr id="appH">
 			    			<th class="appTh">순번</th>
 			    			<th class="appTh">결재자</th>
-							<th class="appTh">투입공수</th>
+							<!-- <th class="appTh">투입공수</th> -->
+							<th class="appTh">투입시간</th>
+							<th class="appTh">소요일수</th>
 			    			<th class="appTh">결재의견</th>
 			    			<th class="appTh">상태</th>
 			    			<th class="appTh">결재일자</th>
@@ -397,19 +400,27 @@ function Approval(htmlParam, param, popParam) {
 											editable = true;
 									}
 								}
-								// 투입공수 입력가능
+								// 투입시간·소요일수 입력가능
 								if (editable) {
 									html = html.replace(
-										/@@item3@@/gi,
-										`<input type="text" name="actMh" class="form-control" value="${gPasFloatChk((data.actMh)) || ''}" style='text-align:center; padding-right:5px; height:40px;' comma onkeyup="onlyNumber(this)" required msg="투입공수">
+										/@@item3Hr@@/gi,
+										`<input type="text" name="actHr" class="form-control" inputmode="decimal" value="${(data.actHr !== undefined && data.actHr !== null) ? data.actHr : ''}" style='text-align:center; padding-right:5px; height:40px;' onfocus="if(!this.readOnly && this.value==='0') this.value='';" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\\..*)\\./g, '$1').replace(/^0+(?=\\d)/, '');" required msg="투입시간">
 										 <input type="hidden" name="actTeamManager" value="${data.deptTeamManager}">
 										 <input type="hidden" name="requiredMh" value="YES">`
+									);
+									html = html.replace(
+										/@@item3Day@@/gi,
+										`<input type="text" name="actDay" class="form-control" inputmode="numeric" value="${(data.actDay !== undefined && data.actDay !== null) ? data.actDay : ''}" style='text-align:center; padding-right:5px; height:40px;' onfocus="if(!this.readOnly && this.value==='0') this.value='';" oninput="this.value = this.value.replace(/[^0-9]/g, '').replace(/^0+(?=\\d)/, '');" required msg="소요일수">`
 									);
 								} else {
 									// 읽기전용
 									html = html.replace(
-										/@@item3@@/gi,
-										`<input type="text" name="actMh" readonly value="${gPasFloatChk((data.actMh)) || ''}" style='text-align:center; padding-right:5px; height:40px;' comma>`
+										/@@item3Hr@@/gi,
+										`<input type="text" name="actHr" readonly value="${(data.actHr !== undefined && data.actHr !== null) ? data.actHr : ''}" style='text-align:center; padding-right:5px; height:40px;'>`
+									);
+									html = html.replace(
+										/@@item3Day@@/gi,
+										`<input type="text" name="actDay" readonly value="${(data.actDay !== undefined && data.actDay !== null) ? data.actDay : ''}" style='text-align:center; padding-right:5px; height:40px;'>`
 									);
 								}
 
@@ -485,7 +496,9 @@ function Approval(htmlParam, param, popParam) {
     		<tr data-dept-id="@@deptId@@" data-todoKey="@@todoKey@@" style="border-bottom:1px solid #dbdbdb;">
     			<td class="appTd">@@item1@@</td>
     			<td class="appTd">@@bold@@@@item2@@</font>@@chatBtn@@</td>
-				<td class="appTd">@@item3@@</td>
+				<!-- <td class="appTd">@@item3@@</td> -->
+				<td class="appTd">@@item3Hr@@</td>
+				<td class="appTd">@@item3Day@@</td>
     			<td class="appTd" ><textarea class='form-control' rows='2'  name='todoCfOpn' readonly="readonly">@@item4@@</textarea></td>
     			<td class="appTd">@@item5@@</td>
     			<td class="appTd">@@item6@@</td>
@@ -581,7 +594,9 @@ function Approval(htmlParam, param, popParam) {
 				var $tr = $('tr[data-dept-id="'+ jwt.userId+'"]');
 
 				// 각 항목 추출
-				var actMh = gPasFloatChk($tr.find('input[name="actMh"]').val());
+				// var actMh = gPasFloatChk($tr.find('input[name="actMh"]').val());
+				var actHrRaw = ($tr.find('input[name="actHr"]').val() || '').replace(/,/g, '').trim();
+				var actDayRaw = ($tr.find('input[name="actDay"]').val() || '').replace(/,/g, '').trim();
 				var requiredMh = $tr.find('input[name="requiredMh"]').val();
 				var actTeamManager = $tr.find('input[name="actTeamManager"]').val();
 				// var todoCfOpn = $tr.find('textarea[name="todoCfOpn"]').val();
@@ -595,12 +610,23 @@ function Approval(htmlParam, param, popParam) {
 					return false;
 				}
 
-				//부서코드 영업, 기술연구소, 구매, 생산팀의 팀장이면 결과 등록시 해당팀의 소요공수 입력 필수임
-				// $('#requiredMh').val() == 'YES'   담당팀 투입공수 필수입력 대상임
+				//부서코드 영업, 기술연구소, 구매, 생산팀의 팀장이면 결과 등록시 해당팀의 투입시간·소요일수 입력 필수임
+				// $('#requiredMh').val() == 'YES'   담당팀 투입시간·소요일수 필수입력 대상임
 				if (requiredMh == 'YES') {
-					// 투입공수 150이하 입력만 가능하게 제약
-					if (actMh > 150) {
-						customAlert('투입공수는 150 이하로 입력해주세요.');
+					if (actHrRaw === '' || isNaN(Number(actHrRaw)) || Number(actHrRaw) < 0) {
+						customAlert('투입시간을 0 이상의 숫자로 입력해주세요.');
+						return false;
+					}
+					if (Number(actHrRaw) > 1200) {
+						customAlert('투입시간은 1200 이하로 입력해주세요.');
+						return false;
+					}
+					if (actDayRaw === '' || !/^[0-9]+$/.test(actDayRaw)) {
+						customAlert('소요일수를 0 이상의 정수로 입력해주세요.');
+						return false;
+					}
+					if (parseInt(actDayRaw, 10) > 150) {
+						customAlert('소요일수는 150 이하로 입력해주세요.');
 						return false;
 					}
 				}
@@ -616,8 +642,10 @@ function Approval(htmlParam, param, popParam) {
 						"todoId" 			: jwt.userId
 						, "todoCfOpn" 		: todoCfOpn
 						, "issNo" 			: $('#issNo').val() || this.param.issNo || this.param.todoNo || $('#todoNo').val()
-						, "actMh"			: actMh
-						, "etcField1"		: actMh			//팀장 작업공수 입력용으로 활용 2025.07.22
+						// , "actMh"			: actMh
+						// , "etcField1"		: actMh			//팀장 작업공수 입력용으로 활용 2025.07.22
+						, "actHr"			: actHrRaw
+						, "actDay"			: actDayRaw
 						, "actTeamManager"	:  actTeamManager
 						, "reqNo" 			: $('#reqNo').val() || this.param.reqNo || this.param.todoNo || $('#todoNo').val()
 						, "actDngEval"		: $('#actDngEvalTodo').val()

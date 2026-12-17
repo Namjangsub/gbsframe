@@ -242,9 +242,15 @@ public class WB20SvcImpl implements WB20Svc {
 				amParam.put("docId", docId);
 				amParam.put("userId", paramMap.get("userId"));
 				amParam.put("apprOpinion", todoCfOpn != null ? todoCfOpn : "");
-				String actMh = hasText(paramMap.get("actMh")) ? paramMap.get("actMh") : paramMap.get("etcField1");
-				if (hasText(actMh)) {
-					amParam.put("actMh", actMh);
+				// String actMh = hasText(paramMap.get("actMh")) ? paramMap.get("actMh") : paramMap.get("etcField1");
+				// if (hasText(actMh)) {
+				// 	amParam.put("actMh", actMh);
+				// }
+				if (hasText(paramMap.get("actHr"))) {
+					amParam.put("actHr", paramMap.get("actHr"));
+				}
+				if (hasText(paramMap.get("actDay"))) {
+					amParam.put("actDay", paramMap.get("actDay"));
 				}
 				if (hasText(paramMap.get("actDngEval"))) {
 					amParam.put("actDngEval", paramMap.get("actDngEval"));
@@ -342,10 +348,10 @@ public class WB20SvcImpl implements WB20Svc {
 			}
 			result += qm01Mapper.updateReqStRslt(paramMap);
 
-			// actMh 및 deptId 보강
-			if ((paramMap.get("actMh") == null || paramMap.get("actMh").isEmpty()) && paramMap.get("etcField1") != null) {
-				paramMap.put("actMh", paramMap.get("etcField1"));
-			}
+			// actHr, actDay 및 deptId 보강
+			// if ((paramMap.get("actMh") == null || paramMap.get("actMh").isEmpty()) && paramMap.get("etcField1") != null) {
+			// 	paramMap.put("actMh", paramMap.get("etcField1"));
+			// }
 			String appDeptId = paramMap.get("deptId");
 			if (appDeptId == null || appDeptId.isEmpty()) {
 				appDeptId = paramMap.get("actDeptId");
@@ -358,12 +364,13 @@ public class WB20SvcImpl implements WB20Svc {
 			}
 			paramMap.put("deptId", appDeptId);
 
-			// 문제 연동 발주/결과건(workRptNo 또는 issNo 존재)에 한해서만 결과자료 투입시간 업데이트
+			// 문제 연동 발주/결과건(workRptNo 또는 issNo 존재)에 한해서만 결과자료 투입시간/소요일수 업데이트
 			String workRptNo = paramMap.get("workRptNo");
 			if (workRptNo == null || workRptNo.isEmpty()) {
 				workRptNo = paramMap.get("issNo");
 			}
-			if (workRptNo != null && !workRptNo.isEmpty() && paramMap.get("actMh") != null && !paramMap.get("actMh").isEmpty()) {
+			// if (workRptNo != null && !workRptNo.isEmpty() && paramMap.get("actMh") != null && !paramMap.get("actMh").isEmpty()) {
+			if (workRptNo != null && !workRptNo.isEmpty() && (hasText(paramMap.get("actHr")) || hasText(paramMap.get("actDay")))) {
 				if ("GUN30".equals(appDeptId) ||
 					"GUN40".equals(appDeptId) ||
 					"TRN50".equals(appDeptId) ||
@@ -392,10 +399,10 @@ public class WB20SvcImpl implements WB20Svc {
 					result += wb24Mapper.updateWbsIssueResultEvaluate(paramMap);
 				}
 			}
-			// actMh 및 deptId 보강
-			if ((paramMap.get("actMh") == null || paramMap.get("actMh").isEmpty()) && paramMap.get("etcField1") != null) {
-				paramMap.put("actMh", paramMap.get("etcField1"));
-			}
+			// actHr, actDay 및 deptId 보강
+			// if ((paramMap.get("actMh") == null || paramMap.get("actMh").isEmpty()) && paramMap.get("etcField1") != null) {
+			// 	paramMap.put("actMh", paramMap.get("etcField1"));
+			// }
 			String appDeptId = paramMap.get("deptId");
 			if (appDeptId == null || appDeptId.isEmpty()) {
 				appDeptId = paramMap.get("actDeptId");
@@ -405,8 +412,9 @@ public class WB20SvcImpl implements WB20Svc {
 			}
 			paramMap.put("deptId", appDeptId);
 
-			// 팀장 투입시간 업데이트 (AM 재진입 시 비평가 결재자(actMh 미입력)는 기존 값을 NULL로 덮어쓰지 않음)
-			if ((!isReentry || hasText(paramMap.get("actMh")))
+			// 팀장 투입시간/소요일수 업데이트 (AM 재진입 시 비평가 결재자(actHr/actDay 미입력)는 기존 값을 NULL로 덮어쓰지 않음)
+			// if ((!isReentry || hasText(paramMap.get("actMh")))
+			if ((!isReentry || hasText(paramMap.get("actHr")) || hasText(paramMap.get("actDay")))
 					&& ("GUN30".equals(appDeptId) ||
 						"GUN40".equals(appDeptId) ||
 						"TRN50".equals(appDeptId) ||

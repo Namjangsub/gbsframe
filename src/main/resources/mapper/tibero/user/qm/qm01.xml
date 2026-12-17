@@ -192,7 +192,9 @@
 				  T.SCD_STS									AS SCD_STS,
 				  (SELECT FN_CM05M01_CD_TO_NM(T.SCD_STS) FROM DUAL) AS SCD_STS_NM,
 				  T.ISS_NO,
-				  P.ACT_MH,
+				  -- P.ACT_MH,
+				  P.ACT_HR,
+				  P.ACT_DAY,
 		          TO_CHAR(T.ACT_COMP_DTTM, 'YYYY-MM-DD HH24:MI:SS') AS ACT_COMP_DTTM,
 				  T.ACT_COMP_DGN_FILE_NM,
 				  NVL(P.SAME_TIME_RESULT,'N') 						AS SAME_TIME_RESULT,  --결과동시처리여부
@@ -235,16 +237,36 @@
 				             AND NVL(TRIM(W.ETC_FIELD3), 'X') != 'DEL'
 				             AND NVL(W.LINE_TYPE, 'APPR') NOT IN ('COOP', 'POST'))
 				  END									AS RSLT_APPR_STS,
-				  P.SALE_TEAM_MD            		AS SALE_TEAM_MD,			-- 영업공수
-				  P.DSGN_TEAM_MD            		AS DSGN_TEAM_MD,		-- 설계공수
-				  P.MATR_TEAM_MD         			AS MATR_TEAM_MD,			-- 구매공수
-				  P.PROD_TEAM_MD           			AS PROD_TEAM_MD			-- 생산공수
-				  , (
-					  NVL(TO_NUMBER(P.SALE_TEAM_MD), 0)
-					+ NVL(TO_NUMBER(P.DSGN_TEAM_MD), 0)
-					+ NVL(TO_NUMBER(P.MATR_TEAM_MD), 0)
-					+ NVL(TO_NUMBER(P.PROD_TEAM_MD), 0)
-				) AS SUM_TEAM_MD,
+				  -- P.SALE_TEAM_MD            		AS SALE_TEAM_MD,			-- 영업공수
+				  -- P.DSGN_TEAM_MD            		AS DSGN_TEAM_MD,		-- 설계공수
+				  -- P.MATR_TEAM_MD         			AS MATR_TEAM_MD,			-- 구매공수
+				  -- P.PROD_TEAM_MD           			AS PROD_TEAM_MD			-- 생산공수
+				  -- , (
+					--   NVL(TO_NUMBER(P.SALE_TEAM_MD), 0)
+					-- + NVL(TO_NUMBER(P.DSGN_TEAM_MD), 0)
+					-- + NVL(TO_NUMBER(P.MATR_TEAM_MD), 0)
+					-- + NVL(TO_NUMBER(P.PROD_TEAM_MD), 0)
+				  -- ) AS SUM_TEAM_MD,
+				  P.SALE_TEAM_HR            		AS SALE_TEAM_HR,			-- 영업투입시간
+				  P.SALE_TEAM_DAY           		AS SALE_TEAM_DAY,			-- 영업소요일수
+				  P.DSGN_TEAM_HR            		AS DSGN_TEAM_HR,			-- 설계투입시간
+				  P.DSGN_TEAM_DAY           		AS DSGN_TEAM_DAY,			-- 설계소요일수
+				  P.MATR_TEAM_HR         			AS MATR_TEAM_HR,			-- 구매투입시간
+				  P.MATR_TEAM_DAY        			AS MATR_TEAM_DAY,			-- 구매소요일수
+				  P.PROD_TEAM_HR           			AS PROD_TEAM_HR,			-- 생산투입시간
+				  P.PROD_TEAM_DAY          			AS PROD_TEAM_DAY,			-- 생산소요일수
+				  (
+					  NVL(P.SALE_TEAM_HR, 0)
+					+ NVL(P.DSGN_TEAM_HR, 0)
+					+ NVL(P.MATR_TEAM_HR, 0)
+					+ NVL(P.PROD_TEAM_HR, 0)
+				  ) AS SUM_TEAM_HR,
+				  (
+					  NVL(P.SALE_TEAM_DAY, 0)
+					+ NVL(P.DSGN_TEAM_DAY, 0)
+					+ NVL(P.MATR_TEAM_DAY, 0)
+					+ NVL(P.PROD_TEAM_DAY, 0)
+				  ) AS SUM_TEAM_DAY,
 				P.DELAY_DAY					--지연일수
 		FROM TB_QM01M01 T
 		 LEFT OUTER JOIN TB_QM01P01 P ON P.CO_CD = T.CO_CD AND P.REQ_NO = T.REQ_NO
@@ -438,7 +460,9 @@
                         , T.REQ_ST
                         , QP.MEAS_RST
                         , QP.RESLT_RST
-                        , QP.ACT_MH
+                        -- , QP.ACT_MH
+                        , QP.ACT_HR
+                        , QP.ACT_DAY
 						, QP.FDMT_SOLUT_CD				-- 근본원인
 						, QP.FDMT_SOLUT_CNT				-- 근본원인(내용입력)
                         , NVL(QP.SAME_TIME_RESULT,'N')  AS SAME_TIME_RESULT	--발주요청서와 결과를 동시에 등록한 자료인면 수정 금지
@@ -567,7 +591,9 @@
 							WHERE 1=1
 								AND A.RSLT_NO=W20.TODO_NO
 						) AS TODO_YN
-			, A.ACT_MH
+			-- , A.ACT_MH
+			, A.ACT_HR
+			, A.ACT_DAY
             , A.MC_PART_CD
             , A.IMPORTANT_CD
             , A.IMPACT_CD
@@ -617,6 +643,8 @@
 							 , C.SANCTN_STTUS
 							 , C.SANCTN_SN
 							 , C.ETC_FIELD1
+							 , C.ACT_HR
+							 , C.ACT_DAY
 							 , C.TODO_ID
 						FROM   TB_CM06M01 AS A
 						       LEFT OUTER JOIN TB_CM07M01 AS D ON A.LEVEL_CD = D.LEVEL_CD
@@ -900,7 +928,9 @@
 			, UDT_ID 			= #{userId}
 			, UDT_PGM 			= #{pgmId}
 			, UDT_DTTM 			= SYSDATE
-			, ACT_MH  			= #{actMh, jdbcType=VARCHAR}
+			<!-- , ACT_MH  			= #{actMh, jdbcType=VARCHAR} -->
+			, ACT_HR  			= TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), ''))
+			, ACT_DAY 			= TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), ''))
 			, MC_PART_CD		= #{mcPartCd, jdbcType=VARCHAR}
 			, IMPORTANT_CD		= #{importantCd, jdbcType=VARCHAR}
 			, IMPACT_CD   		= #{impactCd, jdbcType=VARCHAR}
@@ -1195,7 +1225,9 @@
 			CREAT_ID,
 			CREAT_PGM,
 			CREAT_DTTM,
-			ACT_MH,
+			-- ACT_MH,
+			ACT_HR,
+			ACT_DAY,
 		    MC_PART_CD,
 		    IMPORTANT_CD,
 		    IMPACT_CD,
@@ -1221,7 +1253,9 @@
 			#{resRegId},
 			#{pgmId},
 			SYSDATE,
-			#{actMh, jdbcType=VARCHAR},
+			<!-- #{actMh, jdbcType=VARCHAR}, -->
+			TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), '')),
+			TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), '')),
 		    #{mcPartCd, jdbcType=VARCHAR},
 		    #{importantCd, jdbcType=VARCHAR},
 		    #{impactCd, jdbcType=VARCHAR},
@@ -1546,6 +1580,8 @@
 	            PG_PARAM,
 	            TODO_TITL,
 	            ETC_FIELD1,
+	            ACT_HR,
+	            ACT_DAY,
 	            ETC_FIELD2,
 				ETC_FIELD3,
 				TODO_CODE_ID,
@@ -1580,7 +1616,10 @@
 	              ),
 	            #{pgParam},
 	            #{todoTitle, jdbcType=VARCHAR},
-	            NVL(#{etcField1, jdbcType=VARCHAR}, #{actMh, jdbcType=VARCHAR}),
+	            <!-- NVL(#{etcField1, jdbcType=VARCHAR}, #{actMh, jdbcType=VARCHAR}), -->
+	            #{etcField1, jdbcType=VARCHAR},
+	            TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), '')),
+	            TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), '')),
 	            #{histNo, jdbcType=VARCHAR},
 				'N',
 				'insertWbsApprovalLi-',
@@ -1610,6 +1649,8 @@
 	            PG_PARAM,
 	            TODO_TITL,
 	            ETC_FIELD1,
+	            ACT_HR,
+	            ACT_DAY,
 	            ETC_FIELD2,
 				ETC_FIELD3,
 				TODO_CODE_ID,
@@ -1641,7 +1682,10 @@
 	              ),
 	            #{pgParam},
 	            #{todoTitle, jdbcType=VARCHAR},
-	            NVL(#{etcField1, jdbcType=VARCHAR}, #{actMh, jdbcType=VARCHAR}),
+	            <!-- NVL(#{etcField1, jdbcType=VARCHAR}, #{actMh, jdbcType=VARCHAR}), -->
+	            #{etcField1, jdbcType=VARCHAR},
+	            TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), '')),
+	            TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), '')),
 	            #{histNo, jdbcType=VARCHAR},
 				'N',
 				'insertWbsApprovalLi-',
@@ -2054,16 +2098,24 @@
 		<trim prefix="SET" prefixOverrides=",">
 		<choose>
 			<when test="deptId != null and (deptId == 'GUN30' or deptId.startsWith('GUN30'))">
-			  	SALE_TEAM_MD = #{actMh, jdbcType=DECIMAL}
+			  	<!-- SALE_TEAM_MD = #{actMh, jdbcType=DECIMAL} -->
+			  	SALE_TEAM_HR  = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), '')),
+			  	SALE_TEAM_DAY = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), ''))
 			</when>
 			<when test="deptId != null and (deptId == 'GUN40' or deptId.startsWith('GUN40'))">
-			  	DSGN_TEAM_MD = #{actMh, jdbcType=DECIMAL}
+			  	<!-- DSGN_TEAM_MD = #{actMh, jdbcType=DECIMAL} -->
+			  	DSGN_TEAM_HR  = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), '')),
+			  	DSGN_TEAM_DAY = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), ''))
 			</when>
 			<when test="deptId != null and (deptId == 'TRN50' or deptId.startsWith('TRN50'))">
-			  	MATR_TEAM_MD = #{actMh, jdbcType=DECIMAL}
+			  	<!-- MATR_TEAM_MD = #{actMh, jdbcType=DECIMAL} -->
+			  	MATR_TEAM_HR  = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), '')),
+			  	MATR_TEAM_DAY = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), ''))
 			</when>
 			<when test="deptId != null and (deptId == 'GUN60' or deptId.startsWith('GUN60') or deptId == 'GUN70' or deptId.startsWith('GUN70'))">
-			  	PROD_TEAM_MD = #{actMh, jdbcType=DECIMAL}
+			  	<!-- PROD_TEAM_MD = #{actMh, jdbcType=DECIMAL} -->
+			  	PROD_TEAM_HR  = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actHr, jdbcType=VARCHAR}), ',', ''), '')),
+			  	PROD_TEAM_DAY = TO_NUMBER(NULLIF(REPLACE(TRIM(#{actDay, jdbcType=VARCHAR}), ',', ''), ''))
 			</when>
 			<otherwise>
 			</otherwise>
@@ -2088,16 +2140,24 @@
 		<trim prefix="SET" prefixOverrides=",">
 		<choose>
 			<when test="deptId != null and (deptId == 'GUN30' or deptId.startsWith('GUN30'))">
-			  	SALE_TEAM_MD = 0
+			  	-- SALE_TEAM_MD = 0
+			  	SALE_TEAM_HR = 0,
+			  	SALE_TEAM_DAY = 0
 			</when>
 			<when test="deptId != null and (deptId == 'GUN40' or deptId.startsWith('GUN40'))">
-			  	DSGN_TEAM_MD = 0
+			  	-- DSGN_TEAM_MD = 0
+			  	DSGN_TEAM_HR = 0,
+			  	DSGN_TEAM_DAY = 0
 			</when>
 			<when test="deptId != null and (deptId == 'TRN50' or deptId.startsWith('TRN50'))">
-			  	MATR_TEAM_MD = 0
+			  	-- MATR_TEAM_MD = 0
+			  	MATR_TEAM_HR = 0,
+			  	MATR_TEAM_DAY = 0
 			</when>
 			<when test="deptId != null and (deptId == 'GUN60' or deptId.startsWith('GUN60') or deptId == 'GUN70' or deptId.startsWith('GUN70'))">
-			  	PROD_TEAM_MD = 0
+			  	-- PROD_TEAM_MD = 0
+			  	PROD_TEAM_HR = 0,
+			  	PROD_TEAM_DAY = 0
 			</when>
 			<otherwise>
 			</otherwise>

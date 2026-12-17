@@ -207,10 +207,21 @@
 		</div>
 	</div>
 
-	<!-- 담당팀장 투입공수 입력 카드 (필요 시에만 표출) -->
+	<!-- 담당팀장 투입시간·소요일수 입력 카드 (필요 시에만 표출) -->
 	<div class="m-card" id="mWb24ActMhArea" style="display:none; background:#fffcf5; border-color:#f0ad4e;">
-		<div class="card-section-tit" style="color:#b25900;"><i class="fa fa-clock"></i> 투입공수 입력 (담당팀장 필수, 150 이하)</div>
-		<input type="text" id="mWb24ActMh" class="form-control" inputmode="decimal" maxlength="10" placeholder="투입공수(시간)를 입력하세요. (예: 1.5)" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');">
+		<!-- <div class="card-section-tit" style="color:#b25900;"><i class="fa fa-clock"></i> 투입공수 입력 (담당팀장 필수, 150 이하)</div>
+		<input type="text" id="mWb24ActMh" class="form-control" inputmode="decimal" maxlength="10" placeholder="투입공수(시간)를 입력하세요. (예: 1.5)" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');"> -->
+		<div class="card-section-tit" style="color:#b25900;"><i class="fa fa-clock"></i> 투입시간 / 소요일수 입력 (담당팀장 필수)</div>
+		<div style="display:flex; gap:8px;">
+			<div style="flex:1;">
+				<label for="mWb24ActHr" style="font-size:11px; color:#b25900; font-weight:bold; margin-bottom:3px;">* 투입시간 (≤1200, 소수허용)</label>
+				<input type="text" id="mWb24ActHr" class="form-control" inputmode="decimal" maxlength="10" placeholder="예: 4 또는 1.5" onfocus="if(!this.readOnly && this.value==='0') this.value='';" oninput="this.value = this.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1').replace(/^0+(?=\d)/, '');">
+			</div>
+			<div style="flex:1;">
+				<label for="mWb24ActDay" style="font-size:11px; color:#b25900; font-weight:bold; margin-bottom:3px;">* 소요일수 (≤150, 정수만)</label>
+				<input type="text" id="mWb24ActDay" class="form-control" inputmode="numeric" maxlength="5" placeholder="예: 1" onfocus="if(!this.readOnly && this.value==='0') this.value='';" oninput="this.value = this.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');">
+			</div>
+		</div>
 	</div>
 
 	<!-- 결재 의견 입력 카드 (결재 권한자에게만 표출) -->
@@ -318,8 +329,17 @@
 							nameDisp += ' <small class="text-warning">[' + actualDisp + ' 대결]</small>';
 						}
 
-						var actMhTxt = (line.actMh !== undefined && line.actMh !== null && String(line.actMh).trim() !== '')
-							? ' <span style="color:#b25900; font-weight:bold; margin-left:4px;">[공수:' + line.actMh + ']</span>' : '';
+						// var actMhTxt = (line.actMh !== undefined && line.actMh !== null && String(line.actMh).trim() !== '')
+						// 	? ' <span style="color:#b25900; font-weight:bold; margin-left:4px;">[공수:' + line.actMh + ']</span>' : '';
+						var mHasActHr = line.actHr !== undefined && line.actHr !== null && String(line.actHr).trim() !== '';
+						var mHasActDay = line.actDay !== undefined && line.actDay !== null && String(line.actDay).trim() !== '';
+						var actMhTxt = '';
+						if (mHasActHr || mHasActDay) {
+							var mParts = [];
+							if (mHasActHr) mParts.push('시간:' + line.actHr);
+							if (mHasActDay) mParts.push('일수:' + line.actDay);
+							actMhTxt = ' <span style="color:#b25900; font-weight:bold; margin-left:4px;">[' + mParts.join(' / ') + ']</span>';
+						}
 
 						var itemHtml = '<div class="line-item ' + stCls + '">'
 							+ '<div>'
@@ -360,14 +380,20 @@
 					var wb24ActMhRequired = String(doc.wb24ActMhInputRequired || '').toUpperCase() === 'Y' && !(myNoRejectTurn && !myRejectTurn);
 					$('#mWb24ActMhArea').toggle(wb24ActMhRequired);
 					if (wb24ActMhRequired) {
-						$('#mWb24ActMh').val(doc.wb24ActMhDefault || '');
+						// $('#mWb24ActMh').val(doc.wb24ActMhDefault || '');
+						$('#mWb24ActHr').val(doc.wb24ActHrDefault || '');
+						$('#mWb24ActDay').val(doc.wb24ActDayDefault || '');
 					} else {
-						$('#mWb24ActMh').val('');
+						// $('#mWb24ActMh').val('');
+						$('#mWb24ActHr').val('');
+						$('#mWb24ActDay').val('');
 					}
 					renderMobileBizCoachingArea(doc, !(myNoRejectTurn && !myRejectTurn));
 				} else {
 					$('#mWb24ActMhArea').hide();
-					$('#mWb24ActMh').val('');
+					// $('#mWb24ActMh').val('');
+					$('#mWb24ActHr').val('');
+					$('#mWb24ActDay').val('');
 					renderMobileBizCoachingArea(null, false);
 					$('#mOpinionCard').hide();
 					$('#mActionBar').hide();
@@ -460,29 +486,46 @@
 			}
 		}
 
-		function resolveMobileWb24ActMh() {
+		function resolveMobileWb24ActHrDay() {
 			var docInfo = currentDoc && currentDoc.docInfo ? currentDoc.docInfo : null;
 			if (!docInfo || String(docInfo.wb24ActMhInputRequired || '').toUpperCase() !== 'Y' || !$('#mWb24ActMhArea').is(':visible')) {
 				return null;
 			}
-			var raw = $.trim($('#mWb24ActMh').val());
-			if (!raw) {
-				alert("투입공수를 입력해주세요.");
-				$('#mWb24ActMh').focus();
+			var rawHr = $.trim($('#mWb24ActHr').val());
+			if (!rawHr) {
+				alert("투입시간을 입력해주세요.");
+				$('#mWb24ActHr').focus();
 				return false;
 			}
-			var val = parseFloat(raw);
-			if (isNaN(val) || val < 0) {
-				alert("투입공수는 0 이상으로 입력해주세요.");
-				$('#mWb24ActMh').focus();
+			var valHr = parseFloat(rawHr);
+			if (isNaN(valHr) || valHr < 0) {
+				alert("투입시간은 0 이상으로 입력해주세요.");
+				$('#mWb24ActHr').focus();
 				return false;
 			}
-			if (val > 150) {
-				alert("투입공수는 150 이하로 입력해주세요.");
-				$('#mWb24ActMh').focus();
+			if (valHr > 1200) {
+				alert("투입시간은 1200 이하로 입력해주세요.");
+				$('#mWb24ActHr').focus();
 				return false;
 			}
-			return raw;
+			var rawDay = $.trim($('#mWb24ActDay').val());
+			if (!rawDay) {
+				alert("소요일수를 입력해주세요.");
+				$('#mWb24ActDay').focus();
+				return false;
+			}
+			if (!/^[0-9]+$/.test(rawDay)) {
+				alert("소요일수는 0 이상의 정수로 입력해주세요.");
+				$('#mWb24ActDay').focus();
+				return false;
+			}
+			var valDay = parseInt(rawDay, 10);
+			if (isNaN(valDay) || valDay < 0 || valDay > 150) {
+				alert("소요일수는 0 ~ 150 사이의 정수로 입력해주세요.");
+				$('#mWb24ActDay').focus();
+				return false;
+			}
+			return { actHr: rawHr, actDay: rawDay };
 		}
 
 		var mAmFdmtSolutCodeList = null;
@@ -613,8 +656,10 @@
 			var bizCoachingPayload = collectMobileBizCoachingPayload(true);
 			if (bizCoachingPayload === false) return;
 
-			var actMhVal = resolveMobileWb24ActMh();
-			if (actMhVal === false) return;
+			// var actMhVal = resolveMobileWb24ActMh();
+			// if (actMhVal === false) return;
+			var actHrDay = resolveMobileWb24ActHrDay();
+			if (actHrDay === false) return;
 
 			if (!confirm("승인 처리하시겠습니까?")) return;
 
@@ -624,8 +669,12 @@
 				userNm: jwt.userNm,
 				apprOpinion: $('#mApprOpinion').val() || ""
 			};
-			if (actMhVal !== null) {
-				param.actMh = actMhVal;
+			// if (actMhVal !== null) {
+			// 	param.actMh = actMhVal;
+			// }
+			if (actHrDay !== null) {
+				param.actHr = actHrDay.actHr;
+				param.actDay = actHrDay.actDay;
 			}
 			if (bizCoachingPayload) {
 				$.extend(param, bizCoachingPayload);
@@ -674,8 +723,10 @@
 			var bizCoachingPayload = collectMobileBizCoachingPayload(true);
 			if (bizCoachingPayload === false) return;
 
-			var actMhVal = resolveMobileWb24ActMh();
-			if (actMhVal === false) return;
+			// var actMhVal = resolveMobileWb24ActMh();
+			// if (actMhVal === false) return;
+			var actHrDay = resolveMobileWb24ActHrDay();
+			if (actHrDay === false) return;
 
 			if (!confirm("전결 처리하시겠습니까? (해당 결재라인은 종결 처리됩니다)")) return;
 
@@ -685,8 +736,12 @@
 				userNm: jwt.userNm,
 				apprOpinion: $('#mApprOpinion').val() || "전결 승인"
 			};
-			if (actMhVal !== null) {
-				param.actMh = actMhVal;
+			// if (actMhVal !== null) {
+			// 	param.actMh = actMhVal;
+			// }
+			if (actHrDay !== null) {
+				param.actHr = actHrDay.actHr;
+				param.actDay = actHrDay.actDay;
 			}
 			if (bizCoachingPayload) {
 				$.extend(param, bizCoachingPayload);

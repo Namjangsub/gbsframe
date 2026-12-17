@@ -260,6 +260,7 @@ public class QM01SvcImpl implements QM01Svc {
         // 결재라인 처리 시작
         // ---------------------------------------------------------------
         if (paramMap.containsKey("approvalArr")) {
+            alignApprovalArrCoCd(paramMap);
             ApprovalLineTypeGuard.normalizeTeamManagerApprovalJson(paramMap, "approvalArr", null, true, "QM01/" + paramMap.get("reqNo"));
             // 결제라인 insert
             result += wb20Svc.insertTodoMaster(paramMap);
@@ -320,6 +321,7 @@ public class QM01SvcImpl implements QM01Svc {
 	// 결재라인 처리 시작 
 	//---------------------------------------------------------------	
 	if( paramMap.containsKey("approvalArr") ) {	
+        		alignApprovalArrCoCd(paramMap);
         		ApprovalLineTypeGuard.normalizeTeamManagerApprovalJson(paramMap, "approvalArr", null, true, "QM01/" + paramMap.get("rsltNo"));
         		//결제라인 insert
         		result += wb20Svc.insertTodoMaster(paramMap);	
@@ -544,6 +546,13 @@ public class QM01SvcImpl implements QM01Svc {
         	    sharngMap.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
         	    sharngMap.put("pgmId", paramMap.get("pgmId"));
         	    sharngMap.put("userId", paramMap.get("userId"));
+        	    if (paramMap.get("coCd") != null && !paramMap.get("coCd").trim().isEmpty()) {
+        	        if (sharngMap.get("todoCoCd") == null || sharngMap.get("todoCoCd").trim().isEmpty()) {
+        	            sharngMap.put("todoCoCd", sharngMap.get("coCd") != null && !sharngMap.get("coCd").trim().isEmpty()
+        	                    ? sharngMap.get("coCd") : paramMap.get("coCd"));
+        	        }
+        	        sharngMap.put("coCd", paramMap.get("coCd"));
+        	    }
         	    
 	        	if ("공유".equals(sharngMap.get("gb"))) {
                     sharngMap.put("sanCtnSn", Integer.toString(iSharng));
@@ -563,14 +572,16 @@ public class QM01SvcImpl implements QM01Svc {
                         sharngMap.put("todoCfOpn", "자체승인");
                         sharngMap.put("todoNo", sharngMap.get("reqNo"));
 
-                        // 문제에서 넘어온 발주건 중 결과를 동시에 처리하는 경우(sameTimeResult == 'Y')에 한해서만 투입공수 매칭
+                        // 문제에서 넘어온 발주건 중 결과를 동시에 처리하는 경우(sameTimeResult == 'Y')에 한해서만 투입시간/소요일수 매칭
                         String workRptNo = paramMap.get("workRptNo");
                         if (workRptNo == null || workRptNo.isEmpty()) {
                             workRptNo = paramMap.get("issNo");
                         }
                         if (workRptNo != null && !workRptNo.isEmpty() && "Y".equals(paramMap.get("sameTimeResult"))) {
-                            sharngMap.put("actMh", paramMap.get("actMh"));
-                            sharngMap.put("etcField1", paramMap.get("actMh"));
+                            // sharngMap.put("actMh", paramMap.get("actMh"));
+                            // sharngMap.put("etcField1", paramMap.get("actMh"));
+                            sharngMap.put("actHr", paramMap.get("actHr"));
+                            sharngMap.put("actDay", paramMap.get("actDay"));
                         }
 
 						String appDeptId = sharngMap.get("deptId");
@@ -599,7 +610,7 @@ public class QM01SvcImpl implements QM01Svc {
                     }
 	        	}
 	        }
-	        // 팀장(자체승인)일 경우 결과를 동시/일괄 등록(sameTimeResult == 'Y')하는 건에 한해서만 투입공수(actMh) 업데이트
+	        // 팀장(자체승인)일 경우 결과를 동시/일괄 등록(sameTimeResult == 'Y')하는 건에 한해서만 투입시간/소요일수 업데이트
 	        boolean isTeamManagerSelfApproved = false;
 	        if (sharngArr != null) {
 	            for (Map<String, String> sharngMap : sharngArr) {
@@ -609,7 +620,10 @@ public class QM01SvcImpl implements QM01Svc {
 	                }
 	            }
 	        }
-	        if (isTeamManagerSelfApproved && "Y".equals(paramMap.get("sameTimeResult")) && paramMap.get("actMh") != null && !paramMap.get("actMh").isEmpty()) {
+	        // if (isTeamManagerSelfApproved && "Y".equals(paramMap.get("sameTimeResult")) && paramMap.get("actMh") != null && !paramMap.get("actMh").isEmpty()) {
+	        if (isTeamManagerSelfApproved && "Y".equals(paramMap.get("sameTimeResult"))
+	                && ((paramMap.get("actHr") != null && !paramMap.get("actHr").isEmpty())
+	                    || (paramMap.get("actDay") != null && !paramMap.get("actDay").isEmpty()))) {
 	            String actDeptId = paramMap.get("deptId");
 	            if (actDeptId == null || actDeptId.isEmpty()) actDeptId = paramMap.get("resDeptCd");
 	            if (actDeptId == null || actDeptId.isEmpty()) actDeptId = paramMap.get("deptCd");
@@ -694,6 +708,7 @@ public class QM01SvcImpl implements QM01Svc {
 		// 결재라인 처리 시작 
 		//---------------------------------------------------------------	
 		if( paramMap.containsKey("approvalArr") ) {	
+	        		alignApprovalArrCoCd(paramMap);
 	        		ApprovalLineTypeGuard.normalizeTeamManagerApprovalJson(paramMap, "approvalArr", null, true, "QM01/" + paramMap.get("rsltNo"));
 	        		//결제라인 insert
 	        		result += wb20Svc.insertTodoMaster(paramMap);	
@@ -994,6 +1009,47 @@ public class QM01SvcImpl implements QM01Svc {
     return QM01Mapper.nonOrderStatusList(paramMap);
   }
   
+  /**
+   * 결재선 JSON의 각 행 coCd를 문서 회사코드(paramMap.coCd)로 통일하고 기존 개인 coCd는 todoCoCd로 보존한다.
+   * (타 법인 결재자 포함 시 TB_WB20M03.CO_CD 불일치로 AM 결재선 동기화에서 누락되는 현상 방지)
+   */
+  private void alignApprovalArrCoCd(Map<String, String> paramMap) {
+    if (paramMap == null) {
+      return;
+    }
+    String docCoCd = paramMap.get("coCd");
+    String approvalArrJson = paramMap.get("approvalArr");
+    if (docCoCd == null || docCoCd.trim().isEmpty() || approvalArrJson == null || approvalArrJson.trim().isEmpty()) {
+      return;
+    }
+    try {
+      Gson gson = new GsonBuilder().disableHtmlEscaping().create();
+      Type listType = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+      List<Map<String, String>> list = gson.fromJson(approvalArrJson, listType);
+      if (list == null || list.isEmpty()) {
+        return;
+      }
+      boolean changed = false;
+      for (Map<String, String> row : list) {
+        if (row == null) continue;
+        String rowCoCd = row.get("coCd");
+        if (row.get("todoCoCd") == null || row.get("todoCoCd").trim().isEmpty()) {
+          row.put("todoCoCd", (rowCoCd != null && !rowCoCd.trim().isEmpty()) ? rowCoCd : docCoCd);
+          changed = true;
+        }
+        if (!docCoCd.equals(rowCoCd)) {
+          row.put("coCd", docCoCd);
+          changed = true;
+        }
+      }
+      if (changed) {
+        paramMap.put("approvalArr", gson.toJson(list));
+      }
+    } catch (Exception ignored) {
+      // JSON 파싱 실패 시 원본 유지
+    }
+  }
+
   private void fillAmApplicant(Map<String, String> paramMap, String idKey) {
     String applicantId = paramMap.get(idKey);
     if (applicantId == null || applicantId.trim().isEmpty()) {

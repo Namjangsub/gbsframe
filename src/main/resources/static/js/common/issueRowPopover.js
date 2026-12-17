@@ -345,10 +345,13 @@
 						html += '<div class="popover-box" style="border-left-color: #f2994a;">' + escapeHtml(item.actFdmtSolutCnt) + '</div>';
 					}
 				}
-				if (item.actMh || item.reqAmt) {
+				// if (item.actMh || item.reqAmt) {
+				if (item.actHr || item.actDay || item.reqAmt) {
 					html += '<div class="popover-divider"></div>';
 					var costMh = [];
-					if (item.actMh) costMh.push("공수: " + escapeHtml(item.actMh) + " M/H");
+					// if (item.actMh) costMh.push("공수: " + escapeHtml(item.actMh) + " M/H");
+					if (item.actHr) costMh.push("투입시간: " + escapeHtml(item.actHr) + " 시간");
+					if (item.actDay) costMh.push("소요일수: " + escapeHtml(item.actDay) + " 일");
 					if (item.reqAmt) costMh.push("비용: " + Number(item.reqAmt).toLocaleString() + "원");
 					html += '<div class="popover-item"><b>투입실적:</b> ' + costMh.join(" / ") + '</div>';
 				}
@@ -397,9 +400,16 @@
 						html += '<div class="popover-box" style="border-left-color: #f2994a;">' + escapeHtml(item.actFdmtSolutCnt) + '</div>';
 					}
 				}
-				if (item.actMh) {
+				// if (item.actMh) {
+				// 	html += '<div class="popover-divider"></div>';
+				// 	html += '<div class="popover-item"><b>투입공수:</b> ' + escapeHtml(item.actMh) + ' M/H</div>';
+				// }
+				if (item.actHr || item.actDay) {
 					html += '<div class="popover-divider"></div>';
-					html += '<div class="popover-item"><b>투입공수:</b> ' + escapeHtml(item.actMh) + ' M/H</div>';
+					var hrDay = [];
+					if (item.actHr) hrDay.push("투입시간: " + escapeHtml(item.actHr) + " 시간");
+					if (item.actDay) hrDay.push("소요일수: " + escapeHtml(item.actDay) + " 일");
+					html += '<div class="popover-item"><b>투입실적:</b> ' + hrDay.join(" / ") + '</div>';
 				}
 			}
 		} else if (hasReqNo) {

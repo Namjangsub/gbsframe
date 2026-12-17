@@ -163,7 +163,9 @@ public class QualityAmSyncAdapter implements ErpAmSyncAdapter {
     private void appendResultRows(StringBuilder sb, Map<String, String> info) {
         pair(sb, "실적번호", str(info, "rsltNo"), "발주요청번호", str(info, "reqNo"));
         pair(sb, "결과 등록자", str(info, "resRegNm"), "등록일자", str(info, "resDt"));
-        pair(sb, "조치자 투입공수", str(info, "actMh"), "근본원인", str(info, "fdmtSolutNm"));
+        // pair(sb, "조치자 투입공수", str(info, "actMh"), "근본원인", str(info, "fdmtSolutNm"));
+        pair(sb, "조치자 투입시간", str(info, "actHr"), "소요일수", str(info, "actDay"));
+        wide(sb, "근본원인", str(info, "fdmtSolutNm"));
         wide(sb, "원인", str(info, "measRst"));
         wide(sb, "결과사유", str(info, "resltRst"));
         wide(sb, "근본예방대책", str(info, "fdmtSolutCnt"));

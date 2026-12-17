@@ -136,7 +136,9 @@ public class AM11SvcImpl implements AM11Svc {
             Map<String, String> actMhRow = findActMhRequiredRow(docInfo, lineList, userId);
             docInfo.put("wb24ActMhInputRequired", actMhRow != null ? "Y" : "N");
             if (actMhRow != null) {
-                docInfo.put("wb24ActMhDefault", valueOf(actMhRow.get("actMh")));
+                // docInfo.put("wb24ActMhDefault", valueOf(actMhRow.get("actMh")));
+                docInfo.put("wb24ActHrDefault", valueOf(actMhRow.get("actHr")));
+                docInfo.put("wb24ActDayDefault", valueOf(actMhRow.get("actDay")));
             }
         }
         if ("WB24".equals(erpBizTypeStr) || "QM01".equals(erpBizTypeStr)) {
@@ -3616,17 +3618,27 @@ public class AM11SvcImpl implements AM11Svc {
         return "";
     }
 
-    /** 업무별 승인 추가값 수집 및 WB24 평가팀장 투입공수 검증. */
+    /** 업무별 승인 추가값 수집 및 WB24/QM01 평가팀장 투입시간·소요일수 검증. */
     private Map<String, String> buildBizApprovalExtra(Map<String, Object> docLock, Map<String, Object> actingLine,
             String userId, Map<String, Object> paramMap) {
         Map<String, String> extra = new HashMap<>();
-        Object rawActMh = paramMap.get("actMh");
-        if (rawActMh == null || valueOf(rawActMh).isEmpty()) {
-            rawActMh = paramMap.get("etcField1");
+        // Object rawActMh = paramMap.get("actMh");
+        // if (rawActMh == null || valueOf(rawActMh).isEmpty()) {
+        //     rawActMh = paramMap.get("etcField1");
+        // }
+        // String wb24ActMh = resolveWb24ActMh(docLock, actingLine, userId, rawActMh);
+        // if (wb24ActMh != null) {
+        //     extra.put("actMh", wb24ActMh);
+        // }
+        Object rawActHr = paramMap.get("actHr");
+        Object rawActDay = paramMap.get("actDay");
+        String wb24ActHr = resolveWb24ActHr(docLock, actingLine, userId, rawActHr);
+        String wb24ActDay = resolveWb24ActDay(docLock, actingLine, userId, rawActDay);
+        if (wb24ActHr != null) {
+            extra.put("actHr", wb24ActHr);
         }
-        String wb24ActMh = resolveWb24ActMh(docLock, actingLine, userId, rawActMh);
-        if (wb24ActMh != null) {
-            extra.put("actMh", wb24ActMh);
+        if (wb24ActDay != null) {
+            extra.put("actDay", wb24ActDay);
         }
         String erpBizType = valueOf(docLock.get("erpBizType"));
         if ("WB24".equals(erpBizType)) {
@@ -3635,9 +3647,17 @@ public class AM11SvcImpl implements AM11Svc {
                 extra.put("actDngEval", actDngEval);
             }
         } else if ("QM01".equals(erpBizType)) {
-            String actMh = valueOf(rawActMh).replace(",", "");
-            if (!actMh.isEmpty()) {
-                extra.put("actMh", actMh);
+            // String actMh = valueOf(rawActMh).replace(",", "");
+            // if (!actMh.isEmpty()) {
+            //     extra.put("actMh", actMh);
+            // }
+            String actHr = valueOf(rawActHr).replace(",", "").trim();
+            if (!actHr.isEmpty() && !extra.containsKey("actHr")) {
+                extra.put("actHr", actHr);
+            }
+            String actDay = valueOf(rawActDay).replace(",", "").trim();
+            if (!actDay.isEmpty() && !extra.containsKey("actDay")) {
+                extra.put("actDay", actDay);
             }
             String sameTimeResultChk = valueOf(paramMap.get("sameTimeResultChk"));
             if (!sameTimeResultChk.isEmpty()) {
@@ -3658,28 +3678,55 @@ public class AM11SvcImpl implements AM11Svc {
         return extra;
     }
 
-    /** WB24/QM01 담당팀장 투입공수 검증. 본인 팀장 결재 행이면 정규화된 값을, 대상이 아니면 null(입력값 무시)을 반환한다. */
-    private String resolveWb24ActMh(Map<String, Object> docLock, Map<String, Object> amLine, String userId, Object rawActMh) {
+    /** WB24/QM01 담당팀장 투입시간 검증(소수 허용, 0 ~ 1200). 본인 팀장 결재 행이면 정규화된 값을, 대상이 아니면 null을 반환한다. */
+    private String resolveWb24ActHr(Map<String, Object> docLock, Map<String, Object> amLine, String userId, Object rawActHr) {
         if (findWb24TeamManagerRow(docLock, amLine, userId) == null) {
             return null;
         }
-        String value = rawActMh == null ? "" : String.valueOf(rawActMh).replace(",", "").trim();
+        String value = rawActHr == null ? "" : String.valueOf(rawActHr).replace(",", "").trim();
         if (value.isEmpty()) {
-            throw new IllegalArgumentException("팀장은 투입공수를 입력해야 결재를 처리할 수 있습니다.");
+            throw new IllegalArgumentException("팀장은 투입시간을 입력해야 결재를 처리할 수 있습니다.");
         }
-        BigDecimal actMh;
+        BigDecimal actHr;
         try {
-            actMh = new BigDecimal(value);
+            actHr = new BigDecimal(value);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("투입공수는 숫자로 입력해주세요.");
+            throw new IllegalArgumentException("투입시간은 숫자로 입력해주세요.");
         }
-        if (actMh.compareTo(BigDecimal.ZERO) < 0) {
-            throw new IllegalArgumentException("투입공수는 0 이상으로 입력해주세요.");
+        if (actHr.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("투입시간은 0 이상으로 입력해주세요.");
         }
-        if (actMh.compareTo(new BigDecimal("150")) > 0) {
-            throw new IllegalArgumentException("투입공수는 150 이하로 입력해주세요.");
+        if (actHr.compareTo(new BigDecimal("1200")) > 0) {
+            throw new IllegalArgumentException("투입시간은 1200 이하로 입력해주세요.");
         }
-        return actMh.stripTrailingZeros().toPlainString();
+        return actHr.stripTrailingZeros().toPlainString();
+    }
+
+    /** WB24/QM01 담당팀장 소요일수 검증(정수만 허용, 0 ~ 150). 본인 팀장 결재 행이면 정규화된 값을, 대상이 아니면 null을 반환한다. */
+    private String resolveWb24ActDay(Map<String, Object> docLock, Map<String, Object> amLine, String userId, Object rawActDay) {
+        if (findWb24TeamManagerRow(docLock, amLine, userId) == null) {
+            return null;
+        }
+        String value = rawActDay == null ? "" : String.valueOf(rawActDay).replace(",", "").trim();
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException("팀장은 소요일수를 입력해야 결재를 처리할 수 있습니다.");
+        }
+        if (!value.matches("^[0-9]+$")) {
+            throw new IllegalArgumentException("소요일수는 0 이상의 정수로 입력해주세요.");
+        }
+        int actDay;
+        try {
+            actDay = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("소요일수는 0 이상의 정수로 입력해주세요.");
+        }
+        if (actDay < 0) {
+            throw new IllegalArgumentException("소요일수는 0 이상으로 입력해주세요.");
+        }
+        if (actDay > 150) {
+            throw new IllegalArgumentException("소요일수는 150 이하로 입력해주세요.");
+        }
+        return String.valueOf(actDay);
     }
 
     /** 업무별 승인 추가값 중계 지점. */
@@ -3703,36 +3750,46 @@ public class AM11SvcImpl implements AM11Svc {
                 approvalParam.put("issNo", issNo);
             }
         }
-        // 조회 행의 기존 ETC_FIELD1(ACT_MH)을 etcField1로 되써서 updateApprovalLine의 ETC_FIELD1 NULL 덮어쓰기를 막는다.
-        String stored = approvalParam.get("actMh");
-        if (stored != null) {
-            approvalParam.put("etcField1", stored);
-        }
+        // String stored = approvalParam.get("actMh");
+        // if (stored != null) {
+        //     approvalParam.put("etcField1", stored);
+        // }
         String actDngEval = extra.get("actDngEval");
         if (actDngEval != null && !actDngEval.isEmpty()) {
             approvalParam.put("actDngEval", actDngEval);
         }
-        String actMh = extra.get("actMh");
-        if (actMh == null) {
+        String actHr = extra.get("actHr");
+        String actDay = extra.get("actDay");
+        if (actHr == null && actDay == null) {
             return;
         }
-        approvalParam.put("actMh", actMh);
-        approvalParam.put("etcField1", actMh);
+        if (actHr != null) {
+            approvalParam.put("actHr", actHr);
+        }
+        if (actDay != null) {
+            approvalParam.put("actDay", actDay);
+        }
         approvalParam.put("deptId", wb24ActorDeptId(userId));
     }
 
     private void applyQm01ApprovalExtra(Map<String, String> approvalParam, String userId, Map<String, String> extra) {
-        String stored = approvalParam.get("actMh");
-        if (stored != null) {
-            approvalParam.put("etcField1", stored);
+        // String stored = approvalParam.get("actMh");
+        // if (stored != null) {
+        //     approvalParam.put("etcField1", stored);
+        // }
+        String actHr = extra.get("actHr");
+        if (actHr != null && !actHr.isEmpty()) {
+            approvalParam.put("actHr", actHr);
         }
-        String actMh = extra.get("actMh");
-        if (actMh != null && !actMh.isEmpty()) {
-            approvalParam.put("actMh", actMh);
-            approvalParam.put("etcField1", actMh);
+        String actDay = extra.get("actDay");
+        if (actDay != null && !actDay.isEmpty()) {
+            approvalParam.put("actDay", actDay);
         }
-        String effectiveActMh = approvalParam.get("actMh");
-        if (effectiveActMh != null && !effectiveActMh.trim().isEmpty()) {
+        String effectiveActHr = approvalParam.get("actHr");
+        String effectiveActDay = approvalParam.get("actDay");
+        boolean hasTeamEffort = (effectiveActHr != null && !effectiveActHr.trim().isEmpty())
+                || (effectiveActDay != null && !effectiveActDay.trim().isEmpty());
+        if (hasTeamEffort) {
             String sameTimeResultChk = extra.get("sameTimeResultChk");
             if (sameTimeResultChk == null || sameTimeResultChk.isEmpty()) {
                 sameTimeResultChk = approvalParam.get("sameTimeResult");
@@ -3748,8 +3805,7 @@ public class AM11SvcImpl implements AM11Svc {
         if (actTeamManager == null || actTeamManager.isEmpty()) {
             actTeamManager = approvalParam.get("deptTeamManager");
         }
-        if ((actTeamManager == null || actTeamManager.isEmpty())
-                && effectiveActMh != null && !effectiveActMh.trim().isEmpty()) {
+        if ((actTeamManager == null || actTeamManager.isEmpty()) && hasTeamEffort) {
             actTeamManager = "TEAM01";
         }
         if (actTeamManager != null && !actTeamManager.isEmpty()) {
@@ -3764,9 +3820,9 @@ public class AM11SvcImpl implements AM11Svc {
         if (deptId != null && !deptId.isEmpty()) {
             approvalParam.put("deptId", deptId);
         }
-        // WB20SvcImpl(TODODIV2030)은 workRptNo/issNo가 있을 때만 TB_QM01P01 팀 공수(SALE/DSGN/MATR/PROD_TEAM_MD)를 갱신한다.
+        // WB20SvcImpl(TODODIV2030)은 workRptNo/issNo가 있을 때만 TB_QM01P01 팀 투입시간/소요일수(SALE/DSGN/MATR/PROD_TEAM_HR/DAY)를 갱신한다.
         // selectGetApprovalList에는 workRptNo가 포함되지 않으므로 QM01 원천 요청서에서 보강한다.
-        if (effectiveActMh != null && !effectiveActMh.trim().isEmpty()
+        if (hasTeamEffort
                 && valueOf(approvalParam.get("workRptNo")).isEmpty()
                 && valueOf(approvalParam.get("issNo")).isEmpty()
                 && qm01Mapper != null) {
