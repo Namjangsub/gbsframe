@@ -13,6 +13,8 @@
 			<input type="hidden" id="ordCoCd" name="ordCoCd">
 			<input type="hidden" id="userId" name="userId"> 
 			<input type="hidden" id="pgmId" name="pgmId" value="IM0101P01"> 
+			<input type="hidden" id="jobLevel" name="jobLevel" value="">
+			<input type="hidden" id="execTeamId" name="execTeamId" value="">
 			<input type="hidden" id="ordrgMngNm" name="creatNm" value="">
 			<!-- 알림톡발송용 생성자명(발주담당자) -->
 			<input type="hidden" id="ordrgMngTelNo" name="ordrgMngTelNo" value="">
@@ -129,7 +131,7 @@
                         <div class="search_form">
                             <input type="hidden" id="execActDept" name="execActDept" required msg="검토부서">
                             <input type="text" id="execActDeptNm" name="execActDeptNm" onkeyUp="if(window.event.keyCode == 8){execActDept.value = ''};" readonly>
-                            <a onclick="openDeptTree();"><i class="i_search_w"></i></a>
+                            <button type="button" id="execActDeptSearchBtn" onclick="openDeptTree();" style="border: 0; top: 0; bottom: 0; cursor: pointer;"><i class="i_search_w"></i></button>
                         </div>
 					</td>
 					<td colspan="6">
@@ -257,6 +259,7 @@
 	let jobLevel = 0;		//0:등록,  1:검토부서 처리, 2:검토부서의견, 3:평가결과 등록 
 	let currFormId = '#popForm';
 	let imprvmNo = '';
+	let initialTodoRow = {};	// fileTree.js가 gridObj를 비우기 전에 To-Do 행 정보 백업
     var approvalList = null;
     var hasImprApproval = false;
     var hasExecApproval = false;
@@ -495,6 +498,24 @@
 		actionType = modalStack.last().paramObj.actionType;
 		jobLevel = modalStack.last().paramObj.jobLevel;
 		imprvmNo = modalStack.last().paramObj.imprvmNo;
+		// fileTree.js가 modalStack.last().paramObj.gridObj를 초기화하기 전에 미리 백업
+		(function() {
+			const rawGridObj = modalStack.last().paramObj.gridObj;
+			if (rawGridObj) {
+				try {
+					initialTodoRow = (typeof rawGridObj === 'string') ? JSON.parse(rawGridObj) : rawGridObj;
+				} catch (e) {
+					initialTodoRow = {};
+				}
+			}
+		})();
+		// 개선제안서 결재건은 '수정 및 결재처리' 버튼으로 일괄 처리하므로 fileTree.js의 중복 '결재처리' 버튼만 숨김 (공유처리 버튼은 유지)
+		window.canShowApprovalWorkingBtn = function(row) {
+			if (row && (row.creatPgm === 'IM0101P01' || row.todoDiv2CodeId === 'TODODIV2150' || row.todoDiv2CodeId === 'TODODIV2160')) {
+				return row.todoDiv1CodeNm === '공유';
+			}
+			return true;
+		};
 		$(currFormId + ' #userId').val(jwt.userId);
 		$(currFormId + ' #imprvmId').val(jwt.userId);
 		$(currFormId + ' #imprvmIdNm').val(jwt.userNm);
@@ -607,12 +628,36 @@
 		//  3단계 : IMPRSTS03 --> 검토단계 , jobLevel = 3 , actionType = 'U'
 		//  4단계 : IMPRSTS04 --> 결과단계 , jobLevel = 4 , actionType = 'U' --> IMPRSTS09
 		//*********************************************************************************************************
+		if (jobLevel == '0') {
+			// 대시보드 등에서 조회 전용으로 열린 경우: 현재 상태에 맞는 영역만 표시하고 전체 읽기전용 처리
+			if (imprvmStsCd == 'IMPRSTS01') {
+				$('.level1').hide();
+				$('.execArea').hide();
+				$('.evalArea').hide();
+			} else if (imprvmStsCd == 'IMPRSTS02' || imprvmStsCd == 'IMPRSTS03') {
+				$('.evalArea').hide();
+			}
+			$('.imprArea, .level1, .execArea, .evalArea').css({'background-color':'#e6e6e6', 'pointer-events':'none'});
+			$('.imprArea th, .level1 th, .execArea th, .evalArea th').removeClass('hit');
+			level1Key.forEach(selector => { $('#'+selector).removeAttr('required', true); });
+			execAreaKey.forEach(selector => { $('#'+selector).removeAttr('required', true); });
+			evalAreaKey.forEach(selector => { $('#'+selector).removeAttr('required', true); });
+			$('#actionBtn').hide();
+			$('#reportBtn').show();
+			return;
+		}
 		if (jobLevel == '2') {
 			imprvmStsCd = 'IMPRSTS02';
+			$('#actionBtn').text('수정 및 결재처리').show();
+			$('#reportBtn').show();
 		} else if (jobLevel == '3') {
 			imprvmStsCd = 'IMPRSTS03';
+			$('#actionBtn').text('수정 및 결재처리').show();
+			$('#reportBtn').show();
 		} else if (jobLevel == '4') {
 			imprvmStsCd = 'IMPRSTS04';
+			$('#actionBtn').text('수정 및 결재처리').show();
+			$('#reportBtn').show();
 		} 
 
 		$(currFormId + ' #imprvmStsCd').val(imprvmStsCd);
@@ -736,6 +781,29 @@
 			//작업 컨트롤을 위한 Data의 작업 단계를 저장함
 			$(currFormId + ' #imprvmStsCdOrg').val(data.result.imprvmStsCd);
 
+			// 대시보드(To-Do List)에서 조회 시 현재 문서 상태와 로그인 사용자 권한에 맞는 작업 단계로 자동 진입
+			const curParamObj = modalStack.last().paramObj || {};
+			const isFromTodo = (curParamObj.todoView === 'INQ' || curParamObj.viewMode == 1);
+			if (isFromTodo) {
+				const isManager = SPECRTS16.replace(/\s/g, '').split(',').filter(Boolean).includes(jwt.userId) || jwt.userId === 'js.nam';
+				const stsCd = data.result.imprvmStsCd || '';
+				const execDept5 = (data.result.execActDept || '').slice(0, 5);
+				const userDept5 = (jwt.deptId || '').slice(0, 5);
+				const todoRow = (initialTodoRow && Object.keys(initialTodoRow).length > 0) ? initialTodoRow : (curParamObj.gridObj || {});
+				const isPendingTodoReceiver = (todoRow.todoId === jwt.userId && todoRow.sanctnSttus === 'N' && todoRow.todoDiv1CodeId === 'TODODIV20');
+
+				if (stsCd === 'IMPRSTS01' && isManager) {
+					jobLevel = '2';	// 검토부서 지정
+				} else if (stsCd === 'IMPRSTS02' && ((execDept5 && execDept5 === userDept5) || isPendingTodoReceiver || jwt.userId === 'js.nam')) {
+					jobLevel = '3';	// 검토부서 의견 등록
+				} else if (stsCd === 'IMPRSTS03' && isManager) {
+					jobLevel = '4';	// 평가결과 등록 + 출력
+				} else {
+					jobLevel = '0';	// 평가완료 또는 권한 외(공유 확인 등) -> 조회 전용
+				}
+			}
+			$(currFormId + ' #jobLevel').val(jobLevel);
+
 			// 
 			if (jobLevel == '1' && $("#imprvmStsCd").val() !== 'IMPRSTS01') {
 				$('#actionBtn').hide();
@@ -786,7 +854,9 @@
 							$('#imprvmNo').val(data.imprvmNo);
 							alert(data.resultMessage);
 							kakaoTodo();
-							gridView.setData(0);
+							if (typeof gridView !== 'undefined' && gridView && typeof gridView.setData === 'function') {
+								gridView.setData(0);
+							}
 							modalStack.close();
 						}
 					});
@@ -808,7 +878,9 @@
 						alert(data.resultMessage);
 						if (data.resultCode == 200) {
 							kakaoTodo();
-							gridView.setData(0);
+							if (typeof gridView !== 'undefined' && gridView && typeof gridView.setData === 'function') {
+								gridView.setData(0);
+							}
 							modalStack.close();
 						}
 					});
@@ -853,7 +925,9 @@
 		//  4단계 : IMPRSTS04 --> 결과단계 , jobLevel = 4 , actionType = 'U' --> IMPRSTS09
 		//*********************************************************************************************************
 		
+		formData.set("jobLevel", String(jobLevel || ''));
 		if (jobLevel == '3') {
+			$(currFormId + ' #execTeamId').val(jwt.userId);
 			formData.set("execTeamId", jwt.userId);
 			formData.set("execTeamDttm", moment().format('YYYY/MM/DD HH:mm:ss'));
 		} 
@@ -929,9 +1003,16 @@
 
 	function processApprovalGrid(gridView, formDataKey, paramObj, currFormId, modalStack) {
 		const rowSharngList = (gridView && gridView.target && Array.isArray(gridView.target.list)) ? gridView.target.list : [];
-		const ParamObj = { ...paramObj };
-		ParamObj.rsltNo = $(`${currFormId} #imprvmNo`).val();
-		ParamObj.actionType = 'U'; // 결재모드는 수정으로 접근하기 위함
+		const curImprvmNo = $(`${currFormId} #imprvmNo`).val();
+		const ParamObj = {
+			actionType: 'U', // 결재모드는 수정으로 접근하기 위함
+			jobLevel: paramObj.jobLevel,
+			imprvmNo: curImprvmNo,
+			rsltNo: curImprvmNo,
+			coCd: $(`${currFormId} #coCd`).val(),
+			userId: jwt.userId,
+			pgmId: paramObj.pgmId || 'IM0101M01'
+		};
 
 		const approvalArr = [];
 		if (rowSharngList.length > 0) {
@@ -1257,6 +1338,7 @@
 				, "ordrgMngNm": $(currFormId + ' #imprvmId').val()			//발주작성자(담당자)
 				, "ordrgMngTelNo": teleNo		//담당자전화번호
 				, "creatPgm"  : 'IM0101P01'
+				, "chkSentYn" : "Y"
 		}
 		commKaKaoSendTodo(param);
 
@@ -1275,6 +1357,7 @@
 					, "ordrgMngNm": $(currFormId + ' #imprvmId').val()			//발주작성자(담당자)
 					, "ordrgMngTelNo": teleNo		//담당자전화번호
 					, "creatPgm"  : 'IM0101P01'
+					, "chkSentYn" : "Y"
 		}
 		commKaKaoSendTodo(param2);
 
@@ -1328,7 +1411,7 @@
 			param.sendDt = sendObj.sendDt;
 
 			if(mobile == "" || mobile == null) {
-				alert('수신전화번호가 없습니다.\r\n['+clntNm+'] 거래처관리의 사업부 첫번째 항목을 확인해 주십시오.');
+				alert('수신전화번호가 없습니다.\r\n['+(param.clntNm || '')+'] 거래처관리의 사업부 첫번째 항목을 확인해 주십시오.');
 				return;
 			}
 			if(talkMessage == "" || talkMessage == null) {
@@ -1388,26 +1471,34 @@
 
     //개선제안서 결재자 정보 추가
 	function selectTeamManagerApprovalAdd() {
-    	let appshaList = gridViewPop1.target.getList();
-
 		var appArray = [];	//결재권자 정보
 		var shaArray = [];	//공유자 정보
 
-        appshaList.forEach(item => (item.gb === "결재" ? appArray : shaArray).push(item));
-
-// 		//작성자의 팀장 정보 가져와서  결제자에  추가
-		if (jobLevel == '1' || jobLevel == '3') {
-			// appArray = approvalTeamManagerSpecialInfoData('ycy', appArray);
-			// appArray = approvalTeamManagerSpecialInfoData('cyh', appArray);
-			// appArray = approvalTeamManagerSpecialInfoData('kcg3190', appArray);
-			// appArray = approvalTeamManagerSpecialInfoData('jwc', appArray);
-			// 일정관리자들에게 공유 알림톡 발송
-			SPECRTS16.replace(/\s/g, '').split(',').filter(Boolean).forEach(userId => appArray = approvalTeamManagerSpecialInfoData(userId, appArray));
-			if (jobLevel == '3') {
-				appArray = approvalTeamManagerSpecialInfoData($("#imprvmId").val(), appArray)
-			}
+		if (jobLevel == '1') {
+			// 1단계(최초등록): 개선제안서 관리자에게 결재 알림톡 발송
+			SPECRTS16.replace(/\s/g, '').split(',').filter(Boolean).forEach(userId => appArray = approvalTeamManagerSpecialInfoData(userId, appArray, "결재"));
 		} else if (jobLevel == '2') {
-			appArray = selectDept2TeamManagerInfo($("#execActDept").val(), appArray);
+			// 2단계(검토부서 지정): 검토부서 팀장에게 결재 알림톡 발송
+			appArray = selectDept2TeamManagerInfo($("#execActDept").val(), appArray, "결재");
+		} else if (jobLevel == '3') {
+			// 3단계(검토의견 등록): 개선제안서 관리자에게 결재 + 작성자에게 공유 알림톡 발송
+			SPECRTS16.replace(/\s/g, '').split(',').filter(Boolean).forEach(userId => appArray = approvalTeamManagerSpecialInfoData(userId, appArray, "결재"));
+			const writerId = $("#imprvmId").val();
+			if (writerId && !appArray.some(item => item.usrNm === writerId)) {
+				shaArray = approvalTeamManagerSpecialInfoData(writerId, shaArray, "공유");
+			}
+		} else if (jobLevel == '4') {
+			// 4단계(평가결과 등록): 검토부서 담당자 + 작성자에게 평가완료 공유 알림톡 발송
+			const writerId = $("#imprvmId").val();
+			if (writerId) {
+				shaArray = approvalTeamManagerSpecialInfoData(writerId, shaArray, "공유");
+			}
+			const reviewerId = $("#execTeamId").val();
+			if (reviewerId) {
+				shaArray = approvalTeamManagerSpecialInfoData(reviewerId, shaArray, "공유");
+			} else if ($("#execActDept").val()) {
+				shaArray = selectDept2TeamManagerInfo($("#execActDept").val(), shaArray, "공유");
+			}
 		}
 		
 		gridViewPop1.setData2(appArray.concat(shaArray));
@@ -1447,7 +1538,7 @@
 	}
 
 	//특정담당자 정보 가져오기
-	function approvalTeamManagerSpecialInfoData(appUserId, appArray) {
+	function approvalTeamManagerSpecialInfoData(appUserId, appArray, gb = "결재") {
 		var formData = {
 				"userId" : appUserId,
 		}
@@ -1459,7 +1550,7 @@
 					//Array에 usrNm 의 값중에 list.id와 같은 값이 있으면 true
 				} else {
 					appArray.push({
-								gb: "결재",
+								gb: gb,
 								usrNm: list.id,
 								name: list.name,
 								jik: list.levelNm,
@@ -1511,7 +1602,7 @@
 	
 
     //부서코드로 팀장 정보 가져오기
-	function selectDept2TeamManagerInfo(deptId, appArray) {
+	function selectDept2TeamManagerInfo(deptId, appArray, gb = "결재") {
 
 		// TRN30(트루넷직접매출) 일때는 TRN50(트루넷외주구매팀)의 허상렬 부장에게 알림을 보내기 위함
 		if (deptId.slice(0,3) == 'TRN') {
@@ -1528,7 +1619,7 @@
         			//Array에 usrNm 의 값중에 list.id와 같은 값이 있으면 true
         		} else {
         			appArray.push({
-		                        gb: "결재",
+		                        gb: gb,
 		                        usrNm: list.id,
 		                        name: list.name,
 		                        jik: list.levelNm,

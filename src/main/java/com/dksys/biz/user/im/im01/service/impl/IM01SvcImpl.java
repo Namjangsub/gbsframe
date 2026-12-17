@@ -163,6 +163,45 @@ public class IM01SvcImpl implements IM01Svc {
         // wb20Svc.insertTodoMaster(paramMap); 에서는 결재자 정보를 approvalArr 키값으로 처리하고 있음
         // ---------------------------------------------------------------
 
+        // 이전 단계 미결재건 일괄 자동 결재완료 처리 (2:부서지정, 3:검토의견, 4:평가등록)
+        String jobLevel = paramMap.get("jobLevel");
+        if ("2".equals(jobLevel) || "3".equals(jobLevel) || "4".equals(jobLevel)) {
+            HashMap<String, String> completeParam = new HashMap<>();
+            completeParam.put("reqNo", paramMap.get("imprvmNo"));
+            completeParam.put("userId", paramMap.get("userId"));
+            if ("2".equals(jobLevel)) {
+                // 1단계 개선관리자 미결재건(TODODIV2150) 일괄 완료 처리
+                completeParam.put("todoDiv1CodeId", "TODODIV20");
+                completeParam.put("todoDiv2CodeId", "TODODIV2150");
+                String deptNm = paramMap.get("execActDeptNm");
+                completeParam.put("todoCfOpn", (deptNm != null && !deptNm.trim().isEmpty())
+                        ? "검토부서 지정 완료(" + deptNm.trim() + ")"
+                        : "검토부서 지정 완료");
+                im01Mapper.updateCompletePrevTodo(completeParam);
+            } else if ("3".equals(jobLevel)) {
+                // 2단계 검토부서 팀장 미결재건(TODODIV2150) 일괄 완료 처리
+                completeParam.put("todoDiv1CodeId", "TODODIV20");
+                completeParam.put("todoDiv2CodeId", "TODODIV2150");
+                completeParam.put("todoCfOpn", "검토의견 등록 완료");
+                im01Mapper.updateCompletePrevTodo(completeParam);
+            } else if ("4".equals(jobLevel)) {
+                // 3단계 개선관리자 미결재건(TODODIV2160) 일괄 완료 처리
+                completeParam.put("todoDiv1CodeId", "TODODIV20");
+                completeParam.put("todoDiv2CodeId", "TODODIV2160");
+                completeParam.put("todoCfOpn", "평가결과 등록 완료");
+                im01Mapper.updateCompletePrevTodo(completeParam);
+
+                // 3단계 미확인 공유건(TODODIV1160)도 정리하여 4단계 평가완료 공유만 깔끔하게 발송
+                HashMap<String, String> completeShareParam = new HashMap<>();
+                completeShareParam.put("reqNo", paramMap.get("imprvmNo"));
+                completeShareParam.put("userId", paramMap.get("userId"));
+                completeShareParam.put("todoDiv1CodeId", "TODODIV10");
+                completeShareParam.put("todoDiv2CodeId", "TODODIV1160");
+                completeShareParam.put("todoCfOpn", "평가결과 등록 완료");
+                im01Mapper.updateCompletePrevTodo(completeShareParam);
+            }
+        }
+
         String approvalJson = paramMap.get("approvalArr");
         String trimmedApprovalJson = (approvalJson == null) ? "" : approvalJson.trim();
         boolean hasValidApprovalJson = !trimmedApprovalJson.isEmpty()

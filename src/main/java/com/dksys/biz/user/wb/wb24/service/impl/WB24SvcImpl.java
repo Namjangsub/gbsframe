@@ -32,7 +32,7 @@ import com.google.gson.reflect.TypeToken;
 public class WB24SvcImpl implements WB24Svc {
 
 	// 화면 actEditorYn 특수부서 조치담당자 기준(WB2401P11)
-	private static final List<String> ISSUE_ACT_EDITOR_SPECIAL_DEPT_CDS = Arrays.asList("TRN50", "GUN60", "GUN70");
+	private static final List<String> ISSUE_ACT_EDITOR_SPECIAL_DEPT_CDS = Arrays.asList("TRN30", "TRN50", "GUN60", "GUN70");
 
 	@Autowired
 	WB24Mapper wb24Mapper;

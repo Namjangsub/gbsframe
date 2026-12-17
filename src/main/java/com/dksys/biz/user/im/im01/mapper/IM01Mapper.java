@@ -36,6 +36,8 @@ public interface IM01Mapper {
 
     void deleteDelApprovalgList1(Map<String, String> paramMap);
 
+    int updateCompletePrevTodo(Map<String, String> paramMap);
+
     void deleteImprovementNoAllList(Map<String, String> paramMap);
 	  
 }
