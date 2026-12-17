@@ -1749,10 +1749,23 @@ function checkMenuAuth(accessList) {
 		$('.menu').html(html);
 
 		$.each(accessList, function(idx, item){
-			if(item.menuType == "HTML" && item.useYn == 'Y') {
+			if(item.menuType == "GROUP" && item.useYn == 'Y') {
+				html = '<dt class="sub-menu-group" data-group-id="'+item.menuId+'">'+item.menuNm+'</dt>';
+				$("#"+item.upMenuId).append(html);
+			} else if(item.menuType == "HTML" && item.useYn == 'Y') {
 				html = '<dl><dd><a href="'+item.menuUrl+'" id="'+item.originId+'" onclick="setCookie(\'menuSaveYn\', \''+item.saveYn+'\', 1); insertPgmHistory(\''+item.menuUrl+'\');">'+item.menuNm+'</a></dd></dl>';
 				$("#"+item.upMenuId).append(html);
 			}
+		});
+
+		// 권한 있는 하위 메뉴가 0건인 빈 GROUP 소제목 자동 숨김
+		$(".sub_menu > dl").each(function() {
+			$(this).children("dt.sub-menu-group").each(function() {
+				var $next = $(this).next();
+				if ($next.length === 0 || $next.hasClass("sub-menu-group")) {
+					$(this).remove();
+				}
+			});
 		});
 
 		//+, - ==> 문자 바꿀때는 주의할 것 백단에서 Insert, Delete문 분기문자로 인식하고 있음.
@@ -1850,7 +1863,286 @@ function checkMenuAuth(accessList) {
 		} catch (e) {
 			console.warn("상단 즐겨찾기 바로가기 렌더링 실패:", e);
 		}
+
+		// 전 화면 공통: 좌측 즐겨찾기 상단 메뉴 빠른검색 초기화
+		try {
+			initGlobalMenuSearch(accessList);
+		} catch (e) {
+			console.warn("좌측 메뉴 검색 초기화 실패:", e);
+		}
 	}
+
+/**
+ * 전 화면 공통: 좌측 사이드바 즐겨찾기 상단 메뉴 검색(메뉴명 / 화면코드) 및 즉시 실행
+ * - 로그인 사용자 권한이 있는 accessList(menuType='HTML', useYn='Y')만 검색 대상으로 색인
+ * - 위/아래 방향키, Enter 즉시 실행, ESC 닫기, 외부 클릭 닫기 지원
+ */
+function initGlobalMenuSearch(accessList) {
+	var $wrap = $('#menu_search_wrap');
+	var $input = $('#globalMenuSearchInput');
+	var $clear = $('#globalMenuSearchClear');
+	var $results = $('#globalMenuSearchResults');
+	if ($wrap.length === 0 || $input.length === 0 || $results.length === 0) return;
+
+	var folderNameMap = {};
+	if (Array.isArray(accessList)) {
+		for (var fi = 0; fi < accessList.length; fi++) {
+			var fItem = accessList[fi];
+			if (!fItem || fItem.menuType !== 'FOLDER' || fItem.useYn !== 'Y' || !fItem.menuId) continue;
+			// 관리자(MENU100), 즐겨찾기(U99), 모바일 폴더 제외 — 일반 사용자 메뉴 폴더만 허용
+			if (fItem.upMenuId === 'MENU100' || fItem.menuId === 'MENU100' || fItem.menuId === 'U99') continue;
+			if (fItem.upMenuId && fItem.upMenuId !== 'U00') continue;
+			if (/모바일/i.test(fItem.menuNm || '') || /\/mobile\//i.test(fItem.menuUrl || '')) continue;
+			folderNameMap[fItem.menuId] = fItem.menuNm || '';
+		}
+	}
+
+	var searchIndex = [];
+	var seenKey = {};
+	if (Array.isArray(accessList)) {
+		for (var i = 0; i < accessList.length; i++) {
+			var item = accessList[i];
+			if (!item || item.menuType !== 'HTML' || item.useYn !== 'Y') continue;
+			// 일반 사용자 메뉴 폴더(U00 하위)에 속한 항목만 색인 (관리자·즐겨찾기·모바일 폴더 제외)
+			if (!item.upMenuId || !folderNameMap[item.upMenuId]) continue;
+			var rawUrl = $.trim(item.menuUrl || '');
+			var rawNm = $.trim(item.menuNm || '');
+			if (!rawUrl || rawUrl === '-' || !rawNm) continue;
+			if (/^-+$/.test(rawNm)) continue; // 임시 구분선 더미 제외
+
+			var pureUrl = rawUrl.split('?')[0].split('#')[0].trim();
+			// 모바일 전용 경로 및 모바일 화면(*_M.html) 제외
+			if (/\/mobile\//i.test(pureUrl) || /_m\.html?$/i.test(pureUrl)) continue;
+			var fileName = pureUrl.substring(pureUrl.lastIndexOf('/') + 1);
+			var screenCode = fileName.replace(/\.html?$/i, '');
+			var dedupeKey = pureUrl.toLowerCase() + '|' + rawNm;
+			if (seenKey[dedupeKey]) continue;
+			seenKey[dedupeKey] = true;
+
+			var parentNm = folderNameMap[item.upMenuId] || '';
+			searchIndex.push({
+				menuId: item.originId || item.menuId || '',
+				menuNm: rawNm,
+				menuNmLower: rawNm.toLowerCase(),
+				menuNmCompact: rawNm.replace(/\s+/g, '').toLowerCase(),
+				screenCode: screenCode,
+				screenCodeLower: screenCode.toLowerCase(),
+				parentNm: parentNm,
+				parentNmLower: parentNm.toLowerCase(),
+				menuIdLower: String(item.originId || item.menuId || '').toLowerCase(),
+				menuUrl: rawUrl,
+				saveYn: item.saveYn || 'Y'
+			});
+		}
+	}
+
+	var currentMatches = [];
+	var activeIdx = -1;
+
+	function escapeHtmlText(str) {
+		return String(str || '')
+			.replace(/&/g, '&amp;')
+			.replace(/</g, '&lt;')
+			.replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;');
+	}
+
+	function highlightText(text, tokens) {
+		var safe = escapeHtmlText(text);
+		if (!tokens || tokens.length === 0) return safe;
+		var escapedTokens = [];
+		for (var t = 0; t < tokens.length; t++) {
+			if (tokens[t]) {
+				escapedTokens.push(tokens[t].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+			}
+		}
+		if (escapedTokens.length === 0) return safe;
+		var re = new RegExp('(' + escapedTokens.join('|') + ')', 'gi');
+		return safe.replace(re, '<mark>$1</mark>');
+	}
+
+	function executeMenuItem(item) {
+		if (!item || !item.menuUrl) return;
+		setCookie('menuSaveYn', item.saveYn || 'Y', 1);
+		if (typeof insertPgmHistory === 'function') {
+			insertPgmHistory(item.menuUrl);
+		}
+		location.href = item.menuUrl;
+	}
+
+	function updateActiveItem(newIdx) {
+		var $items = $results.find('.menu-search-item');
+		if ($items.length === 0) {
+			activeIdx = -1;
+			return;
+		}
+		if (newIdx < 0) newIdx = $items.length - 1;
+		if (newIdx >= $items.length) newIdx = 0;
+		activeIdx = newIdx;
+		$items.removeClass('active');
+		var $active = $items.eq(activeIdx).addClass('active');
+		if ($active.length && $active[0].scrollIntoView) {
+			$active[0].scrollIntoView({ block: 'nearest' });
+		}
+	}
+
+	function closeResults() {
+		$results.hide().empty();
+		currentMatches = [];
+		activeIdx = -1;
+	}
+
+	function renderSearchResults(keyword) {
+		var trimmed = $.trim(keyword || '');
+		$clear.toggle(trimmed.length > 0);
+		if (!trimmed) {
+			closeResults();
+			return;
+		}
+
+		var tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+		var compactQuery = trimmed.replace(/\s+/g, '').toLowerCase();
+		var scored = [];
+
+		for (var i = 0; i < searchIndex.length; i++) {
+			var entry = searchIndex[i];
+			var allMatch = true;
+			var bestRank = 99;
+
+			for (var t = 0; t < tokens.length; t++) {
+				var tk = tokens[t];
+				var inNm = entry.menuNmLower.indexOf(tk) !== -1 || entry.menuNmCompact.indexOf(tk) !== -1;
+				var inCode = entry.screenCodeLower.indexOf(tk) !== -1;
+				var inParent = entry.parentNmLower.indexOf(tk) !== -1;
+				var inId = entry.menuIdLower.indexOf(tk) !== -1;
+
+				if (!inNm && !inCode && !inParent && !inId) {
+					allMatch = false;
+					break;
+				}
+			}
+
+			if (!allMatch) {
+				if (entry.menuNmCompact.indexOf(compactQuery) === -1 && entry.screenCodeLower.indexOf(compactQuery) === -1) {
+					continue;
+				}
+			}
+
+			if (entry.screenCodeLower === compactQuery || entry.menuNmCompact === compactQuery) {
+				bestRank = 1;
+			} else if (entry.menuNmCompact.indexOf(compactQuery) === 0 || entry.screenCodeLower.indexOf(compactQuery) === 0) {
+				bestRank = 2;
+			} else if (entry.menuNmLower.indexOf(tokens[0]) !== -1 || entry.menuNmCompact.indexOf(compactQuery) !== -1) {
+				bestRank = 3;
+			} else if (entry.screenCodeLower.indexOf(tokens[0]) !== -1) {
+				bestRank = 4;
+			} else {
+				bestRank = 5;
+			}
+
+			scored.push({ entry: entry, rank: bestRank, order: i });
+		}
+
+		scored.sort(function(a, b) {
+			if (a.rank !== b.rank) return a.rank - b.rank;
+			return a.order - b.order;
+		});
+
+		currentMatches = scored.slice(0, 30).map(function(x) { return x.entry; });
+		activeIdx = currentMatches.length > 0 ? 0 : -1;
+
+		if (currentMatches.length === 0) {
+			$results.html('<div class="menu-search-empty">검색 결과가 없습니다.</div>').show();
+			return;
+		}
+
+		var outHtml = '';
+		for (var m = 0; m < currentMatches.length; m++) {
+			var it = currentMatches[m];
+			var cls = 'menu-search-item' + (m === 0 ? ' active' : '');
+			outHtml += '<a class="' + cls + '" href="' + escapeHtmlText(it.menuUrl) + '" data-idx="' + m + '" role="option">'
+				+ '<span class="menu-search-item-title" title="' + escapeHtmlText(it.menuNm) + '">' + highlightText(it.menuNm, tokens) + '</span>'
+				+ '<span class="menu-search-item-meta">'
+				+ '<span class="menu-search-item-parent">' + highlightText(it.parentNm || '메뉴', tokens) + '</span>'
+				+ '<span class="menu-search-item-code">' + highlightText(it.screenCode, tokens) + '</span>'
+				+ '</span>'
+				+ '</a>';
+		}
+		$results.html(outHtml).show();
+	}
+
+	$input.off('.globalMenuSearch')
+		.on('input.globalMenuSearch', function() {
+			renderSearchResults($(this).val());
+		})
+		.on('focus.globalMenuSearch', function() {
+			if ($.trim($(this).val()).length > 0) {
+				renderSearchResults($(this).val());
+			}
+		})
+		.on('keydown.globalMenuSearch', function(e) {
+			if (e.keyCode === 40) { // ArrowDown
+				if (currentMatches.length > 0) {
+					e.preventDefault();
+					updateActiveItem(activeIdx + 1);
+				}
+			} else if (e.keyCode === 38) { // ArrowUp
+				if (currentMatches.length > 0) {
+					e.preventDefault();
+					updateActiveItem(activeIdx - 1);
+				}
+			} else if (e.keyCode === 13) { // Enter
+				if (currentMatches.length > 0) {
+					e.preventDefault();
+					var target = currentMatches[activeIdx >= 0 ? activeIdx : 0];
+					executeMenuItem(target);
+				}
+			} else if (e.keyCode === 27) { // Escape
+				e.preventDefault();
+				$(this).val('');
+				$clear.hide();
+				closeResults();
+				$(this).blur();
+			}
+		});
+
+	$clear.off('.globalMenuSearch').on('click.globalMenuSearch', function(e) {
+		e.stopPropagation();
+		$input.val('').focus();
+		$clear.hide();
+		closeResults();
+	});
+
+	$results.off('.globalMenuSearch')
+		.on('mouseenter.globalMenuSearch', '.menu-search-item', function() {
+			var idx = Number($(this).attr('data-idx'));
+			if (!isNaN(idx)) {
+				activeIdx = idx;
+				$results.find('.menu-search-item').removeClass('active');
+				$(this).addClass('active');
+			}
+		})
+		.on('click.globalMenuSearch', '.menu-search-item', function(e) {
+			var idx = Number($(this).attr('data-idx'));
+			var target = currentMatches[idx];
+			if (!target) return;
+			setCookie('menuSaveYn', target.saveYn || 'Y', 1);
+			if (typeof insertPgmHistory === 'function') {
+				insertPgmHistory(target.menuUrl);
+			}
+			// Ctrl/Shift/Cmd 클릭은 브라우저 새 탭 열기 허용, 일반 클릭은 즉시 이동
+			if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+				e.preventDefault();
+				location.href = target.menuUrl;
+			}
+		});
+
+	$(document).off('mousedown.globalMenuSearch').on('mousedown.globalMenuSearch', function(e) {
+		if ($(e.target).closest('#menu_search_wrap').length === 0) {
+			closeResults();
+		}
+	});
+}
 
 /**
  * 전 화면 공통: 상단 contents no_bg 영역에 즐겨찾기 바로가기 툴바 자동 렌더링

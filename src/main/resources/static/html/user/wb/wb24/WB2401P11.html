@@ -1261,7 +1261,8 @@
 		
         
         
-        authChk();
+        var _authMenuId = (modalStack.last() && modalStack.last().paramObj) ? (modalStack.last().paramObj.authMenuId || modalStack.last().paramObj.parentMenuId) : undefined;
+        authChk(_authMenuId);
 
         // 과제 평가 완료 시 등록, 수정, 삭제 버튼 비활성화 처리
         var paramObj = {
@@ -2971,10 +2972,33 @@
 		});
 	}
 
+	function resolveQmAuthMenuId() {
+		try {
+			var authArrRaw = localStorage.getItem("authArr");
+			var authArr = authArrRaw ? JSON.parse(authArrRaw) : null;
+			var authMap = (authArr && authArr[0]) ? authArr[0] : null;
+			var path = window.location.pathname || "";
+			var currMenuId = path.substring(path.lastIndexOf("/") + 1, path.lastIndexOf("."));
+			if (authMap && currMenuId && authMap[currMenuId] !== undefined) {
+				return { ok: true, menuId: undefined };
+			}
+			if (!authMap || authMap["QM0101M01"] === undefined) {
+				alert("[QM0101M01] 발주요청서 조회 권한이 없습니다.");
+				return { ok: false, menuId: undefined };
+			}
+			return { ok: true, menuId: "QM0101M01" };
+		} catch (e) {
+			alert("권한 정보를 확인할 수 없습니다. 다시 로그인해 주세요.");
+			return { ok: false, menuId: undefined };
+		}
+	}
+
 	function openResultPopup() {
 		// REQST 접수상태 - REQST01 : 접수, REQST02:진행, REQST03:완료
 		// const reqSt = rowData.reqSt;
 		const resltSubCd = rowData.resltSubCd;
+		var qmAuth = resolveQmAuthMenuId();
+		if (!qmAuth.ok) return;
 
 		// if(reqSt == "REQST02" || reqSt == "REQST03"){  //접수 상태(결제후 진행상태,결과 결제후 완료상태)에서만 등록,수정
 		modalStack.close();	//문제 모달 popup닫기
@@ -2993,6 +3017,11 @@
 				"midCd"    		: rowData.reqMidCd,
 				"rsltNo"   		: rowData.rsltNo,   //실적결과번호
 				"rsltSubCd" 	: rowData.resltSubCd, //결과테이블 소분류 코드
+		}
+		if (qmAuth.menuId) {
+			paramObj.authMenuId = qmAuth.menuId;
+			paramObj.parentMenuId = qmAuth.menuId;
+			paramObj.pgmId = qmAuth.menuId;
 		}
 		if (resltSubCd == "" || resltSubCd == undefined ){//결과 등록할떄 체크
 				paramObj.actionType  = "C";
@@ -3018,6 +3047,8 @@
 			customAlert('문제신규등록 완료 후 발주요청서 작성이 가능합니다.')			
 			return false;
 		}
+		var qmAuth = resolveQmAuthMenuId();
+		if (!qmAuth.ok) return false;
 		modalStack.close();	//문제 모달 popup닫기
 		//발주요청서 신규 생성업무 시작
 		var paramObj = JSON.parse(JSON.stringify(rowData));
@@ -3027,6 +3058,11 @@
 		paramObj.issueTitle  = rowData.issSj;
 		paramObj.workRptRmk  = rowData.issCnts;
 		paramObj.actIdNm  = rowData.actNm;
+		if (qmAuth.menuId) {
+			paramObj.authMenuId = qmAuth.menuId;
+			paramObj.parentMenuId = qmAuth.menuId;
+			paramObj.pgmId = qmAuth.menuId;
+		}
 		
 		paramObj.callRoute  = "대시보드문제현황에서실행하면이슈번호링크제거하기";
 		openFourthModal("/static/html/user/qm/qm01/QM0101P01.html", 1600, 870, "요인별 발주 및 출장요청서 작성", paramObj, function (){

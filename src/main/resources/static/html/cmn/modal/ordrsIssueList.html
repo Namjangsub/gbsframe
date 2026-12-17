@@ -213,10 +213,33 @@
 
     // WBS 계획 이슈 수정 방법은 이슈 관리 화면(구분자:U3) 에서 등록 (1가지 방법), 기존 WBS 일정계획 (구분자:U1)은 사용하지 않고 이슈관리 화면으로 이동    
     // WBS 실적 이슈 수정 방법은 이슈 관리 화면(구분자:U4) 에서 등록 (1가지 방법), 기존 WBS 일정계획 (구분자:U2)은 사용하지 않고 이슈관리 화면으로 이동
+    function resolveIssueDetailAuthMenuId(fallbackMenuId) {
+        try {
+            var authArrRaw = localStorage.getItem("authArr");
+            var authArr = authArrRaw ? JSON.parse(authArrRaw) : null;
+            var authMap = (authArr && authArr[0]) ? authArr[0] : null;
+            var path = window.location.pathname || "";
+            var currMenuId = path.substring(path.lastIndexOf("/") + 1, path.lastIndexOf("."));
+            if (authMap && currMenuId && authMap[currMenuId] !== undefined) {
+                return { ok: true, menuId: undefined };
+            }
+            if (!authMap || authMap[fallbackMenuId] === undefined) {
+                alert("[" + fallbackMenuId + "] 상세 조회 권한이 없습니다.");
+                return { ok: false, menuId: undefined };
+            }
+            return { ok: true, menuId: fallbackMenuId };
+        } catch (e) {
+            alert("권한 정보를 확인할 수 없습니다. 다시 로그인해 주세요.");
+            return { ok: false, menuId: undefined };
+        }
+    }
+
     function wbsIssModal(row) {
     	if (row == undefined) {
             return;
     	} else if (row.jobDiv == "작업일보") {
+            var pmAuth = resolveIssueDetailAuthMenuId("PM0101M01");
+            if (!pmAuth.ok) return;
 			var paramObj = {
 				"actionType" : "I",
 				"fileTrgtKey" : row.fileTrgtKey,
@@ -224,8 +247,14 @@
 				"userId"   : jwt.userId,
 				"pgmId"    : "PM0101M01"
 			};
+            if (pmAuth.menuId) {
+                paramObj.authMenuId = pmAuth.menuId;
+                paramObj.parentMenuId = pmAuth.menuId;
+            }
 			openSecondModal("/static/html/user/pm/pm01/PM0101P01.html", 750, 560, "", paramObj, function(data) {});
         } else {
+            var wbAuth = resolveIssueDetailAuthMenuId("WB2401M01");
+            if (!wbAuth.ok) return;
             // 이슈관리에서 계획 이슈 수정 구분자는 "U3"
             if (row.gubun == "계획") {
                 var paramObj = {
@@ -233,6 +262,10 @@
                     "coCd"           : row.coCd,
                     "issFileTrgtKey" : row.fileTrgtKey
                 };
+                if (wbAuth.menuId) {
+                    paramObj.authMenuId = wbAuth.menuId;
+                    paramObj.parentMenuId = wbAuth.menuId;
+                }
                 // debugger;
                 openSecondModal("/static/html/user/wb/wb24/WB2401P01.html", 1200, 870, "WBS 계획이슈수정", paramObj, function (){
                     
@@ -246,6 +279,10 @@
                     "issFileTrgtKey" : row.fileTrgtKey,
 					"salesCd"		 : row.salesCd					
                 };
+                if (wbAuth.menuId) {
+                    paramObj.authMenuId = wbAuth.menuId;
+                    paramObj.parentMenuId = wbAuth.menuId;
+                }
                 // debugger;
                 openSecondModal("/static/html/user/wb/wb24/WB2401P11.html", 1200, 870, "WBS 실적이슈수정", paramObj, function (){
                     
