@@ -40,6 +40,7 @@
 <script src="/static/js/ax5/ax5select.min.js"></script>
 <script src="/static/js/global.js"></script>
 <script src="/static/js/etoModalAuth.js"></script>
+<script src="/static/js/wbIssueBadgeHelper.js"></script>
 <script src="/static/js/fileTree.js"></script>
 <script src="/static/js/jquery.blockUI.js"></script>
 <script src="/static/js/commApproval.js"></script>
@@ -3419,12 +3420,7 @@ body {
 	}
 
 	function isWbIssueResolved(iss) {
-		if (!iss) return false;
-		var sts = String(iss.issSts || iss.reqSt || '').trim();
-		var stsNm = String(iss.issStsNm || iss.reqStNm || '').trim();
-		if (sts === 'ISSSTS03' || sts === 'REQST03' || stsNm === '조치완료' || stsNm === '완료') return true;
-		if (iss.rsltNo || iss.acteDt) return true;
-		return false;
+		return WbIssueBadgeHelper.isResolved(iss);
 	}
 
 	function classifyIssueToStep(iss) {
@@ -3528,13 +3524,7 @@ body {
 	}
 
 	function getIssueTrafficLight(iss) {
-		if (isWbIssueResolved(iss)) return { color: "#2563eb", bg: "#dbeafe", text: "#1e40af", label: "완료" };
-		var sts = String(iss.issSts || iss.reqSt || '').trim();
-		var stsNm = String(iss.issStsNm || iss.reqStNm || '').trim();
-		if (sts === "ISSSTS02" || sts === "REQST02" || stsNm === "처리중" || stsNm === "조치중") {
-			return { color: "#f59e0b", bg: "#fef3c7", text: "#92400e", label: "처리중" };
-		}
-		return { color: "#dc2626", bg: "#fee2e2", text: "#991b1b", label: "발생" };
+		return WbIssueBadgeHelper.getTrafficLight(iss);
 	}
 
 	function initWbIssueBadgeEvents() {
@@ -3569,22 +3559,6 @@ body {
 				ordrsNo: ordrsNo,
 				clntNm: selectedCustomer ? selectedCustomer.clntNm : ''
 			});
-		});
-
-		$(document).on("click", "#wbIssuePopover .popover-issue-row", function(e) {
-			e.stopPropagation();
-			var $row = $(this);
-			var issMeta = {
-				issNo:       $row.attr('data-iss-no') || '',
-				salesCd:     $row.attr('data-sales-cd') || '',
-				coCd:        $row.attr('data-co-cd') || '',
-				fileTrgtKey: $row.attr('data-file-trgt-key') || '',
-				gubun:       $row.attr('data-gubun') || '',
-				wbsPlanNo:   $row.attr('data-wbs-plan-no') || '',
-				wbsRsltsNo:  $row.attr('data-wbs-rslts-no') || ''
-			};
-			hideWbIssuePopover();
-			if (issMeta.issNo) openSingleIssueDetail(issMeta);
 		});
 
 		$(document).on("click", "#wbIssuePopover .popover-box.clickable", function(e) {
@@ -3628,15 +3602,7 @@ body {
 			for (var i = 0; i < sorted.length; i++) {
 				var iss = sorted[i];
 				var tf = getIssueTrafficLight(iss);
-				html += '<div class="popover-issue-row" style="cursor:pointer;"'
-					+ ' data-iss-no="' + escapeHtml(iss.issNo || '') + '"'
-					+ ' data-sales-cd="' + escapeHtml(iss.salesCd || '') + '"'
-					+ ' data-co-cd="' + escapeHtml(iss.coCd || '') + '"'
-					+ ' data-file-trgt-key="' + escapeHtml(iss.fileTrgtKey || '') + '"'
-					+ ' data-gubun="' + escapeHtml(iss.gubun || '') + '"'
-					+ ' data-wbs-plan-no="' + escapeHtml(iss.wbsPlanNo || '') + '"'
-					+ ' data-wbs-rslts-no="' + escapeHtml(iss.wbsRsltsNo || '') + '"'
-					+ ' title="클릭 시 해당 문제 상세 열기">'
+				html += WbIssueBadgeHelper.buildRowOpenTag(iss)
 					+ '  <div style="display:flex; justify-content:space-between; align-items:center;">'
 					+ '    <span style="padding:1px 5px; font-size:9.5px; font-weight:bold; border-radius:3px; background:' + tf.bg + '; color:' + tf.text + '; border:1px solid ' + tf.color + ';">' + tf.label + '</span>'
 					+ '    <span style="font-size:10px; color:#888;">[' + escapeHtml(iss.ordrsNo || '') + '] ' + escapeHtml(iss.salesCd || '') + ' | ' + escapeHtml(iss.creatDt || '-') + '</span>'
@@ -3680,53 +3646,8 @@ body {
 		var meta = (issMeta && typeof issMeta === 'object')
 			? issMeta
 			: { issNo: issMeta, salesCd: salesCdFallback || '' };
-		if (!meta.issNo) return;
-
-		// WB2401M01 실제 권한 확인 (CM1006M01 미등록으로 인한 authChk 리다이렉트 방지)
-		var authMenuId = "WB2401M01";
-		try {
-			var authArrRaw = localStorage.getItem("authArr");
-			var authArr = authArrRaw ? JSON.parse(authArrRaw) : null;
-			if (!authArr || !authArr[0] || !authArr[0][authMenuId]) {
-				alert("[WB2401M01] 문제 상세 조회 권한이 없습니다.");
-				return;
-			}
-		} catch(e) {
-			alert("권한 정보를 확인할 수 없습니다. 다시 로그인해 주세요.");
-			return;
-		}
-
-		var isRslts = (meta.gubun === '실적' || !!meta.wbsRsltsNo);
-		var popupUrl = isRslts
-			? "/static/html/user/wb/wb24/WB2401P11.html"
-			: "/static/html/user/wb/wb24/WB2401P01.html";
-		var modalTitle = (isRslts ? "WBS 실적이슈 상세 (" : "WBS 계획이슈 상세 (") + meta.issNo + ")";
-
-		var paramObj = {
-			"actionType":     "I",
-			"authMenuId":     authMenuId,
-			"parentMenuId":   authMenuId,
-			"coCd":           meta.coCd || (selectedCustomer ? selectedCustomer.coCd : getSelectedEtoCoCd()),
-			"issFileTrgtKey": meta.fileTrgtKey || "",
-			"fileTrgtKey":    meta.fileTrgtKey || "",
-			"issNo":          meta.issNo,
-			"salesCd":        meta.salesCd || "",
-			"wbsPlanNo":      meta.wbsPlanNo || "",
-			"wbsRsltsNo":     meta.wbsRsltsNo || ""
-		};
-
-		var modalW = 1200;
-		var modalH = 870;
-
-		try {
-			if (typeof openSecondModal === 'function' && typeof modalStack !== 'undefined' && modalStack.size() > 0) {
-				openSecondModal(popupUrl, modalW, modalH, modalTitle, paramObj, function() {});
-			} else if (typeof openModal === 'function') {
-				openModal(popupUrl, modalW, modalH, modalTitle, paramObj, function() {});
-			}
-		} catch(e) {
-			console.error("단건 이슈 팝업 오픈 실패:", e);
-		}
+		var fallbackCoCd = selectedCustomer ? selectedCustomer.coCd : getSelectedEtoCoCd();
+		WbIssueBadgeHelper.openFinalStageDetail(meta, fallbackCoCd);
 	}
 
 	// 권한 검증 및 화면 전환
