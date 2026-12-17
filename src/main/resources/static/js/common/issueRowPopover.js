@@ -101,6 +101,114 @@
 		return { kind: "draft", text: "작성" + sfx };
 	}
 
+	function resolveUnifiedIssueStatus(src) {
+		var issSts = String(src.issSts || "").trim();
+		var reqNo = String(src.reqNo || "").trim();
+		var reqSt = String(src.reqSt || "").trim();
+		var sameTimeResult = String(src.sameTimeResult || "").trim();
+		var rsltYn = String(src.rsltYn || "").trim();
+		var rsltNo = String(src.rsltNo || "").trim();
+		var hasReqNo = Boolean(reqNo);
+		var hasReqResult = Boolean(sameTimeResult === "Y" || rsltYn === "Y" || rsltNo);
+		var hasActDirect = Boolean(
+			src.actIssNo ||
+			(src.actCnts && String(src.actCnts).trim()) ||
+			(src.actApprSts && src.actApprSts !== "미상신")
+		);
+
+		var steps = [];
+		var activeKey = "";
+		var badgeLabel = "";
+		var badgeColor = "#2563eb";
+		var isRejected = false;
+
+		if (hasReqNo) {
+			steps = [
+				{ key: "RECV", label: "문제접수", color: "#d9534f" },
+				{ key: "REQ",  label: "발주요청 진행", color: "#2e8b57" },
+				{ key: "RSLT", label: "발주요청결과 진행", color: "#0d9488" },
+				{ key: "DONE", label: "발주요청결과 완료", color: "#2563eb" }
+			];
+			var targetAppr = (sameTimeResult === "Y") ? (src.reqApprSts || "") : (src.rsltApprSts || "");
+			if (reqSt === "REQST03" || issSts === "REQST03") {
+				activeKey = "DONE";
+				badgeLabel = "발주요청결과 완료";
+				badgeColor = "#2563eb";
+			} else if (hasReqResult) {
+				activeKey = "RSLT";
+				if (targetAppr === "반려" || src.reqApprSts === "반려") {
+					isRejected = true;
+					badgeLabel = (sameTimeResult === "Y") ? "발주요청결과 반려(일괄)" : "발주요청결과 반려";
+					badgeColor = "#c62828";
+				} else {
+					badgeLabel = (sameTimeResult === "Y") ? "발주요청결과 진행중(일괄)" : "발주요청결과 진행중";
+					badgeColor = "#0d9488";
+				}
+			} else {
+				activeKey = "REQ";
+				if (src.reqApprSts === "반려") {
+					isRejected = true;
+					badgeLabel = "발주요청 반려";
+					badgeColor = "#c62828";
+				} else {
+					badgeLabel = "요인별 발주요청 진행중";
+					badgeColor = "#2e8b57";
+				}
+			}
+		} else {
+			steps = [
+				{ key: "RECV", label: "접수", color: "#d9534f" },
+				{ key: "PROC", label: "문제처리 진행", color: "#f0ad4e" },
+				{ key: "DONE", label: "문제조치 완료", color: "#2563eb" }
+			];
+			if (issSts === "ISSSTS03") {
+				activeKey = "DONE";
+				badgeLabel = "문제조치 완료";
+				badgeColor = "#2563eb";
+			} else if (issSts === "ISSSTS02" || issSts === "ISSSTS04" || hasActDirect) {
+				activeKey = "PROC";
+				if (src.actApprSts === "반려" || src.issApprSts === "반려") {
+					isRejected = true;
+					badgeLabel = "문제처리 반려";
+					badgeColor = "#c62828";
+				} else {
+					badgeLabel = "문제처리 진행중";
+					badgeColor = "#f0ad4e";
+				}
+			} else {
+				activeKey = "RECV";
+				if (src.issApprSts === "반려") {
+					isRejected = true;
+					badgeLabel = "문제접수 반려";
+					badgeColor = "#c62828";
+				} else {
+					badgeLabel = "접수";
+					badgeColor = "#d9534f";
+				}
+			}
+		}
+
+		var activeIdx = 0;
+		for (var i = 0; i < steps.length; i++) {
+			if (steps[i].key === activeKey) {
+				activeIdx = i;
+				break;
+			}
+		}
+
+		return {
+			hasReqNo: hasReqNo,
+			hasReqResult: hasReqResult,
+			hasActDirect: hasActDirect,
+			steps: steps,
+			activeKey: activeKey,
+			activeIdx: activeIdx,
+			badgeLabel: badgeLabel,
+			badgeColor: badgeColor,
+			isRejected: isRejected
+		};
+	}
+
 	function buildStagePipelineHtml(item, detail, isLoading) {
 		var isNonWbsEntry = (item.gubun === "일보" || item.gubun === "프로젝트");
 		if (isNonWbsEntry) return "";
@@ -112,82 +220,44 @@
 		}
 
 		var src = detail ? $.extend({}, item, detail) : item;
-		var hasReqNo = Boolean(src.reqNo && String(src.reqNo).trim());
-		var hasRsltNo = Boolean(src.rsltNo && String(src.rsltNo).trim());
-		var hasActDirect = Boolean(src.actIssNo || (src.actCnts && String(src.actCnts).trim()) || (src.actApprSts && src.actApprSts !== "미상신"));
-
-		// 1단계: 문제등록
-		var s1Done = Boolean(hasReqNo || src.issSts === "ISSSTS03" || src.issApprSts === "승인완료" || src.acteDt);
-		var s1;
-		if (src.issApprSts === "반려") {
-			s1 = { kind: "reject", text: "반려" };
-		} else if (s1Done) {
-			s1 = { kind: "done", text: "완료" };
-		} else if (src.issApprSts && src.issApprSts.indexOf("진행") >= 0) {
-			s1 = { kind: "progress", text: "진행중(" + src.issApprSts.replace(" 진행", "") + ")" };
-		} else if (src.issSts === "ISSSTS02") {
-			s1 = { kind: "progress", text: "진행중" };
-		} else {
-			s1 = { kind: "draft", text: "작성" };
-		}
-
-		// 2단계: 발주요청서 (발주 미발행 + 직접조치 등록 시 직접조치로 표시)
-		var s2Label = "2. 발주요청서";
-		var s2;
-		if (hasReqNo) {
-			var reqHasPendingOrReject = Boolean(src.reqApprSts === "반려" || (src.reqApprSts && src.reqApprSts.indexOf("진행") >= 0));
-			var reqDone = !reqHasPendingOrReject && (src.reqSt === "REQST02" || src.reqSt === "REQST03" || src.reqApprSts === "승인완료");
-			s2 = evalApprStageState(src.reqApprSts || "", reqDone, "");
-		} else if (hasActDirect) {
-			s2Label = "2. 문제결과(직접조치)";
-			var actHasPendingOrReject = Boolean(src.actApprSts === "반려" || (src.actApprSts && src.actApprSts.indexOf("진행") >= 0));
-			var actDone = !actHasPendingOrReject && Boolean(src.issSts === "ISSSTS03" || src.acteDt || src.actApprSts === "승인완료");
-			s2 = evalApprStageState(src.actApprSts || "", actDone, "");
-		} else {
-			s2 = { kind: "none", text: "미작성" };
-		}
-
-		// 3단계: 발주요청서 결과 (발주 미발행 + 직접조치 흐름은 2단계로 종결)
-		var showStep3 = !( !hasReqNo && hasActDirect );
-		var s3Label = "3. 발주요청결과";
-		var s3;
-		if (!showStep3) {
-			s3 = { kind: "none", text: "" };
-		} else if (!hasReqNo || !hasRsltNo) {
-			s3 = { kind: "none", text: "미작성" };
-		} else if (src.sameTimeResult === "Y") {
-			var sameHasPendingOrReject = Boolean(src.reqApprSts === "반려" || (src.reqApprSts && src.reqApprSts.indexOf("진행") >= 0));
-			var sameDone = !sameHasPendingOrReject && (src.reqSt === "REQST03" || src.reqApprSts === "승인완료");
-			s3 = evalApprStageState(src.reqApprSts || "", sameDone, "(일괄)");
-		} else {
-			var rsltHasPendingOrReject = Boolean(src.rsltApprSts === "반려" || (src.rsltApprSts && src.rsltApprSts.indexOf("진행") >= 0));
-			var rsltDone = !rsltHasPendingOrReject && (src.reqSt === "REQST03" || src.rsltApprSts === "승인완료");
-			s3 = evalApprStageState(src.rsltApprSts || "", rsltDone, "");
-		}
-
-		var steps = [
-			{ label: "1. 문제등록", state: s1 },
-			{ label: s2Label, state: s2 }
-		];
-		if (showStep3) {
-			steps.push({ label: s3Label, state: s3 });
-		}
-
-		var activeIdx = 0;
-		if (showStep3 && s3.kind !== "none") activeIdx = 2;
-		else if (s2.kind !== "none") activeIdx = 1;
-		else activeIdx = 0;
+		var stInfo = resolveUnifiedIssueStatus(src);
+		var steps = stInfo.steps;
+		var activeIdx = stInfo.activeIdx;
 
 		var out = '<div class="popover-stage-flow">';
 		for (var i = 0; i < steps.length; i++) {
 			var st = steps[i];
-			var sty = resolveStageBadgeStyle(st.state.kind);
-			var activeCls = (i === activeIdx) ? " is-active" : "";
-			var activeBorder = (i === activeIdx) ? ("border-color:" + sty.border + ";") : "";
-			out += '<div class="popover-stage-step' + activeCls + '" style="' + activeBorder + '">'
+			var stateText = "";
+			var pillBg = "";
+			var pillColor = "";
+			var pillBorder = "";
+			var activeCls = "";
+			var boxBorder = "";
+
+			if (i < activeIdx) {
+				stateText = "✓ 완료";
+				pillBg = "#e2e8f0";
+				pillColor = "#475569";
+				pillBorder = "#cbd5e1";
+			} else if (i === activeIdx) {
+				activeCls = " is-active";
+				var curColor = stInfo.isRejected ? "#c62828" : st.color;
+				stateText = stInfo.isRejected ? "반려" : (st.key === "DONE" ? "● 완료" : "● 진행중");
+				pillBg = curColor;
+				pillColor = "#ffffff";
+				pillBorder = curColor;
+				boxBorder = "border-color:" + curColor + ";";
+			} else {
+				stateText = "대기";
+				pillBg = "#f8fafc";
+				pillColor = "#94a3b8";
+				pillBorder = "#e2e8f0";
+			}
+
+			out += '<div class="popover-stage-step' + activeCls + '" style="' + boxBorder + '">'
 			     + '  <div class="popover-stage-label">' + escapeHtml(st.label) + '</div>'
-			     + '  <span class="popover-stage-state" style="background:' + sty.bg + '; color:' + sty.color + '; border:1px solid ' + sty.border + ';">'
-			     +      escapeHtml(st.state.text)
+			     + '  <span class="popover-stage-state" style="background:' + pillBg + '; color:' + pillColor + '; border:1px solid ' + pillBorder + ';">'
+			     +      escapeHtml(stateText)
 			     + '  </span>'
 			     + '</div>';
 			if (i < steps.length - 1) {
@@ -225,6 +295,7 @@
 		var stageText = stageParts.join(" / ");
 		var contentText = item.workRptRmk || item.issCnts;
 		var stagePipelineHtml = buildStagePipelineHtml(item, detail, isLoading);
+		var unifiedSt = resolveUnifiedIssueStatus(item);
 		var actCause = item.measRst || item.rsltMeasRst;
 		var actResult = item.actCnts || item.rsltActCnts;
 
@@ -232,19 +303,8 @@
 
 		if (hasResult) {
 			if (hasReqNo) {
-				var targetAppr = (item.sameTimeResult === "Y") ? (item.reqApprSts || "") : (item.rsltApprSts || "");
-				var reqBadgeColor = "#1a73e8";
-				var reqBadgeLabel = "발주요청 완료";
-				if (targetAppr === "반려" || item.reqApprSts === "반려") {
-					reqBadgeColor = "#c62828";
-					reqBadgeLabel = (item.sameTimeResult === "Y") ? "일괄결재 반려" : "발주결과 반려";
-				} else if ((targetAppr && targetAppr.indexOf("진행") >= 0) || (item.reqApprSts && item.reqApprSts.indexOf("진행") >= 0)) {
-					reqBadgeColor = "#1558d6";
-					reqBadgeLabel = (item.sameTimeResult === "Y") ? "일괄결재 진행중" : "발주결과 진행중";
-				} else if (item.issSts !== "REQST03" && item.reqSt !== "REQST03" && item.issSts !== "ISSSTS03" && targetAppr !== "승인완료") {
-					reqBadgeColor = "#1558d6";
-					reqBadgeLabel = item.issStsNm ? ("발주요청 (" + item.issStsNm + ")") : "발주요청 진행중";
-				}
+				var reqBadgeColor = unifiedSt.badgeColor;
+				var reqBadgeLabel = unifiedSt.badgeLabel;
 				html += '<div class="popover-title" style="color: ' + reqBadgeColor + '; border-bottom: 2px solid ' + reqBadgeColor + ';">'
 				      + '  <span><i class="fas fa-clipboard-check" style="margin-right: 5px;"></i>'
 				      +    escapeHtml(titleText || "발주요청 결과") + '</span>'
@@ -293,21 +353,8 @@
 					html += '<div class="popover-item"><b>투입실적:</b> ' + costMh.join(" / ") + '</div>';
 				}
 			} else {
-				var actBadgeColor = "#1a73e8";
-				var actBadgeLabel = "문제조치 완료";
-				if (item.actApprSts === "반려") {
-					actBadgeColor = "#c62828";
-					actBadgeLabel = "문제결과 반려";
-				} else if (item.actApprSts && item.actApprSts.indexOf("진행") >= 0) {
-					actBadgeColor = "#1558d6";
-					actBadgeLabel = "문제결과 진행중";
-				} else if (item.issSts === "ISSSTS04") {
-					actBadgeColor = "#b06000";
-					actBadgeLabel = item.issStsNm || "문제진행상태";
-				} else if (item.issSts !== "ISSSTS03" && item.actApprSts !== "승인완료" && !item.acteDt) {
-					actBadgeColor = "#6c757d";
-					actBadgeLabel = item.issStsNm || "문제조치 작성";
-				}
+				var actBadgeColor = unifiedSt.badgeColor;
+				var actBadgeLabel = unifiedSt.badgeLabel;
 				html += '<div class="popover-title" style="color: ' + actBadgeColor + '; border-bottom: 2px solid ' + actBadgeColor + ';">'
 				      + '  <span><i class="fas fa-check-circle" style="margin-right: 5px;"></i>'
 				      +    escapeHtml(titleText || "문제 조치결과") + '</span>'
@@ -356,11 +403,12 @@
 				}
 			}
 		} else if (hasReqNo) {
-			var reqBadgeText = item.issStsNm ? ("발주요청 (" + item.issStsNm + ")") : "발주요청 진행중";
-			html += '<div class="popover-title" style="color: #28a745; border-bottom: 2px solid #28a745;">'
+			var reqBadgeColor2 = unifiedSt.badgeColor;
+			var reqBadgeText = unifiedSt.badgeLabel;
+			html += '<div class="popover-title" style="color: ' + reqBadgeColor2 + '; border-bottom: 2px solid ' + reqBadgeColor2 + ';">'
 			      + '  <span><i class="fas fa-file-invoice" style="margin-right: 5px;"></i>'
-			      +    escapeHtml(titleText || "발주요청 진행중") + '</span>'
-			      + '  <span class="popover-badge" style="background: #28a745;">' + escapeHtml(reqBadgeText) + '</span>'
+			      +    escapeHtml(titleText || reqBadgeText) + '</span>'
+			      + '  <span class="popover-badge" style="background: ' + reqBadgeColor2 + ';">' + escapeHtml(reqBadgeText) + '</span>'
 			      + '</div>';
 			html += stagePipelineHtml;
 
@@ -410,9 +458,8 @@
 				html += '<div class="popover-item"><b>결재현황:</b> ' + signParts.join("&nbsp;&nbsp;") + '</div>';
 			}
 		} else {
-			var isProgress = (item.issSts === "ISSSTS02" || item.issStsNm === "진행중");
-			var badgeBg = isProgress ? "#6c757d" : "#d93025";
-			var badgeText = item.issStsNm || (isProgress ? "문제처리 진행" : "접수");
+			var badgeBg = unifiedSt.badgeColor;
+			var badgeText = unifiedSt.badgeLabel;
 
 			html += '<div class="popover-title" style="color: ' + badgeBg + '; border-bottom: 2px solid ' + badgeBg + ';">'
 			      + '  <span><i class="fas fa-exclamation-triangle" style="margin-right: 5px;"></i>'
