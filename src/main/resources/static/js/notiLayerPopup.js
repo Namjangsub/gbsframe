@@ -61,6 +61,8 @@
 			+ '.gbs-noti-layer-body {'
 			+ '  position: relative;'
 			+ '  flex: 1;'
+			+ '  min-height: 0;'
+			+ '  overflow: hidden;'
 			+ '  width: 100%;'
 			+ '  background: #ffffff;'
 			+ '}'
