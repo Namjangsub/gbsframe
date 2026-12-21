@@ -194,19 +194,9 @@ public class PM51SvcImpl implements PM51Svc {
 		List<Map<String, String>> d02 = pm51Mapper.selectTripReqD02(paramMap);
 		List<Map<String, String>> d03 = pm51Mapper.selectTripReqD03(paramMap);
 
-		boolean hasData = false;
-		if (d02 != null) {
-			for (Map<String, String> map : d02) {
-				double krw = parseDoubleSafe(map.get("krwAmt"));
-				double usd = parseDoubleSafe(map.get("usdAmt"));
-				if (krw > 0 || usd > 0) {
-					hasData = true;
-					break;
-				}
-			}
-		}
-
-		if (!hasData) {
+		// TB_PM51D02에 저장된 행이 아예 없는 구 문서만 출장복명서(TB_PM52D02) 경비로 폴백한다.
+		// 자금집행담당자가 의도적으로 0원 저장한 문서(d02 행 존재)는 복명서 금액으로 덮어쓰지 않는다.
+		if (d02 == null || d02.isEmpty()) {
 			List<Map<String, String>> rptExpense = pm51Mapper.selectTripRptExpenseSummaryByReqNo(paramMap);
 			boolean hasRptData = false;
 			if (rptExpense != null && !rptExpense.isEmpty()) {
