@@ -40,7 +40,7 @@
 					<th class="hit">작성일자</th>
 					<td>
 						<input id="workRptDt" name="workRptDt" class="input_calendar form-control" autocomplete="off" onkeyup="dateMask(this);"  required msg="작성일자"
-						date onchange="monthCloseChk(this.value);">
+						date>
 					</td>
 				</tr>
 				
@@ -945,7 +945,7 @@
 			}
 			//본인 작업일보만 수정가능함 (단, TE 모드인 경우 작성자가 달라도 회계팀/검토자가 비용 수정 후 저장 가능)
 			if (actionType !== 'TE' && $('#popForm #workRptId').val() != jwt.userId) {
-				$('#actionBtn').hide();
+				getMyPopupArea().find('#actionBtn').hide();
 			}
 		  	txtareaHeightResize($('#popForm #workRptRmk'));  //비고 크기 조절하기
 		  	  
@@ -997,13 +997,12 @@
 			lastValue.ordrsNo = $("#popForm #ordrsNo").val();
 			lastValue.salesCd = $("#popForm #salesCd").val();
 			toggleIssueGrid();
-			
-			monthCloseChk($('#workRptDt').val());
 		});
 	}
-	
+
 	// 등록
 	function insertDailyWork() {
+		if (monthWorkReportChk()) return false;
 		if (inputValidation(getMyPopupArea().find('[required]'))) {						// 필수 필드의 유효성 검사
 	    	//문제여부가 이면 제목 입력은 필수처리하기 위함
 	        if ($('#issueYn').val() === 'Y') {
@@ -1033,7 +1032,7 @@
 
 	// 수정
 	function updateDailyWork() {
-
+		if (actionType !== 'TE' && monthWorkReportChk()) return false;
 		if (inputValidation(getMyPopupArea().find('[required]'))) {						// 필수 필드의 유효성 검사
 	    	//문제여부가 이면 제목 입력은 필수처리하기 위함
 	        if ($('#issueYn').val() === 'Y') {
@@ -2020,19 +2019,26 @@
 
 	// 작업일보고찰이 등록되어 있는 작업일보는 등록, 수정 방지
 	function monthWorkReportChk() {
+		if (actionType === 'I' || actionType === 'TE') return false;
 		var isRegistered = false;
+		var $actionBtn = getMyPopupArea().find('#actionBtn');
+		var workRptId = $('#popForm #workRptId').val();
 		var paramObj = {
-			"userId": $('#popForm #workRptId').val(),
+			"userId": workRptId,
 			"workRptDt": $('#popForm #workRptDt').val()
 		};
 
 		postAjaxSync("/user/pm/pm40/monthWorkReportChk", paramObj, null, function(data) {
 			if (data.result > 0) {
 				alert('작업일보 고찰이 이미 등록되어 있습니다.');
-				$('#popForm #actionBtn').hide();
+				$actionBtn.hide();
 				isRegistered = true;
 			} else {
-				$('#popForm #actionBtn').show();
+				if (actionType === 'C' || (actionType === 'U' && workRptId == jwt.userId)) {
+					$actionBtn.show();
+				} else {
+					$actionBtn.hide();
+				}
 			}
 		});
 
