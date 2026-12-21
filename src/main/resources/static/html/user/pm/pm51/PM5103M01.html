@@ -652,15 +652,24 @@
 		$('#ganttOverlapPicker').hide();
 	}
 
+	// 캘린더 표시 기간 산출: 출장복명서(ACT_ST_DTM/ACT_ED_DTM)가 있으면 실제 출장기간(도착일) 우선, 없으면 신청서 기간 사용
+	function getCalendarTripRange(item) {
+		var hasRpt = !!(item && item.tripRptNo && $.trim(item.actStDtm || '') && $.trim(item.actEdDtm || ''));
+		var rawSt = hasRpt ? item.actStDtm : ((item && (item.tripStDtm || item.stDt)) || "");
+		var rawEd = hasRpt ? item.actEdDtm : ((item && (item.tripEdDtm || item.edDt)) || "");
+		var st = String(rawSt).replace(/[^0-9]/g, "").substring(0, 8);
+		var ed = String(rawEd).replace(/[^0-9]/g, "").substring(0, 8);
+		return { st: st, ed: ed, hasRpt: hasRpt };
+	}
+
 	// 클릭한 일자(YMD) 기준 겹치는 모든 출장 목록 정밀 추출
 	function getOverlappedTripsAtDate(targetYmd, tripList) {
 		if (!targetYmd || !tripList || tripList.length === 0) return [];
 		var ymdStr = String(targetYmd).replace(/[^0-9]/g, "").substring(0, 8);
 		var matched = [];
 		$.each(tripList, function(idx, item) {
-			var st = String(item.tripStDtm || item.stDt || "").replace(/[^0-9]/g, "").substring(0, 8);
-			var ed = String(item.tripEdDtm || item.edDt || "").replace(/[^0-9]/g, "").substring(0, 8);
-			if (st && ed && st <= ymdStr && ed >= ymdStr) {
+			var range = getCalendarTripRange(item);
+			if (range.st && range.ed && range.st <= ymdStr && range.ed >= ymdStr) {
 				matched.push(item);
 			}
 		});
@@ -712,7 +721,12 @@
 		$.each(tripItems, function(idx, item) {
 			var travelerStr = item.travelerList || item.userNm || item.creatNm || "출장자";
 			var placeStr = getTripPlaceLabel(item);
-			var periodStr = item.tripPeriod || ((item.tripStDtm || item.stDt) + " ~ " + (item.tripEdDtm || item.edDt));
+			var range = getCalendarTripRange(item);
+			var periodStr = (range.st && range.ed)
+				? (range.st.substring(0, 4) + "-" + range.st.substring(4, 6) + "-" + range.st.substring(6, 8)
+				   + " ~ "
+				   + range.ed.substring(0, 4) + "-" + range.ed.substring(4, 6) + "-" + range.ed.substring(6, 8))
+				: (item.tripPeriod || ((item.tripStDtm || item.stDt) + " ~ " + (item.tripEdDtm || item.edDt)));
 			var userColor = getUserColorStyle(travelerStr);
 
 			var $item = $('<div class="item"></div>');
@@ -841,6 +855,7 @@
 
 		formData["srchStDt"] = calendarStart.format("YYYYMMDD");
 		formData["srchEdDt"] = calendarEnd.format("YYYYMMDD");
+		formData["useRptActualDate"] = "Y";
 
 		postAjax("/user/pm/pm51/selectTripReqList", formData, null, function(data) {
 			try {
@@ -932,12 +947,10 @@
 				var weekEndStr = weekEndMoment.format("YYYYMMDD");
 
 				$.each(tripList, function(idx, item) {
-					var st = item.tripStDtm || item.stDt;
-					var ed = item.tripEdDtm || item.edDt;
+					var range = getCalendarTripRange(item);
+					var st = range.st;
+					var ed = range.ed;
 					if (!st || !ed) return true;
-
-					st = String(st).replace(/[^0-9]/g, "").substring(0, 8);
-					ed = String(ed).replace(/[^0-9]/g, "").substring(0, 8);
 
 					// 당주와 일정 겹치는지 체크
 					if (st <= weekEndStr && ed >= weekStartStr) {
