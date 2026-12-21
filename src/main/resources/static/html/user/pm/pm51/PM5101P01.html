@@ -1333,9 +1333,30 @@
 							}
 							return false;
 						},
-						afterPaste: function() {
+						afterPaste: function(grid, touched) {
 							autoFillEmptyTravelerCounts();
 							recalcExpenseFromTravelerGrid();
+							var amountKeys = getTravelerAmountKeys();
+							var touchedAmount = false;
+							if (touched && typeof touched === 'object') {
+								for (var rk in touched) {
+									if (!touched.hasOwnProperty(rk)) continue;
+									var keys = touched[rk] || [];
+									for (var ki = 0; ki < keys.length; ki++) {
+										if (amountKeys.indexOf(keys[ki]) > -1) {
+											touchedAmount = true;
+											break;
+										}
+									}
+									if (touchedAmount) break;
+								}
+							}
+							if (touchedAmount) {
+								if (pm51LegacyPayTableLocked) {
+									setPm51LegacyPayTableLocked(false);
+								}
+								syncPaymentTableFromTravelers({ force: true });
+							}
 							if (!window.pm51TravelerExpenseSyncing) {
 								onPm51FinanceAreaChanged(false);
 							}
@@ -1723,13 +1744,9 @@
 						recalcExpenseFromTravelerGrid();
 						if (getTravelerAmountKeys().indexOf(colKey) > -1) {
 							if (pm51LegacyPayTableLocked) {
-								if (confirm('기존 방식(합계 균등분배) 문서입니다.\n출장자별 금액을 수정하면 지급금액 표가 개인별 합계로 전환됩니다.\n반영하시겠습니까?')) {
-									setPm51LegacyPayTableLocked(false);
-									syncPaymentTableFromTravelers({ force: true });
-								}
-							} else {
-								syncPaymentTableFromTravelers();
+								setPm51LegacyPayTableLocked(false);
 							}
+							syncPaymentTableFromTravelers({ force: true });
 						}
 					}
 					if (popParam && popParam.actionType === 'CHG' && originalTripReqSnapshot) {
@@ -2989,7 +3006,10 @@
 		gridResize(travelerGridView, travelerGridView.target.getList().length);
 		window.pm51TravelerExpenseSyncing = false;
 		recalcExpenseFromTravelerGrid();
-		if (gridInstance === travelerGridView.target) syncPaymentTableFromTravelers();
+		if (gridInstance === travelerGridView.target) {
+			setPm51LegacyPayTableLocked(false);
+			syncPaymentTableFromTravelers({ force: true });
+		}
 	}
 
 	function getGridLeafColumns(columns) {
@@ -3013,7 +3033,10 @@
 		window.pm51TravelerExpenseSyncing = false;
 		gridInstance.repaint();
 		recalcExpenseFromTravelerGrid();
-		if (travelerGridView && gridInstance === travelerGridView.target) syncPaymentTableFromTravelers();
+		if (travelerGridView && gridInstance === travelerGridView.target) {
+			setPm51LegacyPayTableLocked(false);
+			syncPaymentTableFromTravelers({ force: true });
+		}
 	}
 
 
@@ -4951,15 +4974,10 @@
 			|| hasTravelerPayAmt
 		);
 
-		if (!hasSalesInfo && !hasFinanceInfo) {
-			$salesWrap.hide();
-			$finWrap.hide();
-			$rowWrap.hide();
-		} else {
-			$salesWrap.toggle(hasSalesInfo);
-			$finWrap.toggle(hasFinanceInfo);
-			$rowWrap.css('display', 'flex');
-		}
+		// 저장된 문서 조회 시: ③ 자금집행담당자 작성 영역은 지급금액이 0원이어도 항상 노출해 혼선을 방지한다.
+		$salesWrap.toggle(hasSalesInfo);
+		$finWrap.show();
+		$rowWrap.css('display', 'flex');
 	}
 
 	var pm51FinanceAreaDirty = false;
