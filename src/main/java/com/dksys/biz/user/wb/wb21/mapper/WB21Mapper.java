@@ -90,4 +90,6 @@ public interface WB21Mapper {
 	List<Map<String, String>> endSjNoChk(Map<String, String> paramMap);
 
 	int endSjNo(Map<String, String> paramMap);
+
+	List<Map<String, Object>> selectSameOrdrsSjList(Map<String, String> paramMap);
 }

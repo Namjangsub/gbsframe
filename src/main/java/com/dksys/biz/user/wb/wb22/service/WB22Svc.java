@@ -41,6 +41,10 @@ public interface WB22Svc {
 	   
 	Map<String, String> selectWbsRsltsInfo(Map<String, String> paramMap);
 
+	List<Map<String, String>> selectSameOrdrsTaskList(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectSameOrdrsPlanList(Map<String, String> paramMap);
+
 	int wbsRsltsInsert(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
 	
 	int wbsRsltsUpdate(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
@@ -121,4 +125,6 @@ public interface WB22Svc {
 	int wbsPlanChangeListCount(Map<String, String> paramMap);
 		
 	List<Map<String, String>> wbsPlanChangeList(Map<String, String> paramMap);	
+
+	int cleanupPlanExceptExcludedStages(String coCd, String salesCd, String planExcept, String userId, String pgmId) throws Exception;
 }

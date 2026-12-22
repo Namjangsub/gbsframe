@@ -1263,4 +1263,123 @@
 		 WHERE FILE_TRGT_KEY = #{fileTrgtKey}
 		   AND SALES_CD = #{salesCd}
 	</update>
+
+	<select id="selectSameOrdrsSjList" parameterType="Map" resultType="camelMap">
+		/* selectSameOrdrsSjList : WB2101P01 우측 패널/동시처리 사전검증 - 동일 수주 내 타 설비(SALES_CD) 과제 현황 */
+		WITH BASE_ORDRS AS (
+			SELECT MAX(ORDRS_NO) AS ORDRS_NO
+			FROM TB_CR02D02
+			WHERE CO_CD = #{coCd, jdbcType=VARCHAR}
+			  AND SALES_CD = #{salesCd, jdbcType=VARCHAR}
+		)
+		, EQP_LIST AS (
+			SELECT D.CO_CD
+				 , D.ORDRS_NO
+				 , D.SALES_CD
+				 , MAX(D.EQP_NM) AS EQP_NM
+			FROM TB_CR02D02 D
+			INNER JOIN BASE_ORDRS B ON D.ORDRS_NO = B.ORDRS_NO
+			WHERE D.CO_CD = #{coCd, jdbcType=VARCHAR}
+			  AND D.SALES_CD IS NOT NULL
+			  AND D.SALES_CD != #{salesCd, jdbcType=VARCHAR}
+			<if test="targetSalesCd != null and targetSalesCd != ''">
+			  AND D.SALES_CD = #{targetSalesCd, jdbcType=VARCHAR}
+			</if>
+			GROUP BY D.CO_CD, D.ORDRS_NO, D.SALES_CD
+		)
+		, SJ_LATEST AS (
+			SELECT CO_CD, SALES_CD, FILE_TRGT_KEY, SJ_NO, VER_NO, CLOSE_YN, END_YN
+			FROM (
+				SELECT X.CO_CD
+					 , X.SALES_CD
+					 , X.FILE_TRGT_KEY
+					 , X.SJ_NO
+					 , X.VER_NO
+					 , NVL(X.CLOSE_YN, 'N') AS CLOSE_YN
+					 , NVL(X.END_YN, 'N') AS END_YN
+					 , ROW_NUMBER() OVER (PARTITION BY X.CO_CD, X.SALES_CD ORDER BY TO_NUMBER(X.VER_NO) DESC) AS RN
+				FROM TB_WB21M01 X
+				INNER JOIN EQP_LIST E ON E.CO_CD = X.CO_CD AND E.SALES_CD = X.SALES_CD
+			)
+			WHERE RN = 1
+		)
+		, PLAN_SUM AS (
+			SELECT CO_CD
+				 , SALES_CD
+				 , TO_CHAR(MAX(PLAN_VER_NUM)) AS PLAN_VER_NO
+				 , MAX(CASE WHEN PLAN_VER_NUM = MAX_VER_NUM THEN CLOSE_YN ELSE 'N' END) AS PLAN_CLOSE_YN
+				 , COUNT(1) AS PLAN_CNT
+				 <if test="wbsPlanCodeKind != null and !wbsPlanCodeKind.equals('')">
+				 , MAX(CASE
+						   WHEN PLAN_VER_NUM = MAX_VER_NUM
+							AND WBS_PLAN_CODE_ID = #{wbsPlanCodeKind, jdbcType=VARCHAR}
+							AND CLOSE_YN = 'Y'
+							AND WBS_PLAN_MNG_ID IS NOT NULL
+							AND WBS_PLANS_DT IS NOT NULL
+							AND WBS_PLANE_DT IS NOT NULL
+						   THEN 'Y'
+						   ELSE 'N'
+					   END) AS L1_STAGE_PLAN_YN
+				 , MAX(CASE
+						   WHEN PLAN_VER_NUM = MAX_VER_NUM
+							AND WBS_PLAN_CODE_ID = #{wbsPlanCodeKind, jdbcType=VARCHAR}
+						   THEN WBS_PLAN_MNG_ID
+						   ELSE NULL
+					   END) AS L1_STAGE_MNG_ID
+				 </if>
+				 <if test="wbsPlanCodeKind == null or wbsPlanCodeKind.equals('')">
+				 , 'Y' AS L1_STAGE_PLAN_YN
+				 , '' AS L1_STAGE_MNG_ID
+				 </if>
+			FROM (
+				SELECT P.CO_CD
+					 , P.SALES_CD
+					 , P.WBS_PLAN_CODE_ID
+					 , P.WBS_PLAN_MNG_ID
+					 , P.WBS_PLANS_DT
+					 , P.WBS_PLANE_DT
+					 , TO_NUMBER(NVL(P.VER_NO, '1')) AS PLAN_VER_NUM
+					 , MAX(TO_NUMBER(NVL(P.VER_NO, '1'))) OVER (PARTITION BY P.CO_CD, P.SALES_CD) AS MAX_VER_NUM
+					 , NVL(P.CLOSE_YN, 'N') AS CLOSE_YN
+				FROM TB_WB22M01 P
+				INNER JOIN EQP_LIST E ON E.CO_CD = P.CO_CD AND E.SALES_CD = P.SALES_CD
+				WHERE P.WBS_PLAN_CODE_KIND = 'WBSCODE'
+			)
+			GROUP BY CO_CD, SALES_CD
+		)
+		, TASK_SUM AS (
+			SELECT T.CO_CD
+				 , T.SALES_CD
+				 , COUNT(1) AS TASK_CNT
+			FROM TB_WB22M01 T
+			INNER JOIN EQP_LIST E ON E.CO_CD = T.CO_CD AND E.SALES_CD = T.SALES_CD
+			WHERE T.WBS_PLAN_CODE_KIND != 'WBSCODE'
+			<if test="wbsPlanCodeKind != null and !wbsPlanCodeKind.equals('')">
+			  AND T.WBS_PLAN_CODE_KIND = #{wbsPlanCodeKind, jdbcType=VARCHAR}
+			</if>
+			GROUP BY T.CO_CD, T.SALES_CD
+		)
+		SELECT E.CO_CD
+			 , E.ORDRS_NO
+			 , E.SALES_CD
+			 , E.EQP_NM
+			 , TO_CHAR(SJ.FILE_TRGT_KEY) AS SJ_FILE_TRGT_KEY
+			 , SJ.SJ_NO
+			 , TO_CHAR(SJ.VER_NO) AS SJ_VER_NO
+			 , CASE WHEN SJ.SALES_CD IS NULL THEN 'N' ELSE 'Y' END AS SJ_EXIST_YN
+			 , NVL(SJ.CLOSE_YN, 'N') AS SJ_CLOSE_YN
+			 , NVL(SJ.END_YN, 'N') AS SJ_END_YN
+			 , NVL(F_EVAL_CLOSE(E.CO_CD, E.SALES_CD), 'N') AS EVL_CLOSE_YN
+			 , NVL(PS.PLAN_VER_NO, '') AS PLAN_VER_NO
+			 , CASE WHEN PS.PLAN_CNT IS NULL THEN 'NONE' ELSE NVL(PS.PLAN_CLOSE_YN, 'N') END AS PLAN_CLOSE_YN
+			 , TO_CHAR(NVL(PS.PLAN_CNT, 0)) AS PLAN_CNT
+			 , NVL(PS.L1_STAGE_PLAN_YN, 'N') AS L1_STAGE_PLAN_YN
+			 , NVL(PS.L1_STAGE_MNG_ID, '') AS L1_STAGE_MNG_ID
+			 , TO_CHAR(NVL(TS.TASK_CNT, 0)) AS TASK_CNT
+		FROM EQP_LIST E
+		LEFT OUTER JOIN SJ_LATEST SJ ON E.CO_CD = SJ.CO_CD AND E.SALES_CD = SJ.SALES_CD
+		LEFT OUTER JOIN PLAN_SUM PS ON E.CO_CD = PS.CO_CD AND E.SALES_CD = PS.SALES_CD
+		LEFT OUTER JOIN TASK_SUM TS ON E.CO_CD = TS.CO_CD AND E.SALES_CD = TS.SALES_CD
+		ORDER BY E.SALES_CD ASC
+	</select>
 </mapper>

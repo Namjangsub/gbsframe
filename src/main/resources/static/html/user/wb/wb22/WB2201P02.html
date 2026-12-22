@@ -1,3 +1,73 @@
+<style>
+#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] [data-ax5grid-panel="aside-body"] tr,
+#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] [data-ax5grid-panel="body"] tr {
+    height: 26px !important;
+}
+#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] [data-ax5grid-panel="aside-body"] td,
+#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] [data-ax5grid-panel="body"] td,
+#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] [data-ax5grid-panel="aside-body"] [data-ax5grid-cellHolder],
+#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] [data-ax5grid-panel="body"] [data-ax5grid-cellHolder] {
+    height: 25px !important;
+    line-height: 23px !important;
+}
+#wbsPopupRslt .sync-mh-input {
+    width: 100%;
+    height: 20px;
+    line-height: 18px;
+    padding: 0 4px;
+    margin: 0;
+    vertical-align: middle;
+    box-sizing: border-box;
+    text-align: right;
+    border: 1px solid #cbd5e1;
+    border-radius: 2px;
+    background: #ffffff;
+    font-size: 12px;
+}
+#wbsPopupRslt .sync-mh-input:disabled {
+    background: #f4f4f4;
+    color: #64748b;
+    border-color: #e2e8f0;
+}
+#wbsPopupRslt .sync-chk-box {
+    margin: 0;
+    vertical-align: middle;
+    cursor: pointer;
+}
+#wbsPopupRslt .sync-chk-box:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+#wbsPopupRslt .sync-row-disabled {
+    background-color: #f8fafc !important;
+    color: #94a3b8 !important;
+}
+#wbsPopupRslt .sync-status-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    vertical-align: middle;
+}
+#wbsPopupRslt .sync-status-avail {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+#wbsPopupRslt .sync-status-reg {
+    background: #dcfce7;
+    color: #15803d;
+}
+#wbsPopupRslt .sync-status-closed {
+    background: #e2e8f0;
+    color: #475569;
+}
+#wbsPopupRslt .sync-status-blocked {
+    background: #fef3c7;
+    color: #b45309;
+}
+</style>
 <div id="wbsPopupRslt" class="popup_area of_a" style="width: 100%; height: 100%;">
     <div class="tit_contents" style="display: flex; justify-content: space-between; align-items: center;">
         <h4 class="tit">TASK 실적 등록</h4>
@@ -224,6 +294,30 @@
         </div>
     </div>
 
+    <!-- 동일 수주 내 타 설비(Sales Code) 동시 실적 등록/수정 영역 -->
+    <div id="sameOrdrsSyncArea" class="popup_table" style="margin-top: 6px;">
+        <table style="border: 0px; width: 100%; table-layout: auto;">
+            <tr style="height: 30px;">
+                <td style="text-align: left; border-right: 0px; font-size: 13px; font-weight: bold; white-space: nowrap;">
+                    ▣ 동일 수주 내 타 설비(Sales Code) 동시 실적 처리
+                    <span id="sameOrdrsSummary" style="font-size: 11px; font-weight: normal; color: #475569; margin-left: 8px; white-space: nowrap;"></span>
+                </td>
+                <td style="text-align: right; border-left: 0px; width: 1%; white-space: nowrap;">
+                    <div class="add_btn_small pdl10" id="sameOrdrsBtnArea" style="white-space: nowrap;">
+                        <a href="javascript:void(0);" id="btnSelectAllSync" onclick="toggleSyncTargetsByType('I', true);" style="width: auto; padding: 0 8px; height: 24px; line-height: 22px; font-size: 11px;">미등록 전체선택</a>
+                        <a href="javascript:void(0);" id="btnSelectAllUpdSync" onclick="toggleSyncTargetsByType('U', true);" style="display: none; width: auto; padding: 0 8px; height: 24px; line-height: 22px; font-size: 11px;">기등록 전체선택</a>
+                        <a href="javascript:void(0);" id="btnClearAllSync" onclick="toggleSyncTargetsByType('ALL', false);" style="width: auto; padding: 0 8px; height: 24px; line-height: 22px; font-size: 11px;">선택해제</a>
+                    </div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="2" style="padding: 0;">
+                    <div class="ax5_grid" data-ax5grid="same-ordrs-grid-modal" data-ax5grid-config="{}" style="height: 165px; width: 100%;"></div>
+                </td>
+            </tr>
+        </table>
+    </div>
+
     <div class="contents">
     <!-- 공통 파일 영역 -->
          <div id="fileList_area"></div>
@@ -240,9 +334,12 @@
             onclick="modalStack.close();">닫기</button>
     </div>
  </div>
+<script type="text/javascript" src="/static/js/sameOrdrsSyncPanel.js"></script>
 <script type="text/javascript">
 var actionType = null;
 var evlCloseChk = "N";
+var rsltsCloseYnVal = "N";
+var rsltsModalTarget = null;
 var kakaoErr = [];
 
 setCommonSelect($(".popup_area select[data-kind]"));
@@ -348,10 +445,323 @@ var gridViewPop = {
                 }
     }
 
+var pendingPreSelectedSalesCds = [];
+
+var gridViewSameOrdrs = SameOrdrsSyncPanel.create({
+    rootSelector: "#wbsPopupRslt",
+    panelSelector: "#wbsPopupRslt #sameOrdrsSyncArea",
+    gridSelector: '#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"]',
+    checkboxClass: "sync-chk-box",
+    disabledRowClass: "sync-row-disabled",
+    checkboxWidth: 44,
+    escapeCheckboxTitle: false,
+    layout: false,
+    applyCheckedState: false,
+    manualCheckState: true,
+    emptyWhenNoParam: true,
+    blockProc: true,
+    resizeNamespace: "wb2201p02Sync",
+    url: "/user/wb/wb22/selectSameOrdrsTaskList",
+    isSelectable: function(item) { return isSyncItemSelectable(item); },
+    checkboxTitle: function(item, avail) {
+        if (avail) {
+            return (item.syncUpdAvailYn === "Y") ? "기등록 실적 동시 수정 대상 선택" : "미등록 실적 동시 등록 대상 선택";
+        }
+        return "선택 불가: " + (item.syncStatusNm || "불가");
+    },
+    buildParam: function() {
+        var coCdVal = $("#popFormRslts #coCd2_P").val() || $("#popFormRslts #coCd").val();
+        var salesCdVal = $("#popFormRslts #salesCd2_P").val();
+        var planCodeKindVal = $("#popFormRslts #wbsPlanCodeKind2_P").val();
+        var planCodeNmVal = $("#popFormRslts #wbsPlanCodeNm2_P").val();
+        var planCodeIdVal = $("#popFormRslts #wbsPlanCodeId2_P").val();
+        if (!coCdVal || !salesCdVal || !planCodeKindVal || !planCodeNmVal) return null;
+        return {
+            "coCd": coCdVal,
+            "salesCd": salesCdVal,
+            "wbsPlanCodeKind": planCodeKindVal,
+            "wbsPlanCodeNm": planCodeNmVal,
+            "wbsPlanCodeId": planCodeIdVal,
+            "userId": jwt.userId
+        };
+    },
+    onBeforeSetData: function(list) {
+        var mainMh = String($("#popFormRslts #wbsRsltsMh").val() || "").replace(/,/g, "");
+        var applyPreSel = Array.isArray(pendingPreSelectedSalesCds) && pendingPreSelectedSalesCds.length > 0;
+        var preSelList = applyPreSel ? pendingPreSelectedSalesCds.slice() : [];
+        pendingPreSelectedSalesCds = [];
+        $.each(list, function(idx, item) {
+            var origMh = (item.wbsRsltsMh !== undefined && item.wbsRsltsMh !== null && item.wbsRsltsMh !== "")
+                ? String(item.wbsRsltsMh).replace(/,/g, "")
+                : "";
+            item.syncChecked = false;
+            item.origRsltsMh = origMh;
+            item.syncRsltsMh = origMh;
+            item.mhCustomized = false;
+            if (applyPreSel && preSelList.indexOf(item.salesCd) !== -1 && isSyncItemSelectable(item)) {
+                applySyncCheckState(item, true, mainMh);
+            }
+        });
+    },
+    onAfterSetData: function(list) {
+        resizeSameOrdrsGrid(list.length);
+        updateSameOrdrsSummary();
+    },
+    onResize: function() { resizeSameOrdrsGrid(); },
+    onCheckChange: function(item, isChecked, dindex) {
+        var mainMh = String($("#popFormRslts #wbsRsltsMh").val() || "").replace(/,/g, "");
+        applySyncCheckState(item, isChecked, mainMh);
+        var $mhInput = $('#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] .sync-mh-input[data-dindex="' + dindex + '"]');
+        $mhInput.prop("disabled", !item.syncChecked).val(item.syncRsltsMh || "");
+        updateSameOrdrsSummary();
+    },
+    columns: [
+                {key: "salesCd",       label: "Sales Code", align: "center", width: 120},
+                {key: "eqpNm",         label: "설비명",       align: "left",   width: 170},
+                {
+                    key: "wbsPlanCodeNm",
+                    label: "매칭 TASK명",
+                    align: "left",
+                    width: 145,
+                    formatter: function() {
+                        return this.value ? this.value : "-";
+                    }
+                },
+                {key: "wbsPlanMngNm",  label: "담당자",       align: "center", width: 65},
+                {
+                    key: "planPeriod",
+                    label: "계획기간",
+                    align: "center",
+                    width: 155,
+                    formatter: function() {
+                        if (!this.item.wbsPlansDt && !this.item.wbsPlaneDt) return "-";
+                        return (this.item.wbsPlansDt || "") + " ~ " + (this.item.wbsPlaneDt || "");
+                    }
+                },
+                {
+                    key: "syncStatusNm",
+                    label: "실적상태",
+                    align: "center",
+                    width: 82,
+                    formatter: function() {
+                        var cd = this.item.syncStatusCd || "";
+                        var cls = "sync-status-blocked";
+                        if (cd === "AVAILABLE") cls = "sync-status-avail";
+                        else if (cd === "ALREADY_REG") cls = "sync-status-reg";
+                        else if (cd === "RSLTS_CLOSED" || cd === "EVL_CLOSED") cls = "sync-status-closed";
+                        return '<span class="sync-status-badge ' + cls + '">' + (this.value || "-") + '</span>';
+                    }
+                },
+                {
+                    key: "wbsRsltsRate",
+                    label: "진척율(%)",
+                    align: "right",
+                    width: 68,
+                    formatter: function() {
+                        return (this.value !== undefined && this.value !== null && this.value !== "") ? this.value + "%" : "-";
+                    }
+                },
+                {
+                    key: "rsltsPeriod",
+                    label: "기등록 실적기간",
+                    align: "center",
+                    width: 155,
+                    formatter: function() {
+                        if (!this.item.wbsRsltssDt && !this.item.wbsRsltseDt) return "-";
+                        return (this.item.wbsRsltssDt || "") + " ~ " + (this.item.wbsRsltseDt || "");
+                    }
+                },
+                {
+                    key: "syncRsltsMh",
+                    label: "투입공수",
+                    align: "right",
+                    width: 85,
+                    formatter: function() {
+                        if (isSyncItemSelectable(this.item)) {
+                            var isChecked = !!this.item.syncChecked;
+                            var val = (this.item.syncRsltsMh !== undefined && this.item.syncRsltsMh !== null) ? String(this.item.syncRsltsMh) : "";
+                            var disabledAttr = isChecked ? "" : " disabled";
+                            return '<input type="text" class="sync-mh-input" data-dindex="' + this.dindex + '" value="' + val + '" placeholder="-"' + disabledAttr + '>';
+                        }
+                        var regMh = this.item.wbsRsltsMh;
+                        return (regMh !== undefined && regMh !== null && regMh !== "") ? regMh : "-";
+                    }
+                }
+    ]
+});
+
+function getSameOrdrsList() {
+    return (gridViewSameOrdrs && gridViewSameOrdrs.target && Array.isArray(gridViewSameOrdrs.target.list))
+        ? gridViewSameOrdrs.target.list
+        : [];
+}
+
+function isSyncReadOnly() {
+    return (evlCloseChk === "Y" || rsltsCloseYnVal === "Y");
+}
+
+function isSyncItemSelectable(item) {
+    if (!item || isSyncReadOnly()) return false;
+    return (item.syncAvailYn === "Y" || item.syncUpdAvailYn === "Y");
+}
+
+function resizeSameOrdrsGrid(rowCount) {
+    var cnt = (typeof rowCount === "number") ? rowCount : getSameOrdrsList().length;
+    var winH = window.innerHeight || $(window).height() || 900;
+    var maxModalH = Math.max(700, Math.min(winH - 40, 1080));
+    var maxGridH = Math.max(185, Math.min(460, maxModalH - 520));
+    var gridH = (cnt <= 0) ? 72 : Math.min(maxGridH, 36 + (cnt * 26) + 12);
+
+    $('#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"]').height(gridH);
+    if (gridViewSameOrdrs && gridViewSameOrdrs.target) {
+        gridViewSameOrdrs.target.setHeight(gridH);
+    }
+
+    if (rsltsModalTarget && typeof rsltsModalTarget.css === "function" && $("#wbsPopupRslt").length > 0) {
+        var desiredModalH = (cnt <= 0) ? 700 : Math.min(maxModalH, Math.max(700, 620 + gridH));
+        rsltsModalTarget.css({ height: desiredModalH });
+    }
+}
+
+function updateSameOrdrsSummary() {
+    var list = getSameOrdrsList();
+    var totalCnt = list.length;
+    var availInsCnt = 0;
+    var availUpdCnt = 0;
+    var blockedCnt = 0;
+    var checkedCnt = 0;
+    $.each(list, function(idx, item) {
+        if (item.syncAvailYn === "Y") {
+            availInsCnt++;
+        } else if (item.syncUpdAvailYn === "Y") {
+            availUpdCnt++;
+        } else {
+            blockedCnt++;
+        }
+        if (isSyncItemSelectable(item) && item.syncChecked) {
+            checkedCnt++;
+        }
+    });
+
+    if (totalCnt === 0) {
+        $("#wbsPopupRslt #sameOrdrsSummary").text("(동일 수주 내 다른 설비가 없습니다.)");
+        $("#wbsPopupRslt #sameOrdrsBtnArea").hide();
+    } else {
+        $("#wbsPopupRslt #sameOrdrsSummary").text(
+            "(전체 " + totalCnt + " · 미등록 " + availInsCnt + " · 기등록(미완료) " + availUpdCnt + " · 완료/불가 " + blockedCnt + " · 선택 " + checkedCnt + ")"
+        );
+
+        if (!isSyncReadOnly() && (availInsCnt > 0 || availUpdCnt > 0)) {
+            $("#wbsPopupRslt #sameOrdrsBtnArea").show();
+            $("#wbsPopupRslt #btnSelectAllSync").toggle(availInsCnt > 0);
+            $("#wbsPopupRslt #btnSelectAllUpdSync").toggle(availUpdCnt > 0);
+        } else {
+            $("#wbsPopupRslt #sameOrdrsBtnArea").hide();
+        }
+    }
+}
+
+function applySyncCheckState(item, isChecked, mainMh) {
+    if (!item) return;
+    item.syncChecked = !!isChecked;
+    if (item.syncChecked) {
+        if (!item.mhCustomized) {
+            item.syncRsltsMh = mainMh;
+        }
+    } else {
+        item.syncRsltsMh = item.origRsltsMh || "";
+        item.mhCustomized = false;
+    }
+}
+
+function toggleSyncTargetsByType(targetType, checked) {
+    if (isSyncReadOnly()) return;
+    var list = getSameOrdrsList();
+    var mainMh = String($("#popFormRslts #wbsRsltsMh").val() || "").replace(/,/g, "");
+    var changed = false;
+    $.each(list, function(idx, item) {
+        if (!isSyncItemSelectable(item)) return;
+        if (targetType === "ALL"
+            || (targetType === "I" && item.syncAvailYn === "Y")
+            || (targetType === "U" && item.syncUpdAvailYn === "Y")) {
+            applySyncCheckState(item, !!checked, mainMh);
+            changed = true;
+        }
+    });
+    if (changed && gridViewSameOrdrs && gridViewSameOrdrs.target) {
+        gridViewSameOrdrs.target.repaint();
+        $('#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] .sync-chk-box').each(function() {
+            var dindex = parseInt($(this).attr("data-dindex"), 10);
+            if (!isNaN(dindex) && list[dindex] && isSyncItemSelectable(list[dindex])) {
+                $(this).prop("checked", !!list[dindex].syncChecked);
+            }
+        });
+        $('#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] .sync-mh-input').each(function() {
+            var dindex = parseInt($(this).attr("data-dindex"), 10);
+            if (!isNaN(dindex) && list[dindex] && isSyncItemSelectable(list[dindex])) {
+                $(this).prop("disabled", !list[dindex].syncChecked).val(list[dindex].syncRsltsMh || "");
+            }
+        });
+    }
+    updateSameOrdrsSummary();
+}
+
+function syncMainMhToGrid() {
+    if (!gridViewSameOrdrs || !gridViewSameOrdrs.target) return;
+    var mainMh = String($("#popFormRslts #wbsRsltsMh").val() || "").replace(/,/g, "");
+    var list = getSameOrdrsList();
+    var changed = false;
+    $.each(list, function(idx, item) {
+        if (isSyncItemSelectable(item) && item.syncChecked && !item.mhCustomized) {
+            item.syncRsltsMh = mainMh;
+            changed = true;
+        }
+    });
+    if (changed) {
+        $('#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] .sync-mh-input').each(function() {
+            var dindex = parseInt($(this).attr("data-dindex"), 10);
+            if (!isNaN(dindex) && list[dindex] && isSyncItemSelectable(list[dindex]) && list[dindex].syncChecked && !list[dindex].mhCustomized) {
+                $(this).val(mainMh);
+            }
+        });
+    }
+}
+
+function getCheckedSyncTargets() {
+    if (!gridViewSameOrdrs || !gridViewSameOrdrs.target) return [];
+    var list = getSameOrdrsList();
+    var mainMh = String($("#popFormRslts #wbsRsltsMh").val() || "").replace(/,/g, "");
+    var targets = [];
+
+    for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (isSyncItemSelectable(item) && item.syncChecked) {
+            var mhStr = String((item.syncRsltsMh !== undefined && item.syncRsltsMh !== null && item.syncRsltsMh !== "") ? item.syncRsltsMh : mainMh).replace(/,/g, "").trim();
+            var mhNum = Number(mhStr);
+            if (!mhStr || isNaN(mhNum) || mhNum <= 0) {
+                alert("[" + item.salesCd + "] 투입공수는 0보다 큰 숫자를 입력해 주세요.");
+                $('#wbsPopupRslt [data-ax5grid="same-ordrs-grid-modal"] .sync-mh-input[data-dindex="' + i + '"]').focus();
+                return null;
+            }
+            targets.push({
+                salesCd: item.salesCd,
+                wbsPlanNo: item.wbsPlanNo,
+                wbsPlanCodeId: item.wbsPlanCodeId,
+                wbsPlanCodeNm: item.wbsPlanCodeNm,
+                wbsRsltsMh: mhStr,
+                syncAction: (item.syncUpdAvailYn === "Y") ? "U" : "I"
+            });
+        }
+    }
+    return targets;
+}
+
 
 	$(document).ready(function() {
-	  var actionType = modalStack.last().paramObj.actionType;
+	  actionType = modalStack.last().paramObj.actionType;
 	  var paramObj = modalStack.last().paramObj;
+	  pendingPreSelectedSalesCds = Array.isArray(paramObj.preSelectedSalesCds) ? paramObj.preSelectedSalesCds.slice() : [];
+	  rsltsModalTarget = (modalStack.last() && modalStack.last().target) ? modalStack.last().target : null;
 	  $("#wbsPopupRslt #fileUpBtn").hide();	// 파일첨부버튼 기본 숨김
 	  $.each(paramObj, function (index, item) {
 		  $("#popFormRslts #" + index).val(item);
@@ -401,6 +811,7 @@ var gridViewPop = {
 				  $("#rsltsDaycnt").val(info.daycnt2P);
 			  }
 
+			  rsltsCloseYnVal = info.rsltsCloseYn || "N";
 			  if (info.rsltsCloseYn == "Y") {
 				  $("#wbsPopupRslt #actionBtn").hide();
 				  $("#wbsPopupRslt #fileUpBtn").show();
@@ -493,10 +904,34 @@ var gridViewPop = {
 	        }
 	   });
 	   // ----------------------------------
+
+	   // 동일 수주 내 타 설비(Sales Code) 동시 실적 등록 목록 초기화 및 이벤트 바인딩
+	   gridViewSameOrdrs.initView().setData();
+
+	   $("#popFormRslts #wbsRsltsMh").on("input change", function() {
+	       syncMainMhToGrid();
+	   });
+
+	   $("#wbsPopupRslt #sameOrdrsSyncArea").on("input change", ".sync-mh-input", function() {
+	       var rawVal = $(this).val().replace(/[^0-9.]/g, "");
+	       var dotParts = rawVal.split(".");
+	       if (dotParts.length > 2) {
+	           rawVal = dotParts[0] + "." + dotParts.slice(1).join("");
+	       }
+	       if ($(this).val() !== rawVal) {
+	           $(this).val(rawVal);
+	       }
+	       var dindex = parseInt($(this).attr("data-dindex"), 10);
+	       var list = getSameOrdrsList();
+	       if (!isNaN(dindex) && list[dindex] && list[dindex].syncChecked) {
+	           list[dindex].syncRsltsMh = rawVal;
+	           list[dindex].mhCustomized = true;
+	       }
+	   });
 });
 
 
-function makeFormData() {
+function makeFormData(syncTargets) {
 	$.each($('#wbsPopupRslt input[comma]'), function(idx, elem) {
         deleteComma(elem);
     });
@@ -606,6 +1041,9 @@ function makeFormData() {
        formData.append("rowSharngListArr", JSON.stringify(rowSharngListArr));
        formData.append("rowApprovalListArr", JSON.stringify(rowApprovalListArr));
    }
+   if (syncTargets && syncTargets.length > 0) {
+       formData.append("syncTargetList", JSON.stringify(syncTargets));
+   }
    return formData;
 }
 
@@ -638,17 +1076,56 @@ function insertWbsRslts() {
 	         alert("실투입공수 값이 0입니다");
 	         return;
 	     }
-        var formData = makeFormData();
+	     var syncTargets = getCheckedSyncTargets();
+	     if (syncTargets === null) {
+	         return;
+	     }
+	     if (syncTargets.length > 0) {
+	         var insSelCnt = 0;
+	         var updSelCnt = 0;
+	         $.each(syncTargets, function(idx, t) {
+	             if (t.syncAction === "U") updSelCnt++;
+	             else insSelCnt++;
+	         });
+	         var detailParts = [];
+	         if (insSelCnt > 0) detailParts.push("신규 " + insSelCnt + "건");
+	         if (updSelCnt > 0) detailParts.push("수정 " + updSelCnt + "건");
+	         if (!confirm("현재 설비 등록과 함께 선택한 타 설비(" + detailParts.join(", ") + ")의 동일 TASK도 함께 반영하시겠습니까?")) {
+	             return;
+	         }
+	     }
+        var formData = makeFormData(syncTargets);
+        if (!formData) {
+            return;
+        }
         filePostAjax("/user/wb/wb22/wbsRsltsInsert", formData,
                 function(data) {
-//                     alert(data.resultMessage);
                     if (data.resultCode == 200) {
-                    	gridView1.setData(0);
-                    	gridView2.setData(0);
+                        var syncCnt = parseInt(data.syncCount || 0, 10);
+                        if (syncCnt > 0) {
+                            var resIns = parseInt(data.syncInsertCount || 0, 10);
+                            var resUpd = parseInt(data.syncUpdateCount || 0, 10);
+                            var resParts = [];
+                            if (resIns > 0) resParts.push("신규 " + resIns + "건");
+                            if (resUpd > 0) resParts.push("수정 " + resUpd + "건");
+                            alert("현재 설비 등록 및 선택한 타 설비(" + (resParts.length > 0 ? resParts.join(", ") : (syncCnt + "건")) + ")의 실적이 함께 반영되었습니다.");
+                        }
+                        if (typeof gridView1 !== 'undefined' && gridView1 && typeof gridView1.setData === 'function') {
+                            gridView1.setData(0);
+                        }
+                        if (typeof gridView2 !== 'undefined' && gridView2 && typeof gridView2.setData === 'function') {
+                            gridView2.setData(0);
+                        }
 
-                    	kakaoTodo();
+                        kakaoTodo();
 
+                        if (modalStack.last() && typeof modalStack.last().callback === 'function') {
+                            modalStack.last().callback();
+                        }
                         modalStack.close();
+                    } else {
+                        alert(data.resultMessage || "저장에 실패하였습니다.");
+                        gridViewSameOrdrs.setData();
                     }
                 });
     }
@@ -682,9 +1159,39 @@ function updateWbsRslts() {
             alert("실투입공수 값이 0입니다");
             return;
         }
-        var formData = makeFormData();
+        var syncTargets = getCheckedSyncTargets();
+        if (syncTargets === null) {
+            return;
+        }
+        if (syncTargets.length > 0) {
+            var insSelCnt = 0;
+            var updSelCnt = 0;
+            $.each(syncTargets, function(idx, t) {
+                if (t.syncAction === "U") updSelCnt++;
+                else insSelCnt++;
+            });
+            var detailParts = [];
+            if (updSelCnt > 0) detailParts.push("수정 " + updSelCnt + "건");
+            if (insSelCnt > 0) detailParts.push("신규 " + insSelCnt + "건");
+            if (!confirm("현재 설비 수정과 함께 선택한 타 설비(" + detailParts.join(", ") + ")의 동일 TASK도 함께 반영하시겠습니까?")) {
+                return;
+            }
+        }
+        var formData = makeFormData(syncTargets);
+        if (!formData) {
+            return;
+        }
         filePostAjax("/user/wb/wb22/wbsRsltsUpdate", formData, function(data) {
 			if (data.resultCode == 200) {
+				var syncCnt = parseInt(data.syncCount || 0, 10);
+				if (syncCnt > 0) {
+					var resUpd = parseInt(data.syncUpdateCount || 0, 10);
+					var resIns = parseInt(data.syncInsertCount || 0, 10);
+					var resParts = [];
+					if (resUpd > 0) resParts.push("수정 " + resUpd + "건");
+					if (resIns > 0) resParts.push("신규 " + resIns + "건");
+					alert("현재 설비 수정 및 선택한 타 설비(" + (resParts.length > 0 ? resParts.join(", ") : (syncCnt + "건")) + ")의 실적이 함께 반영되었습니다.");
+				}
 				salesCd = $("#popFormRslts #salesCd2_P").val()
 				if (typeof gridView1 !== 'undefined' && gridView1 && typeof gridView1.setData === 'function') {
 					gridView1.setData(0);
@@ -695,7 +1202,13 @@ function updateWbsRslts() {
 				}
 				kakaoTodo();
 
+				if (modalStack.last() && typeof modalStack.last().callback === 'function') {
+					modalStack.last().callback();
+				}
 				modalStack.close();
+			} else {
+				alert(data.resultMessage || "저장에 실패하였습니다.");
+				gridViewSameOrdrs.setData();
 			}
 		});
     }

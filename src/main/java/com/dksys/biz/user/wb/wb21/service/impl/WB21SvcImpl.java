@@ -17,6 +17,7 @@ import com.dksys.biz.admin.cm.cm15.service.CM15Svc;
 import com.dksys.biz.user.qm.qm01.mapper.QM01Mapper;
 import com.dksys.biz.user.wb.wb21.mapper.WB21Mapper;
 import com.dksys.biz.user.wb.wb21.service.WB21Svc;
+import com.dksys.biz.user.wb.wb22.service.WB22Svc;
 import com.dksys.biz.util.ExceptionThrower;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -40,6 +41,9 @@ public class WB21SvcImpl implements WB21Svc {
 
     @Autowired
     WB21Svc wb21Svc;
+
+    @Autowired
+    WB22Svc wb22Svc;
     
 
     @Autowired
@@ -176,7 +180,7 @@ public class WB21SvcImpl implements WB21Svc {
 	  	//   필수값 :  jobType, userId, comonCd
 		//---------------------------------------------------------------  
 		List<Map<String, String>> uploadFileArr = gsonDtl.fromJson(paramMap.get("uploadFileArr"), dtlMap);
-		if (uploadFileArr.size() > 0) {
+		if (uploadFileArr != null && uploadFileArr.size() > 0) {
 				//접근 권한 없으면 Exception 발생
 				paramMap.put("jobType", "fileUp");
 				cm15Svc.selectFileAuthCheck(paramMap);
@@ -208,13 +212,16 @@ public class WB21SvcImpl implements WB21Svc {
 	    param.put("comonCd", paramMap.get("comonCd"));  //프로트엔드에 넘어온 화일 저장 위치 정보
 	    
 		List<Map<String, String>> uploadFileList = gsonDtl.fromJson(paramMap.get("uploadFileArr"), dtlMap);
+		if (uploadFileList == null) {
+			uploadFileList = new ArrayList<>();
+		}
 		if (uploadFileList.size() > 0) {
 				//접근 권한 없으면 Exception 발생 (jobType, userId, comonCd 3개 필수값 필요)
 				param.put("jobType", "fileUp");
 				cm15Svc.selectFileAuthCheck(param);
 		}
 		String[] deleteFileArr = gsonDtl.fromJson(paramMap.get("deleteFileArr"), String[].class);
-		List<String> deleteFileList = Arrays.asList(deleteFileArr);
+		List<String> deleteFileList = (deleteFileArr != null) ? Arrays.asList(deleteFileArr) : new ArrayList<>();
 	    for(String fileKey : deleteFileList) {  // 삭제할 파일 하나씩 점검 필요(전체 목록에서 삭제 선택시 필요함)
 			    Map<String, String> fileInfo = cm08Svc.selectFileInfo(fileKey);
 				//접근 권한 없으면 Exception 발생
@@ -256,6 +263,14 @@ public class WB21SvcImpl implements WB21Svc {
 		//---------------------------------------------------------------  
 		//첨부 화일 처리  끝 
 		//---------------------------------------------------------------  
+
+		// 일정예외사항(PLANEXCEPT01 외) 저장 시 제외 단계 일정/담당자/세부TASK 정리 (문제 등록 TASK 보존)
+		String[] mainInfo = resolveMainCoCdSalesCd(paramMap);
+		wb22Svc.cleanupPlanExceptExcludedStages(
+				mainInfo[0], mainInfo[1], paramMap.get("planExcept"),
+				paramMap.get("userId"), paramMap.get("pgmId"));
+
+		result += syncSjUpdateTargets(paramMap);
 	    
 	    return result;
 	}
@@ -311,14 +326,21 @@ public class WB21SvcImpl implements WB21Svc {
 	
 		int result = wb21Mapper.sjConfirmY(paramMap);
 		result = wb21Mapper.sjCloseY(paramMap);
+		result += syncSjConfirmYTargets(paramMap);
 	    return result;
 	}
 	
 	@Override
 	public int sjConfirmN(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
+		int result = doSjConfirmN(paramMap);
+		result += syncSjConfirmNTargets(paramMap);
+	    return result;
+	}
+
+	private int doSjConfirmN(Map<String, String> paramMap) {
 		int result = wb21Mapper.sjConfirmN(paramMap);
 		result = wb21Mapper.sjCloseN(paramMap);
-	    return result;
+		return result;
 	}
 	
 	@Override
@@ -327,8 +349,8 @@ public class WB21SvcImpl implements WB21Svc {
 		int fileTrgtKey = wb21Mapper.selectSjSeqNext(paramMap);
 		paramMap.put("fileTrgtKey", Integer.toString(fileTrgtKey));
 
-		//기존건 확정해제
-		sjConfirmN(paramMap, mRequest);
+		//기존건 확정해제 (동시처리 대상 설비의 확정해제는 syncSjVerUpTargets 에서 설비별로 처리)
+		doSjConfirmN(paramMap);
 			
 		Gson gson = new Gson(); 
 		Type stringList = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
@@ -367,6 +389,10 @@ public class WB21SvcImpl implements WB21Svc {
 				paramMap.put("sjRmk", sjRmk);
 				wb21Mapper.updateSjRmk(paramMap);
 			}
+			wb22Svc.cleanupPlanExceptExcludedStages(
+					paramMap.get("coCd"), paramMap.get("salesCd"), paramMap.get("planExcept"),
+					paramMap.get("userId"), paramMap.get("pgmId"));
+			syncSjVerUpTargets(paramMap);
 			return fileTrgtKey;
 		}else {
 			return result;
@@ -584,6 +610,231 @@ public class WB21SvcImpl implements WB21Svc {
 			Map<String, String> updateParam = new HashMap<>(paramMap);
 			updateParam.putAll(target);
 			result += wb21Mapper.endSjNo(updateParam);
+		}
+		return result;
+	}
+
+	@Override
+	public List<Map<String, Object>> selectSameOrdrsSjList(Map<String, String> paramMap) {
+		return wb21Mapper.selectSameOrdrsSjList(paramMap);
+	}
+
+	// ===== WB2101P01 동일 수주 내 타 설비(SALES_CD) 동시처리 =====
+	// syncAction : UPDATE(과제수정), CONFIRM_Y(과제확정), CONFIRM_N(확정취소), VERUP(Ver.Up)
+	private static final String[] SJ_SYNC_ROW_KEYS = {
+		"coCd", "sjNo", "sjNm", "verNo", "salesCd", "mkerDiv", "mkerCd", "smrizeId", "beginDt", "deDt", "acptncDt",
+		"reqreDaycnt", "dsgnDifCodeId", "dsgnPlanHour", "prdctnDifCodeId", "prdctnPlanHour", "sjRmk", "expectMh",
+		"planExcept", "manualYn", "fileTrgtKey"
+	};
+
+	// 과제 수정 시 주 설비 입력값을 타 설비에 반영하는 항목 (과제명=설비명, 비고, 매뉴얼대상, 식별키는 각 설비 자기값 유지)
+	private static final String[] SJ_SYNC_COPY_KEYS = {
+		"mkerDiv", "mkerCd", "smrizeId", "beginDt", "deDt", "acptncDt", "reqreDaycnt",
+		"dsgnDifCodeId", "dsgnPlanHour", "prdctnDifCodeId", "prdctnPlanHour", "expectMh", "planExcept"
+	};
+
+	private String toSafeStr(Object value) {
+		return value == null ? "" : String.valueOf(value).trim();
+	}
+
+	private List<String> parseSyncSalesCdList(String syncSalesCdJson, String mainSalesCd) {
+		List<String> result = new ArrayList<>();
+		if (syncSalesCdJson == null || syncSalesCdJson.trim().isEmpty()) {
+			return result;
+		}
+		Type listType = new TypeToken<ArrayList<String>>() {}.getType();
+		List<String> rawList = new Gson().fromJson(syncSalesCdJson, listType);
+		if (rawList == null) {
+			return result;
+		}
+		for (String sc : rawList) {
+			String trimmed = toSafeStr(sc);
+			if (!trimmed.isEmpty() && !trimmed.equals(mainSalesCd) && !result.contains(trimmed)) {
+				result.add(trimmed);
+			}
+		}
+		return result;
+	}
+
+	private String[] resolveMainCoCdSalesCd(Map<String, String> paramMap) {
+		String coCd = toSafeStr(paramMap.get("coCd"));
+		String salesCd = toSafeStr(paramMap.get("salesCd"));
+		if ((coCd.isEmpty() || salesCd.isEmpty()) && !toSafeStr(paramMap.get("fileTrgtKey")).isEmpty()) {
+			Map<String, String> keyParam = new HashMap<>();
+			keyParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+			Map<String, String> mainInfo = wb21Mapper.selectSjInfo(keyParam);
+			if (mainInfo != null) {
+				coCd = toSafeStr(((Map<String, ?>) mainInfo).get("coCd"));
+				salesCd = toSafeStr(((Map<String, ?>) mainInfo).get("salesCd"));
+			}
+		}
+		return new String[] { coCd, salesCd };
+	}
+
+	private List<Map<String, Object>> collectSyncTargets(Map<String, String> paramMap, String syncAction, StringBuilder errMsg) {
+		List<Map<String, Object>> targets = new ArrayList<>();
+		String[] main = resolveMainCoCdSalesCd(paramMap);
+		List<String> salesCds = parseSyncSalesCdList(paramMap.get("syncSalesCdList"), main[1]);
+		if (salesCds.isEmpty()) {
+			return targets;
+		}
+		if (main[0].isEmpty() || main[1].isEmpty()) {
+			errMsg.append("주 설비 정보를 확인할 수 없어 동시처리할 수 없습니다.");
+			return targets;
+		}
+		String actionNm = "UPDATE".equals(syncAction) ? "동시 수정"
+				: "CONFIRM_Y".equals(syncAction) ? "동시 확정"
+				: "CONFIRM_N".equals(syncAction) ? "동시 확정취소" : "동시 Ver.Up";
+		for (String targetSalesCd : salesCds) {
+			Map<String, String> chkParam = new HashMap<>();
+			chkParam.put("coCd", main[0]);
+			chkParam.put("salesCd", main[1]);
+			chkParam.put("targetSalesCd", targetSalesCd);
+			List<Map<String, Object>> rows = wb21Mapper.selectSameOrdrsSjList(chkParam);
+			if (rows == null || rows.isEmpty()) {
+				errMsg.append("[" + targetSalesCd + "] 동일 수주 소속 설비가 아니므로 " + actionNm + "할 수 없습니다.");
+				return targets;
+			}
+			Map<String, Object> row = rows.get(0);
+			if (!"Y".equals(toSafeStr(row.get("sjExistYn"))) || toSafeStr(row.get("sjFileTrgtKey")).isEmpty()) {
+				errMsg.append("[" + targetSalesCd + "] 등록된 과제가 없어 " + actionNm + "할 수 없습니다.");
+				return targets;
+			}
+			if ("Y".equals(toSafeStr(row.get("sjEndYn")))) {
+				errMsg.append("[" + targetSalesCd + "] 과제 마감된 설비이므로 " + actionNm + "할 수 없습니다.");
+				return targets;
+			}
+			if ("Y".equals(toSafeStr(row.get("evlCloseYn")))) {
+				errMsg.append("[" + targetSalesCd + "] 과제가 평가 완료되어 " + actionNm + "할 수 없습니다.");
+				return targets;
+			}
+			boolean closed = "Y".equals(toSafeStr(row.get("sjCloseYn")));
+			if (("UPDATE".equals(syncAction) || "CONFIRM_Y".equals(syncAction)) && closed) {
+				errMsg.append("[" + targetSalesCd + "] 이미 확정된 과제이므로 " + actionNm + "할 수 없습니다.");
+				return targets;
+			}
+			if (("CONFIRM_N".equals(syncAction) || "VERUP".equals(syncAction)) && !closed) {
+				errMsg.append("[" + targetSalesCd + "] 미확정 과제이므로 " + actionNm + "할 수 없습니다.");
+				return targets;
+			}
+			targets.add(row);
+		}
+		return targets;
+	}
+
+	// 컨트롤러에서 DB 변경 직전 호출하는 Final Pre-Check (오류 메시지 반환, 정상이면 null)
+	@Override
+	public String checkSjSyncTargets(Map<String, String> paramMap, String syncAction) {
+		StringBuilder errMsg = new StringBuilder();
+		collectSyncTargets(paramMap, syncAction, errMsg);
+		return errMsg.length() > 0 ? errMsg.toString() : null;
+	}
+
+	private List<Map<String, Object>> requireSyncTargets(Map<String, String> paramMap, String syncAction) {
+		StringBuilder errMsg = new StringBuilder();
+		List<Map<String, Object>> targets = collectSyncTargets(paramMap, syncAction, errMsg);
+		if (errMsg.length() > 0) {
+			throw new IllegalStateException(errMsg.toString());
+		}
+		paramMap.put("syncCount", String.valueOf(targets.size()));
+		return targets;
+	}
+
+	private Map<String, String> loadTargetSjRow(String targetFileTrgtKey, String targetSalesCd) {
+		Map<String, String> keyParam = new HashMap<>();
+		keyParam.put("fileTrgtKey", targetFileTrgtKey);
+		Map<String, ?> info = wb21Mapper.selectSjInfo(keyParam);
+		if (info == null) {
+			throw new IllegalStateException("[" + targetSalesCd + "] 과제 정보를 찾을 수 없습니다.");
+		}
+		Map<String, String> row = new HashMap<>();
+		for (String key : SJ_SYNC_ROW_KEYS) {
+			row.put(key, info.get(key) == null ? "" : String.valueOf(info.get(key)));
+		}
+		return row;
+	}
+
+	private int syncSjUpdateTargets(Map<String, String> paramMap) throws Exception {
+		List<Map<String, Object>> targets = requireSyncTargets(paramMap, "UPDATE");
+		int result = 0;
+		for (Map<String, Object> target : targets) {
+			Map<String, String> row = loadTargetSjRow(toSafeStr(target.get("sjFileTrgtKey")), toSafeStr(target.get("salesCd")));
+			for (String key : SJ_SYNC_COPY_KEYS) {
+				row.put(key, toSafeStr(paramMap.get(key)));
+			}
+			row.put("userId", toSafeStr(paramMap.get("userId")));
+			row.put("pgmId", toSafeStr(paramMap.get("pgmId")));
+			result += wb21Mapper.sjUpdate(row);
+			// 동시 수정 대상 설비도 일정예외사항(PLANEXCEPT01 외) 반영 시 제외 단계 일정/담당자/세부TASK 정리 (문제 등록 TASK 보존)
+			wb22Svc.cleanupPlanExceptExcludedStages(
+					row.get("coCd"), row.get("salesCd"), row.get("planExcept"),
+					row.get("userId"), row.get("pgmId"));
+		}
+		return result;
+	}
+
+	private int syncSjConfirmYTargets(Map<String, String> paramMap) {
+		List<Map<String, Object>> targets = requireSyncTargets(paramMap, "CONFIRM_Y");
+		int result = 0;
+		for (Map<String, Object> target : targets) {
+			Map<String, String> row = loadTargetSjRow(toSafeStr(target.get("sjFileTrgtKey")), toSafeStr(target.get("salesCd")));
+			row.put("userId", toSafeStr(paramMap.get("userId")));
+			row.put("pgmId", toSafeStr(paramMap.get("pgmId")));
+			result += wb21Mapper.sjConfirmY(row);
+			result += wb21Mapper.sjCloseY(row);
+		}
+		return result;
+	}
+
+	private int syncSjConfirmNTargets(Map<String, String> paramMap) {
+		List<Map<String, Object>> targets = requireSyncTargets(paramMap, "CONFIRM_N");
+		int result = 0;
+		for (Map<String, Object> target : targets) {
+			Map<String, String> row = new HashMap<>();
+			row.put("fileTrgtKey", toSafeStr(target.get("sjFileTrgtKey")));
+			row.put("userId", toSafeStr(paramMap.get("userId")));
+			row.put("pgmId", toSafeStr(paramMap.get("pgmId")));
+			result += doSjConfirmN(row);
+		}
+		return result;
+	}
+
+	// Ver.Up : 설비별 자기 과제번호 기준 최신버전 + 1 로 신규 버전 생성 (주 설비 버전과 맞추지 않음)
+	private int syncSjVerUpTargets(Map<String, String> paramMap) {
+		List<Map<String, Object>> targets = requireSyncTargets(paramMap, "VERUP");
+		int result = 0;
+		for (Map<String, Object> target : targets) {
+			String targetSalesCd = toSafeStr(target.get("salesCd"));
+			String oldKey = toSafeStr(target.get("sjFileTrgtKey"));
+			Map<String, String> row = loadTargetSjRow(oldKey, targetSalesCd);
+
+			Map<String, String> verParam = new HashMap<>();
+			verParam.put("coCd", row.get("coCd"));
+			verParam.put("sjNo", row.get("sjNo"));
+			verParam.put("salesCd", targetSalesCd);
+			List<Map<String, String>> verList = wb21Mapper.selectSjVerNoNext(verParam);
+			String newVerNo = (verList == null || verList.isEmpty()) ? "" : toSafeStr(((Map<String, ?>) verList.get(0)).get("verNo"));
+			if (newVerNo.isEmpty()) {
+				throw new IllegalStateException("[" + targetSalesCd + "] 다음 버전 정보를 확인할 수 없습니다.");
+			}
+
+			Map<String, String> closeParam = new HashMap<>();
+			closeParam.put("fileTrgtKey", oldKey);
+			closeParam.put("userId", toSafeStr(paramMap.get("userId")));
+			closeParam.put("pgmId", toSafeStr(paramMap.get("pgmId")));
+			doSjConfirmN(closeParam);
+
+			int newKey = wb21Mapper.selectSjSeqNext(verParam);
+			row.put("fileTrgtKey", Integer.toString(newKey));
+			row.put("verNo", newVerNo);
+			row.put("userId", toSafeStr(paramMap.get("userId")));
+			row.put("pgmId", toSafeStr(paramMap.get("pgmId")));
+			row.put("wb22Flag", toSafeStr(paramMap.get("wb22Flag")));
+			int inserted = wb21Mapper.sjInsert(row);
+			if (inserted == 0) {
+				throw new IllegalStateException("[" + targetSalesCd + "] 과제 Ver.Up 등록에 실패했습니다.");
+			}
+			result += inserted;
 		}
 		return result;
 	}

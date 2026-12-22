@@ -73,4 +73,8 @@ public interface WB21Svc {
 
 	// 과제마감
 	int endSjNo(Map<String, String> paramMap) throws Exception;
+
+	List<Map<String, Object>> selectSameOrdrsSjList(Map<String, String> paramMap);
+
+	String checkSjSyncTargets(Map<String, String> paramMap, String syncAction);
 }

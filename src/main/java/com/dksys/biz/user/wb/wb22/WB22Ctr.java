@@ -100,11 +100,23 @@ public class WB22Ctr {
 			if (wb22Svc.wbsLevel1Insert(paramMap, mRequest) != 0) {
 				model.addAttribute("resultCode", 200);
 				model.addAttribute("resultMessage", messageUtils.getMessage("save"));
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -143,11 +155,23 @@ public class WB22Ctr {
 			if (wb22Svc.wbsLevel2Insert(paramMap, mRequest) != 0) {
 				model.addAttribute("resultCode", 200);
 				model.addAttribute("resultMessage", messageUtils.getMessage("save"));
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -168,11 +192,23 @@ public class WB22Ctr {
 			if (wb22Svc.wbsVerUpInsert(paramMap, mRequest) != 0) {
 				model.addAttribute("resultCode", 200);
 				model.addAttribute("resultMessage", messageUtils.getMessage("save"));
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -187,11 +223,23 @@ public class WB22Ctr {
 			if (wb22Svc.wbsLevel1confirm(paramMap, mRequest) != 0) {
 				model.addAttribute("resultCode", 200);
 				model.addAttribute("resultMessage", messageUtils.getMessage("save"));
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -239,11 +287,29 @@ public class WB22Ctr {
 				model.addAttribute("resultCode", 200);
 				model.addAttribute("resultMessage", messageUtils.getMessage("save"));
 				model.addAttribute("wbsRsltseDt", paramMap.get("wbsRsltseDt"));
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
+				if (paramMap.get("syncInsertCount") != null) {
+					model.addAttribute("syncInsertCount", paramMap.get("syncInsertCount"));
+				}
+				if (paramMap.get("syncUpdateCount") != null) {
+					model.addAttribute("syncUpdateCount", paramMap.get("syncUpdateCount"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -258,11 +324,29 @@ public class WB22Ctr {
 				model.addAttribute("resultCode", 200);
 				model.addAttribute("resultMessage", messageUtils.getMessage("save"));
 				model.addAttribute("wbsRsltseDt", paramMap.get("wbsRsltseDt"));
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
+				if (paramMap.get("syncInsertCount") != null) {
+					model.addAttribute("syncInsertCount", paramMap.get("syncInsertCount"));
+				}
+				if (paramMap.get("syncUpdateCount") != null) {
+					model.addAttribute("syncUpdateCount", paramMap.get("syncUpdateCount"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -279,11 +363,23 @@ public class WB22Ctr {
 				if ("Y".equals(paramMap.get("isDesignComplete"))) {
 					model.addAttribute("isDesignComplete", "Y");
 				}
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -498,11 +594,23 @@ public class WB22Ctr {
 			if (wb22Svc.updateWbsChanges(paramMap, mRequest) != 0) {
 				model.addAttribute("resultCode", 200);
 				model.addAttribute("resultMessage", messageUtils.getMessage("update"));
+				if (paramMap.get("syncCount") != null) {
+					model.addAttribute("syncCount", paramMap.get("syncCount"));
+				}
+				if (paramMap.get("syncedSalesCds") != null) {
+					model.addAttribute("syncedSalesCds", paramMap.get("syncedSalesCds"));
+				}
+				if (paramMap.get("skippedTargets") != null) {
+					model.addAttribute("skippedTargets", paramMap.get("skippedTargets"));
+				}
 			} else {
 				model.addAttribute("resultCode", 500);
 				model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
 			}
 			;
+		} catch (IllegalStateException e) {
+			model.addAttribute("resultCode", 500);
+			model.addAttribute("resultMessage", e.getMessage());
 		} catch (Exception e) {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
@@ -650,6 +758,20 @@ public class WB22Ctr {
 	public String selectWbsRsltsInfo(@RequestBody Map<String, String> paramMap, ModelMap model) {
 		Map<String, String> resultInfo = wb22Svc.selectWbsRsltsInfo(paramMap);
 		model.addAttribute("resultInfo", resultInfo);
+		return "jsonView";
+	}
+
+	@PostMapping(value = "/selectSameOrdrsTaskList")
+	public String selectSameOrdrsTaskList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		List<Map<String, String>> resultList = wb22Svc.selectSameOrdrsTaskList(paramMap);
+		model.addAttribute("resultList", resultList);
+		return "jsonView";
+	}
+
+	@PostMapping(value = "/selectSameOrdrsPlanList")
+	public String selectSameOrdrsPlanList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		List<Map<String, String>> resultList = wb22Svc.selectSameOrdrsPlanList(paramMap);
+		model.addAttribute("resultList", resultList);
 		return "jsonView";
 	}
 

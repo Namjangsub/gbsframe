@@ -22,7 +22,7 @@ import com.dksys.biz.user.wb.wb21.service.WB21Svc;
 import com.dksys.biz.util.MessageUtils;
 
 @Controller
-@Transactional(rollbackFor = Exception.class)
+// @Transactional(rollbackFor = Exception.class) // 트랜잭션은 WB21SvcImpl(@Service) 단일 계층에서 관리 (Controller 중복 적용 시 catch 후 UnexpectedRollbackException 발생 방지)
 @RequestMapping("/user/wb/wb21")
 public class WB21Ctr {
 	
@@ -143,6 +143,9 @@ public class WB21Ctr {
   			model.addAttribute("resultCode", 500);
   			model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
   			};
+  		}catch(IllegalStateException e){
+  			model.addAttribute("resultCode", 500);
+  		    model.addAttribute("resultMessage", e.getMessage());
   		}catch(Exception e){
   			model.addAttribute("resultCode", 900);
   		    model.addAttribute("resultMessage", e.getMessage());
@@ -154,17 +157,27 @@ public class WB21Ctr {
     @PostMapping(value = "/sjUpdate")
     public String sjUpdate(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
   		try {
+  			String syncErr = wb21Svc.checkSjSyncTargets(paramMap, "UPDATE");
+  			if (syncErr != null) {
+  				model.addAttribute("resultCode", 500);
+  				model.addAttribute("resultMessage", syncErr);
+  				return "jsonView";
+  			}
   			List<Map<String, String>> sharngChk = wb21Svc.deleteSjListChk(paramMap);
   			if (sharngChk.size() > 0) {
   				wb21Svc.deleteSjList(paramMap);	
   			}
   			if (wb21Svc.sjUpdate(paramMap, mRequest) != 0 ) {
   				model.addAttribute("resultCode", 200);
+  				model.addAttribute("syncCount", paramMap.get("syncCount"));
   			model.addAttribute("resultMessage", messageUtils.getMessage("update"));
   		} else {
   			model.addAttribute("resultCode", 500);
   			model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
   			};
+  		}catch(IllegalStateException e){
+  			model.addAttribute("resultCode", 500);
+  		    model.addAttribute("resultMessage", e.getMessage());
   		}catch(Exception e){
   			model.addAttribute("resultCode", 900);
   		    model.addAttribute("resultMessage", e.getMessage());
@@ -190,13 +203,23 @@ public class WB21Ctr {
     @PutMapping(value = "/sjConfirmY")
     public String sjConfirmY(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
   		try {
+  			String syncErr = wb21Svc.checkSjSyncTargets(paramMap, "CONFIRM_Y");
+  			if (syncErr != null) {
+  				model.addAttribute("resultCode", 500);
+  				model.addAttribute("resultMessage", syncErr);
+  				return "jsonView";
+  			}
   			if (wb21Svc.sjConfirmY(paramMap, mRequest) != 0 ) {
   				model.addAttribute("resultCode", 200);
+  				model.addAttribute("syncCount", paramMap.get("syncCount"));
   			model.addAttribute("resultMessage", messageUtils.getMessage("update"));
   		} else {
   			model.addAttribute("resultCode", 500);
   			model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
   			};
+  		}catch(IllegalStateException e){
+  			model.addAttribute("resultCode", 500);
+  		    model.addAttribute("resultMessage", e.getMessage());
   		}catch(Exception e){
   			model.addAttribute("resultCode", 900);
   		    model.addAttribute("resultMessage", e.getMessage());
@@ -207,13 +230,23 @@ public class WB21Ctr {
     @PutMapping(value = "/sjConfirmN")
     public String sjConfirmN(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
   		try {
+  			String syncErr = wb21Svc.checkSjSyncTargets(paramMap, "CONFIRM_N");
+  			if (syncErr != null) {
+  				model.addAttribute("resultCode", 500);
+  				model.addAttribute("resultMessage", syncErr);
+  				return "jsonView";
+  			}
   			if (wb21Svc.sjConfirmN(paramMap, mRequest) != 0 ) {
   				model.addAttribute("resultCode", 200);
+  				model.addAttribute("syncCount", paramMap.get("syncCount"));
   			model.addAttribute("resultMessage", messageUtils.getMessage("update"));
   		} else {
   			model.addAttribute("resultCode", 500);
   			model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
   			};
+  		}catch(IllegalStateException e){
+  			model.addAttribute("resultCode", 500);
+  		    model.addAttribute("resultMessage", e.getMessage());
   		}catch(Exception e){
   			model.addAttribute("resultCode", 900);
   		    model.addAttribute("resultMessage", e.getMessage());
@@ -225,15 +258,25 @@ public class WB21Ctr {
     public String sjVerUpInsert(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
     	int fileTrgtKey;//버전업한 내용을 이어서 저장할 수 있기 위해 신규 fileTrgtKey 를 받아와서 리턴값에 넣어준다.
   		try {
+  			String syncErr = wb21Svc.checkSjSyncTargets(paramMap, "VERUP");
+  			if (syncErr != null) {
+  				model.addAttribute("resultCode", 500);
+  				model.addAttribute("resultMessage", syncErr);
+  				return "jsonView";
+  			}
   			fileTrgtKey = wb21Svc.sjVerUpInsert(paramMap, mRequest);
   			if (fileTrgtKey != 0 ) {
   				model.addAttribute("resultCode", 200);
+	  			model.addAttribute("syncCount", paramMap.get("syncCount"));
 	  			model.addAttribute("resultMessage", messageUtils.getMessage("insert"));
 	  			model.addAttribute("fileTrgtKey", fileTrgtKey);
 	  		} else {
 	  			model.addAttribute("resultCode", 500);
 	  			model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
   			};
+  		}catch(IllegalStateException e){
+  			model.addAttribute("resultCode", 500);
+  		    model.addAttribute("resultMessage", e.getMessage());
   		}catch(Exception e){
   			model.addAttribute("resultCode", 900);
   		    model.addAttribute("resultMessage", e.getMessage());
@@ -291,6 +334,9 @@ public class WB21Ctr {
   			model.addAttribute("resultCode", 500);
   			model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
   			};
+  		}catch(IllegalStateException e){
+  			model.addAttribute("resultCode", 500);
+  		    model.addAttribute("resultMessage", e.getMessage());
   		}catch(Exception e){
   			model.addAttribute("resultCode", 900);
   		    model.addAttribute("resultMessage", e.getMessage());
@@ -368,6 +414,14 @@ public class WB21Ctr {
 			model.addAttribute("resultCode", 900);
 			model.addAttribute("resultMessage", e.getMessage());
 		}
+		return "jsonView";
+	}
+
+	// WB2101P01 우측 패널 - 동일 수주 내 타 설비(SALES_CD) 과제 현황
+	@PostMapping(value = "/selectSameOrdrsSjList")
+	public String selectSameOrdrsSjList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+		List<Map<String, Object>> resultList = wb21Svc.selectSameOrdrsSjList(paramMap);
+		model.addAttribute("resultList", resultList);
 		return "jsonView";
 	}
 }

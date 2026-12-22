@@ -60,6 +60,18 @@ public interface WB22Mapper {
 
 	Map<String, String> selectWbsRsltsInfo(Map<String, String> paramMap);
 
+	List<Map<String, String>> selectSameOrdrsTaskList(Map<String, String> paramMap);
+
+	Map<String, Object> selectWbsRsltsSyncPreCheck(Map<String, String> paramMap);
+
+	List<Map<String, String>> selectSameOrdrsPlanList(Map<String, String> paramMap);
+
+	Map<String, Object> selectWbsPlanSyncPreCheck(Map<String, String> paramMap);
+
+	Map<String, Object> selectTargetTaskRsltsForConfirm(Map<String, String> paramMap);
+
+	List<Map<String, Object>> selectTargetLevel1ForVerUp(Map<String, String> paramMap);
+
 	int selectWbsRstlsSeqNext(Map<String, String> paramMap);
 
 	int wbsRsltsInsert(Map<String, String> paramMap);
