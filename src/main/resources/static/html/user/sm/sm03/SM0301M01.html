@@ -1067,20 +1067,47 @@ $(document).ready(function() {
 		$proxy.datepicker("destroy");
 		$proxy.off("changeDate.gridDudtIntendDt");
 		$proxy.val(item.dudtIntendDt || "");
+		var pickerOrientation = "bottom left";
+		if (rect) {
+			var spaceBelow = window.innerHeight - rect.bottom;
+			var spaceAbove = rect.top;
+			if (spaceBelow < 320 && spaceAbove > spaceBelow) {
+				pickerOrientation = "top left";
+			}
+		}
 		$proxy.datepicker({
 			format: "yyyy-mm-dd",
 			language: "ko",
 			autoclose: true,
 			todayHighlight: true,
-			orientation: "bottom left"
+			clearBtn: true,
+			orientation: pickerOrientation
 		}).on("changeDate.gridDudtIntendDt", function(e) {
-			var selectedDt = e.format("yyyy-mm-dd");
+			var selectedDt = (e && e.date) ? e.format("yyyy-mm-dd") : "";
 			var prevVal = item.dudtIntendDt;
 			if (String(selectedDt || "") === String(prevVal || "")) return;
 			gridView.target.setValue(dindex, "dudtIntendDt", selectedDt);
 			autoSaveDudtIntendDt(item, "dudtIntendDt", prevVal);
 		});
 		$proxy.datepicker("show");
+		// 화면 하단/우측 경계를 벗어나는 경우 뷰포트 안쪽으로 위치 보정
+		var $dropdown = $(".datepicker.datepicker-dropdown:visible").last();
+		if ($dropdown.length && rect) {
+			var ddH = $dropdown.outerHeight() || 290;
+			var ddW = $dropdown.outerWidth() || 240;
+			var scrollTop = $(window).scrollTop();
+			var scrollLeft = $(window).scrollLeft();
+			var ddOffset = $dropdown.offset();
+			var newTop = ddOffset.top;
+			var newLeft = ddOffset.left;
+			if (rect.bottom + ddH > window.innerHeight - 8) {
+				newTop = Math.max(scrollTop + 8, scrollTop + rect.top - ddH - 6);
+			}
+			if (rect.left + ddW > window.innerWidth - 8) {
+				newLeft = Math.max(scrollLeft + 8, scrollLeft + window.innerWidth - ddW - 8);
+			}
+			$dropdown.css({ top: Math.round(newTop) + "px", left: Math.round(newLeft) + "px" });
+		}
 	}
 
 	//납기예정일/특이사항 입력 시 즉시 저장
@@ -1104,7 +1131,10 @@ $(document).ready(function() {
 				gridView.target.repaint();
 				if (typeof ax5 !== "undefined" && ax5.ui && ax5.ui.toast) {
 					var label = (colKey === "dudtIntendDt") ? "납기예정일" : "특이사항";
-					new ax5.ui.toast({ containerPosition: "top-right", displayTime: 1500 }).push(label + "이(가) 저장되었습니다.");
+					var msg = (colKey === "dudtIntendDt" && !rowItem.dudtIntendDt)
+						? (label + "이(가) 삭제되었습니다.")
+						: (label + "이(가) 저장되었습니다.");
+					new ax5.ui.toast({ containerPosition: "top-right", displayTime: 1500 }).push(msg);
 				}
 			} else {
 				rowItem[colKey] = prevVal;
