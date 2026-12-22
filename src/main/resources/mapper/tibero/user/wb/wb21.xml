@@ -28,371 +28,246 @@
     <select id="selectSjListCount" parameterType="Map"  resultType="int">
         /* selectSjListCount */
         SELECT COUNT(*)
-        FROM   (
-                SELECT ROWNUM AS RN
-                     , X.*
-                FROM   (
-                        WITH SJD AS --수주상세 
-		                     ( 
-		                      SELECT M.CO_CD                                              AS CO_CD        --회사코드
-		                            , M.ORDRS_NO                                           AS ORDRS_NO     --수주번호
-		                            , X.SALES_CD                                           AS SALES_CD     --SALES Code
-		                            , M.ORDRS_CLNT_CD                                      AS CLNT_CD      --고객코드
-		                            , C.CLNT_NM                                            AS CLNT_NM      --고객명
-		                            , M.CLNT_PJT                                           AS CLNT_PJT     --고객사프로젝트 
-		                            , (SELECT FN_CM05M01_CD_TO_NM(M.CLNT_PJT) FROM DUAL)  AS CLNT_PJT_NM  --고객사프로젝트명
-		                            , X.PRDT_CD                                            AS PRDT_CD      --제품코드
-		                            , (SELECT FN_CM05M01_CD_TO_NM(X.PRDT_CD) FROM DUAL)   AS PRDT_NM      --제품명
-		                            , X.ITEM_DIV                                           AS ITEM_DIV     --아이템구분
-		                            , (SELECT FN_CM05M01_CD_TO_NM(X.ITEM_DIV) FROM DUAL)  AS ITEM_DIV_NM  --아이템구분명
-		                            , X.EQP_NM                                             AS EQP_NM       --설비명
-		                            , M.ORDRS_DT
-		                         FROM TB_CR02M01  M --수주마스터
-		                              INNER JOIN TB_CR02D02 AS X ON X.CO_CD = M.CO_CD AND X.ORDRS_NO = M.ORDRS_NO--수주상세   
-		                              INNER JOIN TB_BM02M01 AS C ON M.ORDRS_CLNT_CD = C.CLNT_CD --거래처정보
-		                        WHERE 1=1
-		                          AND M.CO_CD = #{coCd}
-								 <if test="salesCd == null or salesCd.equals('')">
-		                          AND M.ORDRS_DT BETWEEN #{beginDt} AND #{deDt}     
-	                             </if>
-								 <if test="salesCd != null and !salesCd.equals('')">
-	                             AND X.SALES_CD LIKE '%'||#{salesCd}||'%'  --salesCd로 검색시 날자와 상관없이 표시되게
-	                             </if>
-		                          AND X.SALES_CD IS NOT NULL --비용제외
-		                          AND EXISTS (SELECT 'X'    --과제등록된 SALES_CD 만 
-		                                        FROM TB_WB21M01 P 
-		                                       WHERE P.CO_CD    = #{coCd}
-		                                         AND P.CO_CD    = X.CO_CD
-		                                         AND P.SALES_CD = X.SALES_CD
-		                                     )
-			                       <if test="clntPjt != null and !clntPjt.equals('')">
-		                           AND M.CLNT_PJT = #{clntPjt}            
-		                           </if>
-		                           <if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
-		                           AND C.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'            
-		                           </if>
-		                     )
-		                   , SUBJ AS --과제정보
-		                     (
-		                      SELECT X.FILE_TRGT_KEY
-		                           , X.CO_CD                                                       AS CO_CD              --회사코드
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.CO_CD) FROM DUAL)              AS CO_NM              --회사명 
-		                           , X.SJ_NO                                                       AS SJ_NO              --과제번호
-		                           , X.SJ_NM                                                       AS SJ_NM              --과제명
-		                           , TO_NUMBER(X.VER_NO)                                           AS VER_NO             --버젼
-		                           , MAX(TO_NUMBER(X.VER_NO)) OVER(PARTITION BY X.CO_CD, X.SJ_NO)  AS MAX_VER_NO        --최근버젼
-		                           , X.SALES_CD                                                    AS SALES_CD           --SALES Code
-		                           , X.MKER_DIV                                                    AS MKER_DIV           --제작처구분
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.MKER_DIV) FROM DUAL)           AS MKER_DIV_NM        --제작처구분명 
-		                           , X.MKER_CD                                                     AS MKER_CD            --제작처코드
-		                           , BM.CLNT_NM                                                    AS MKER_NM            --고객명
-		                           , X.SMRIZE_ID                                                   AS SMRIZE_ID          --총괄PM ID
-		                           , (SELECT FN_CM06M01_ID_TO_NM(X.SMRIZE_ID) FROM DUAL)          AS SMRIZE_NM          --총괄PM명
-		                           , TO_CHAR(X.BEGIN_DT, 'YYYY-MM-DD')                             AS BEGIN_DT           --시작일
-		                           , TO_CHAR(X.DE_DT, 'YYYY-MM-DD')                                AS DE_DT              --출고일
-		                           , TO_CHAR(X.ACPTNC_DT, 'YYYY-MM-DD')                            AS ACPTNC_DT          --완료검수일
-		                           , X.REQRE_DAYCNT                                                AS REQRE_DAYCNT       --소요일수
-		                           , X.DSGN_DIF_CODE_ID                                            AS DSGN_DIF_CODE_ID   --설계난이도
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.DSGN_DIF_CODE_ID) FROM DUAL)   AS DSGN_DIF_CODE_NM   --설계난이도
-		                           , X.DSGN_PLAN_HOUR                                              AS DSGN_PLAN_HOUR     --설계계획공수
-		                           , X.PRDCTN_DIF_CODE_ID                                          AS PRDCTN_DIF_CODE_ID --생산난이도
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.PRDCTN_DIF_CODE_ID) FROM DUAL) AS PRDCTN_DIF_CODE_NM --생산난이도
-		                           , X.PRDCTN_PLAN_HOUR                                            AS PRDCTN_PLAN_HOUR   --생산계획공수
-		                           , X.SJ_RMK                                                      AS SJ_RMK             --비고
-		                           , X.CLOSE_YN                                                    AS CLOSE_YN           --확정유무
-		                           , X.CREAT_ID                                                    AS CREAT_ID           --작성자ID
-		                           , X.CREAT_PGM                                                   AS CREAT_PGM          --
-		                           , TO_CHAR(X.CREAT_DTTM, 'YYYY-MM-DD HH24:MI:SS')                AS CREAT_DTTM         --
-		                           , X.UDT_ID                                                      AS UDT_ID             --
-		                           , X.UDT_PGM                                                     AS UDT_PGM            --
-		                           , TO_CHAR(X.UDT_DTTM, 'YYYY-MM-DD HH24:MI:SS')                  AS UDT_DTT            --
-		                           , X.END_YN                                                      AS END_YN             --마감여부
-		                        FROM TB_WB21M01 X
-		                             LEFT OUTER JOIN TB_BM02M01 AS BM ON X.MKER_CD = BM.CLNT_CD --거래처정보
-		                       WHERE X.CO_CD = #{coCd}
-                                <if test="sjNm != null and !sjNm.equals('')">
-                                 AND X.SJ_NM LIKE '%${sjNm}%'                
-                                </if>  
-                                <if test="closeYn != null and !closeYn.equals('')">
-                                 AND CLOSE_YN LIKE '%${closeYn}%'                
-                                </if>
-		                          AND EXISTS (SELECT 'X'    --과제등록된 SALES_CD 만 
-		                                        FROM SJD P 
-		                                       WHERE P.CO_CD    = X.CO_CD
-		                                         AND P.SALES_CD = X.SALES_CD
-		                                     )
-		                     )
-		                SELECT X.FILE_TRGT_KEY
-		                     , X.CO_CD              --회사코드
-		                     , X.CO_NM              --회사명 
-		                     , X.SJ_NO              --과제번호     : 1
-		                     , X.SJ_NM              --과제명       : 2
-		                     , X.VER_NO             --버젼         : 3
-		                     , X.MAX_VER_NO         --최근버젼
-		                     , X.SALES_CD           --SALES Code   : 5
-		                     , X.MKER_DIV           --제작처구분
-		                     , X.MKER_DIV_NM        --제작처구분명 : 9
-		                     , X.MKER_CD            --제작처코드
-		                     , X.MKER_NM            --제작처명     : 10
-		                     , X.SMRIZE_ID          --총괄PM ID
-		                     , X.SMRIZE_NM          --총괄PM명     : 8
-		                     , X.BEGIN_DT           --시작일       : 11
-		                     , X.DE_DT              --출고일       : 12
-		                     , X.ACPTNC_DT          --완료검수일   : 13
-		                     , X.REQRE_DAYCNT       --소요일수     : 14
-		                     , X.DSGN_DIF_CODE_ID   --설계난이도
-		                     , X.DSGN_DIF_CODE_NM   --설계난이도   : 15
-		                     , X.DSGN_PLAN_HOUR     --설계계획공수 : 16
-		                     , X.PRDCTN_DIF_CODE_ID --생산난이도  
-		                     , X.PRDCTN_DIF_CODE_NM --생산난이도   : 17
-		                     , X.PRDCTN_PLAN_HOUR   --생산계획공수 : 18
-		                     , X.SJ_RMK             --비고
-		                     , X.CLOSE_YN           --확정유무     : 4
-		                     , CR.CLNT_CD           --고객코드
-		                     , CR.CLNT_NM           --고객명       : 7
-		                     , CR.PRDT_CD           --제품코드
-		                     , CR.PRDT_NM           --제품명
-		                     , CR.CLNT_PJT          --고객사프로젝트 
-		                     , CR.CLNT_PJT_NM       --고객사프로젝트명
-		                     , CR.ORDRS_NO          --수주번호     : 6
-		                     , X.CREAT_ID           --작성자ID
-		                     , X.CREAT_PGM          --작성프로그램
-		                     , X.CREAT_DTTM         --작성일시
-		                     , X.UDT_ID             --수정자 ID
-		                     , X.UDT_PGM            --수정 프로그램
-		                     , X.UDT_DTT            --수정일시
-							 , X.END_YN            --마감여부
-		                  FROM SUBJ X
-		                       LEFT OUTER JOIN SJD AS CR ON X.CO_CD = CR.CO_CD AND X.SALES_CD = CR.SALES_CD 
-		                 WHERE 1=1
-                           <if test="lastYn != null and !lastYn.equals('')">
-		                   AND X.VER_NO = X.MAX_VER_NO       
-                           </if>
-						   <if test="endYn != null and !endYn.equals('')">
-						   AND X.END_YN = #{endYn}
-						   </if>
-		                 ORDER BY CR.CLNT_NM, X.SALES_CD, X.VER_NO DESC
-                       ) X
-                WHERE  1 = 1
-               ) X
-        WHERE  1 = 1
+          FROM (
+                SELECT TO_NUMBER(X.VER_NO)                                          AS VER_NO
+                     , MAX(TO_NUMBER(X.VER_NO)) OVER(PARTITION BY X.CO_CD, X.SJ_NO) AS MAX_VER_NO
+                     , X.END_YN
+                  FROM TB_WB21M01 X
+                       INNER JOIN TB_CR02D02 D
+                               ON D.CO_CD    = X.CO_CD
+                              AND D.SALES_CD = X.SALES_CD
+                       INNER JOIN TB_CR02M01 M
+                               ON M.CO_CD    = D.CO_CD
+                              AND M.ORDRS_NO = D.ORDRS_NO
+                       INNER JOIN TB_BM02M01 C
+                               ON C.CLNT_CD  = M.ORDRS_CLNT_CD
+                 WHERE X.CO_CD = #{coCd}
+                   AND D.SALES_CD IS NOT NULL
+                   <if test="salesCd == null or salesCd.equals('')">
+                   AND M.ORDRS_DT BETWEEN TO_DATE(REPLACE(#{beginDt}, '-', ''), 'YYYYMMDD')
+                                      AND TO_DATE(REPLACE(#{deDt}, '-', ''), 'YYYYMMDD')
+                   </if>
+                   <if test="salesCd != null and !salesCd.equals('')">
+                   AND D.SALES_CD LIKE '%' || #{salesCd} || '%'
+                   </if>
+                   <if test="clntPjt != null and !clntPjt.equals('')">
+                   AND M.CLNT_PJT = #{clntPjt}
+                   </if>
+                   <if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
+                   AND C.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
+                   </if>
+                   <if test="sjNm != null and !sjNm.equals('')">
+                   AND X.SJ_NM LIKE '%' || #{sjNm} || '%'
+                   </if>
+                   <if test="closeYn != null and !closeYn.equals('')">
+                   AND X.CLOSE_YN LIKE '%' || #{closeYn} || '%'
+                   </if>
+               ) T
+         WHERE 1 = 1
+           <if test="lastYn != null and !lastYn.equals('')">
+           AND T.VER_NO = T.MAX_VER_NO
+           </if>
+           <if test="endYn != null and !endYn.equals('')">
+           AND T.END_YN = #{endYn}
+           </if>
     </select>
     
     <select id="selectSjList" parameterType="Map"  resultType="camelMap">
        /* selectSjList */
-		SELECT * 
-		  FROM (
-		        SELECT ROWNUM AS RN, X.* 
-		          FROM (
-		                WITH SJD AS --수주상세 
-		                     ( 
-		                      SELECT M.CO_CD                                              AS CO_CD        --회사코드
-		                            , M.ORDRS_NO                                           AS ORDRS_NO     --수주번호
-		                            , X.SALES_CD                                           AS SALES_CD     --SALES Code
-		                            , M.ORDRS_CLNT_CD                                      AS CLNT_CD      --고객코드
-		                            , C.CLNT_NM                                            AS CLNT_NM      --고객명
-		                            , M.CLNT_PJT                                           AS CLNT_PJT     --고객사프로젝트 
-		                            , (SELECT FN_CM05M01_CD_TO_NM(M.CLNT_PJT) FROM DUAL)  AS CLNT_PJT_NM  --고객사프로젝트명
-		                            , X.PRDT_CD                                            AS PRDT_CD      --제품코드
-		                            , (SELECT FN_CM05M01_CD_TO_NM(X.PRDT_CD) FROM DUAL)   AS PRDT_NM      --제품명
-		                            , X.ITEM_DIV                                           AS ITEM_DIV     --아이템구분
-		                            , (SELECT FN_CM05M01_CD_TO_NM(X.ITEM_DIV) FROM DUAL)  AS ITEM_DIV_NM  --아이템구분명
-		                            , X.EQP_NM                                             AS EQP_NM       --설비명
-		                            , M.ORDRS_DT
-		                         FROM TB_CR02M01  M --수주마스터
-		                              INNER JOIN TB_CR02D02 AS X ON X.CO_CD = M.CO_CD AND X.ORDRS_NO = M.ORDRS_NO--수주상세   
-		                              INNER JOIN TB_BM02M01 AS C ON M.ORDRS_CLNT_CD = C.CLNT_CD --거래처정보
-		                        WHERE 1=1
-		                          AND M.CO_CD = #{coCd}
-								 <if test="salesCd == null or salesCd.equals('')">
-		                          AND M.ORDRS_DT BETWEEN #{beginDt} AND #{deDt}     
-	                             </if>
-								 <if test="salesCd != null and !salesCd.equals('')">
-	                             AND X.SALES_CD LIKE '%'||#{salesCd}||'%'  --salesCd로 검색시 날자와 상관없이 표시되게
-	                             </if>
-		                          AND X.SALES_CD IS NOT NULL --비용제외
-		                          AND EXISTS (SELECT 'X'    --과제등록된 SALES_CD 만 
-		                                        FROM TB_WB21M01 P 
-		                                       WHERE P.CO_CD    = #{coCd}
-		                                         AND P.CO_CD    = X.CO_CD
-		                                         AND P.SALES_CD = X.SALES_CD
-		                                     )
-			                       <if test="clntPjt != null and !clntPjt.equals('')">
-		                           AND M.CLNT_PJT = #{clntPjt}            
-		                           </if>
-		                           <if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
-		                           AND C.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'            
-		                           </if>
-		                     )
-		                   , SUBJ AS --과제정보
-		                     (
-		                      SELECT X.FILE_TRGT_KEY
-		                           , X.CO_CD                                                       AS CO_CD              --회사코드
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.CO_CD) FROM DUAL)              AS CO_NM              --회사명 
-		                           , X.SJ_NO                                                       AS SJ_NO              --과제번호
-		                           , X.SJ_NM                                                       AS SJ_NM              --과제명
-		                           , TO_NUMBER(X.VER_NO)                                           AS VER_NO             --버젼
-		                           , MAX(TO_NUMBER(X.VER_NO)) OVER(PARTITION BY X.CO_CD, X.SJ_NO)  AS MAX_VER_NO        --최근버젼
-		                           , X.SALES_CD                                                    AS SALES_CD           --SALES Code
-		                           , X.MKER_DIV                                                    AS MKER_DIV           --제작처구분
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.MKER_DIV) FROM DUAL)           AS MKER_DIV_NM        --제작처구분명 
-		                           , X.MKER_CD                                                     AS MKER_CD            --제작처코드
-		                           , BM.CLNT_NM                                                    AS MKER_NM            --고객명
-		                           , X.SMRIZE_ID                                                   AS SMRIZE_ID          --총괄PM ID
-		                           , (SELECT FN_CM06M01_ID_TO_NM(X.SMRIZE_ID) FROM DUAL)          AS SMRIZE_NM          --총괄PM명
-		                           , TO_CHAR(X.BEGIN_DT, 'YYYY-MM-DD')                             AS BEGIN_DT           --시작일
-		                           , TO_CHAR(X.DE_DT, 'YYYY-MM-DD')                                AS DE_DT              --출고일
-		                           , TO_CHAR(X.ACPTNC_DT, 'YYYY-MM-DD')                            AS ACPTNC_DT          --완료검수일
-		                           , X.REQRE_DAYCNT                                                AS REQRE_DAYCNT       --소요일수
-		                           , X.DSGN_DIF_CODE_ID                                            AS DSGN_DIF_CODE_ID   --설계난이도
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.DSGN_DIF_CODE_ID) FROM DUAL)   AS DSGN_DIF_CODE_NM   --설계난이도
-		                           , X.DSGN_PLAN_HOUR                                              AS DSGN_PLAN_HOUR     --설계계획공수
-		                           , X.PRDCTN_DIF_CODE_ID                                          AS PRDCTN_DIF_CODE_ID --생산난이도
-		                           , (SELECT FN_CM05M01_CD_TO_NM(X.PRDCTN_DIF_CODE_ID) FROM DUAL) AS PRDCTN_DIF_CODE_NM --생산난이도
-		                           , X.PRDCTN_PLAN_HOUR                                            AS PRDCTN_PLAN_HOUR   --생산계획공수
-		                           , X.SJ_RMK                                                      AS SJ_RMK             --비고
-		                           , X.CLOSE_YN                                                    AS CLOSE_YN           --확정유무
-		                           , X.CREAT_ID                                                    AS CREAT_ID           --작성자ID
-		                           , X.CREAT_PGM                                                   AS CREAT_PGM          --
-		                           , TO_CHAR(X.CREAT_DTTM, 'YYYY-MM-DD HH24:MI:SS')                AS CREAT_DTTM         --
-		                           , X.UDT_ID                                                      AS UDT_ID             --
-		                           , X.UDT_PGM                                                     AS UDT_PGM            --
-		                           , TO_CHAR(X.UDT_DTTM, 'YYYY-MM-DD HH24:MI:SS')                  AS UDT_DTT            --
-		                           , X.PLAN_EXCEPT
-		                           , DECODE(X.PLAN_EXCEPT, 'PLANEXCEPT01', '', (SELECT FN_CM05M01_CD_TO_NM(X.PLAN_EXCEPT) FROM DUAL)) 			AS PLAN_EXCEPT_NM --일정예외상황
-		                           , NVL(X.MANUAL_YN,'N')    AS MANUAL_YN
-		                           , D.MANUAL_MC
-		                           , D.MANUAL_ELEC
-		                           , CASE WHEN X.MANUAL_YN = 'Y' 
-		                           		  THEN  
-		                           		  		CASE WHEN (D.MANUAL_MC IS NULL)
-                         		  		     		 THEN 'N'
-                         		  		     		 ELSE 'Y'
-                         		  		     		 END
-		                           		  ELSE ''
-		                           		  END 													 AS MANUAL_MC_CHK
-		                           , CASE WHEN X.MANUAL_YN = 'Y' 
-		                           		  THEN  
-		                           		  		CASE WHEN (D.MANUAL_ELEC IS NULL)
-                         		  		     		 THEN 'N'
-                         		  		     		 ELSE 'Y'
-                         		  		     		 END
-		                           		  ELSE ''
-		                           		  END 													AS MANUAL_ELEC_CHK
-		                           , X.END_YN													AS END_YN
-		                           , NVL((
-		                                  SELECT MAX(W22.CLOSE_YN)
-		                                    FROM TB_WB22M01 W22
-		                                   WHERE W22.CO_CD    = X.CO_CD
-		                                     AND W22.SALES_CD = X.SALES_CD
-		                                     AND W22.WBS_PLAN_CODE_KIND = 'WBSCODE'
-		                                     AND W22.VER_NO   = (
-		                                                         SELECT MAX(TO_NUMBER(W22_SUB.VER_NO))
-		                                                           FROM TB_WB22M01 W22_SUB
-		                                                          WHERE W22_SUB.CO_CD    = W22.CO_CD
-		                                                            AND W22_SUB.SALES_CD = W22.SALES_CD
-		                                                            AND W22_SUB.WBS_PLAN_CODE_KIND = 'WBSCODE'
-		                                                        )
-		                                 ), 'N')                                                AS SCH_YN --일정확정여부
-		                        FROM TB_WB21M01 X
-                					 LEFT OUTER JOIN TB_WB21D02  D  ON X.SALES_CD = D.SALES_CD
-		                             LEFT OUTER JOIN TB_BM02M01 AS BM ON X.MKER_CD = BM.CLNT_CD --거래처정보
-		                       WHERE X.CO_CD = #{coCd}
-                                <if test="sjNm != null and !sjNm.equals('')">
-                                 AND X.SJ_NM LIKE '%${sjNm}%'
-                                </if>
-                                <if test="closeYn != null and !closeYn.equals('')">
-                                 AND CLOSE_YN LIKE '%${closeYn}%'
-                                </if>
-		                          AND EXISTS (SELECT 'X'    --과제등록된 SALES_CD 만
-		                                        FROM SJD P 
-		                                       WHERE P.CO_CD    = X.CO_CD
-		                                         AND P.SALES_CD = X.SALES_CD
-		                                     )
-		                     )
-		                   , ISS_CNT AS --WBS 문제/이슈 건수 집계
-		                     (
-		                      SELECT ISU.CO_CD
-		                           , ISU.SALES_CD
-		                           , COUNT(DISTINCT ISU.ISS_NO) AS ISSUE_TOT_CNT
-		                           , COUNT(DISTINCT CASE WHEN DECODE(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST) IN ('ISSSTS03', 'REQST03')
-		                                                 THEN NULL
-		                                                 ELSE ISU.ISS_NO
-		                                            END) AS ISSUE_UNCOMP_CNT
-		                        FROM TB_WB24M02 ISU
-		                             LEFT OUTER JOIN TB_QM01M01 QM ON QM.REQ_NO = ISU.REQ_NO
-		                       WHERE ISU.CO_CD = #{coCd}
-		                         AND EXISTS (SELECT 'X'
-		                                       FROM SJD P
-		                                      WHERE P.CO_CD    = ISU.CO_CD
-		                                        AND P.SALES_CD = ISU.SALES_CD
-		                                    )
-		                       GROUP BY ISU.CO_CD, ISU.SALES_CD
-		                     )
-		                SELECT X.FILE_TRGT_KEY
-		                     , X.CO_CD              --회사코드
-		                     , X.CO_NM              --회사명 
-		                     , X.SJ_NO              --과제번호     : 1
-		                     , X.SJ_NM              --과제명       : 2
-		                     , X.VER_NO             --버젼         : 3
-		                     , X.MAX_VER_NO         --최근버젼
-		                     , X.SALES_CD           --SALES Code   : 5
-		                     , X.MKER_DIV           --제작처구분
-		                     , X.MKER_DIV_NM        --제작처구분명 : 9
-		                     , X.MKER_CD            --제작처코드
-		                     , X.MKER_NM            --제작처명     : 10
-		                     , X.SMRIZE_ID          --총괄PM ID
-		                     , X.SMRIZE_NM          --총괄PM명     : 8
-		                     , X.BEGIN_DT           --시작일       : 11
-		                     , X.DE_DT              --출고일       : 12
-		                     , X.ACPTNC_DT          --완료검수일   : 13
-		                     , X.REQRE_DAYCNT       --소요일수     : 14
-		                     , X.DSGN_DIF_CODE_ID   --설계난이도
-		                     , X.DSGN_DIF_CODE_NM   --설계난이도   : 15
-		                     , X.DSGN_PLAN_HOUR     --설계계획공수 : 16
-		                     , X.PRDCTN_DIF_CODE_ID --생산난이도  
-		                     , X.PRDCTN_DIF_CODE_NM --생산난이도   : 17
-		                     , X.PRDCTN_PLAN_HOUR   --생산계획공수 : 18
-		                     , X.SJ_RMK             --비고
-		                     , X.CLOSE_YN           --확정유무     : 4
-		                     , X.SCH_YN             --일정확정     
-		                     , CR.CLNT_CD           --고객코드
-		                     , CR.CLNT_NM           --고객명       : 7
-		                     , CR.PRDT_CD           --제품코드
-		                     , CR.PRDT_NM           --제품명
-		                     , CR.CLNT_PJT          --고객사프로젝트 
-		                     , CR.CLNT_PJT_NM       --고객사프로젝트명
-		                     , CR.ORDRS_NO          --수주번호     : 6
-		                     , X.CREAT_ID           --작성자ID
-		                     , X.CREAT_PGM          --작성프로그램
-		                     , X.CREAT_DTTM         --작성일시
-		                     , X.UDT_ID             --수정자 ID
-		                     , X.UDT_PGM            --수정 프로그램
-		                     , X.UDT_DTT            --수정일시
-		                     , X.PLAN_EXCEPT		--일정예외상황
-		                     , X.PLAN_EXCEPT_NM		--일정예외상황
-		                     , X.MANUAL_YN 			--매뉴얼작성대상
-		                     , X.MANUAL_MC			--기계매뉴얼 등록번호
-		                     , X.MANUAL_ELEC		--전기매뉴얼 등록번호
-		                     , X.MANUAL_MC_CHK    --매뉴얼진행상태체크
-		                     , X.MANUAL_ELEC_CHK    --매뉴얼진행상태체크
-							 , X.END_YN				--마감여부
-							 , NVL(ISS.ISSUE_TOT_CNT, 0)    AS ISSUE_TOT_CNT
-							 , NVL(ISS.ISSUE_UNCOMP_CNT, 0) AS ISSUE_UNCOMP_CNT
-		                  FROM SUBJ X
-		                       LEFT OUTER JOIN SJD AS CR ON X.CO_CD = CR.CO_CD AND X.SALES_CD = CR.SALES_CD 
-		                       LEFT OUTER JOIN ISS_CNT AS ISS ON X.CO_CD = ISS.CO_CD AND X.SALES_CD = ISS.SALES_CD
-		                 WHERE 1=1
-                           <if test="lastYn != null and !lastYn.equals('')">
-		                   AND X.VER_NO = X.MAX_VER_NO
-                           </if>
-						   <if test="endYn != null and !endYn.equals('')">
-						   AND X.END_YN = #{endYn}
-						   </if>
-		                 ORDER BY CR.CLNT_NM, X.SALES_CD, X.VER_NO DESC
-		               ) X 
-		       ) X      
-		 WHERE RN BETWEEN ${firstIndex} AND ${lastIndex}
+       WITH PAGED AS (
+            SELECT /*+ MATERIALIZE */ P.*
+              FROM (
+                    SELECT ROWNUM AS RN
+                         , T.*
+                      FROM (
+                            SELECT B.*
+                              FROM (
+                                    SELECT X.FILE_TRGT_KEY
+                                         , X.CO_CD
+                                         , X.SJ_NO
+                                         , X.SJ_NM
+                                         , TO_NUMBER(X.VER_NO)                                          AS VER_NO
+                                         , MAX(TO_NUMBER(X.VER_NO)) OVER(PARTITION BY X.CO_CD, X.SJ_NO) AS MAX_VER_NO
+                                         , X.SALES_CD
+                                         , X.MKER_DIV
+                                         , X.MKER_CD
+                                         , X.SMRIZE_ID
+                                         , TO_CHAR(X.BEGIN_DT, 'YYYY-MM-DD')                            AS BEGIN_DT
+                                         , TO_CHAR(X.DE_DT, 'YYYY-MM-DD')                               AS DE_DT
+                                         , TO_CHAR(X.ACPTNC_DT, 'YYYY-MM-DD')                           AS ACPTNC_DT
+                                         , X.REQRE_DAYCNT
+                                         , X.DSGN_DIF_CODE_ID
+                                         , X.DSGN_PLAN_HOUR
+                                         , X.PRDCTN_DIF_CODE_ID
+                                         , X.PRDCTN_PLAN_HOUR
+                                         , X.SJ_RMK
+                                         , X.CLOSE_YN
+                                         , X.CREAT_ID
+                                         , X.CREAT_PGM
+                                         , TO_CHAR(X.CREAT_DTTM, 'YYYY-MM-DD HH24:MI:SS')               AS CREAT_DTTM
+                                         , X.UDT_ID
+                                         , X.UDT_PGM
+                                         , TO_CHAR(X.UDT_DTTM, 'YYYY-MM-DD HH24:MI:SS')                 AS UDT_DTT
+                                         , X.PLAN_EXCEPT
+                                         , NVL(X.MANUAL_YN, 'N')                                        AS MANUAL_YN
+                                         , X.END_YN
+                                         , M.ORDRS_CLNT_CD                                              AS CLNT_CD
+                                         , C.CLNT_NM                                                    AS CLNT_NM
+                                         , D.PRDT_CD                                                    AS PRDT_CD
+                                         , M.CLNT_PJT                                                   AS CLNT_PJT
+                                         , M.ORDRS_NO                                                   AS ORDRS_NO
+                                      FROM TB_WB21M01 X
+                                           INNER JOIN TB_CR02D02 D
+                                                   ON D.CO_CD    = X.CO_CD
+                                                  AND D.SALES_CD = X.SALES_CD
+                                           INNER JOIN TB_CR02M01 M
+                                                   ON M.CO_CD    = D.CO_CD
+                                                  AND M.ORDRS_NO = D.ORDRS_NO
+                                           INNER JOIN TB_BM02M01 C
+                                                   ON C.CLNT_CD  = M.ORDRS_CLNT_CD
+                                     WHERE X.CO_CD = #{coCd}
+                                       AND D.SALES_CD IS NOT NULL
+                                       <if test="salesCd == null or salesCd.equals('')">
+                                       AND M.ORDRS_DT BETWEEN TO_DATE(REPLACE(#{beginDt}, '-', ''), 'YYYYMMDD')
+                                                          AND TO_DATE(REPLACE(#{deDt}, '-', ''), 'YYYYMMDD')
+                                       </if>
+                                       <if test="salesCd != null and !salesCd.equals('')">
+                                       AND D.SALES_CD LIKE '%' || #{salesCd} || '%'
+                                       </if>
+                                       <if test="clntPjt != null and !clntPjt.equals('')">
+                                       AND M.CLNT_PJT = #{clntPjt}
+                                       </if>
+                                       <if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
+                                       AND C.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
+                                       </if>
+                                       <if test="sjNm != null and !sjNm.equals('')">
+                                       AND X.SJ_NM LIKE '%' || #{sjNm} || '%'
+                                       </if>
+                                       <if test="closeYn != null and !closeYn.equals('')">
+                                       AND X.CLOSE_YN LIKE '%' || #{closeYn} || '%'
+                                       </if>
+                                   ) B
+                             WHERE 1 = 1
+                               <if test="lastYn != null and !lastYn.equals('')">
+                               AND B.VER_NO = B.MAX_VER_NO
+                               </if>
+                               <if test="endYn != null and !endYn.equals('')">
+                               AND B.END_YN = #{endYn}
+                               </if>
+                             ORDER BY B.CLNT_NM, B.SALES_CD, B.VER_NO DESC
+                           ) T
+                     WHERE ROWNUM &lt;= TO_NUMBER(#{lastIndex})
+                   ) P
+             WHERE P.RN &gt;= TO_NUMBER(#{firstIndex})
+       )
+       , PAGED_KEYS AS (
+            SELECT DISTINCT CO_CD, SALES_CD
+              FROM PAGED
+       )
+       , SCH_SUM AS (
+            SELECT CO_CD
+                 , SALES_CD
+                 , MAX(CASE WHEN VER_NUM = MAX_VER_NUM THEN CLOSE_YN END) AS SCH_YN
+              FROM (
+                    SELECT W22.CO_CD
+                         , W22.SALES_CD
+                         , W22.CLOSE_YN
+                         , TO_NUMBER(W22.VER_NO)                                                  AS VER_NUM
+                         , MAX(TO_NUMBER(W22.VER_NO)) OVER (PARTITION BY W22.CO_CD, W22.SALES_CD) AS MAX_VER_NUM
+                      FROM TB_WB22M01 W22
+                           INNER JOIN PAGED_KEYS K
+                                   ON K.CO_CD    = W22.CO_CD
+                                  AND K.SALES_CD = W22.SALES_CD
+                     WHERE W22.WBS_PLAN_CODE_KIND = 'WBSCODE'
+                   )
+             GROUP BY CO_CD, SALES_CD
+       )
+       , ISS_CNT AS (
+            SELECT ISU.CO_CD
+                 , ISU.SALES_CD
+                 , COUNT(DISTINCT ISU.ISS_NO) AS ISSUE_TOT_CNT
+                 , COUNT(DISTINCT CASE WHEN DECODE(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST) IN ('ISSSTS03', 'REQST03')
+                                       THEN NULL
+                                       ELSE ISU.ISS_NO
+                                  END) AS ISSUE_UNCOMP_CNT
+              FROM TB_WB24M02 ISU
+                   INNER JOIN PAGED_KEYS K
+                           ON K.CO_CD    = ISU.CO_CD
+                          AND K.SALES_CD = ISU.SALES_CD
+                   LEFT OUTER JOIN TB_QM01M01 QM ON QM.REQ_NO = ISU.REQ_NO
+             GROUP BY ISU.CO_CD, ISU.SALES_CD
+       )
+       SELECT P.RN
+            , P.FILE_TRGT_KEY
+            , P.CO_CD                                                     AS CO_CD
+            , CM_CO.CODE_NM                                               AS CO_NM
+            , P.SJ_NO                                                     AS SJ_NO
+            , P.SJ_NM                                                     AS SJ_NM
+            , P.VER_NO                                                    AS VER_NO
+            , P.MAX_VER_NO                                                AS MAX_VER_NO
+            , P.SALES_CD                                                  AS SALES_CD
+            , P.MKER_DIV                                                  AS MKER_DIV
+            , CM_MKER.CODE_NM                                             AS MKER_DIV_NM
+            , P.MKER_CD                                                   AS MKER_CD
+            , BM.CLNT_NM                                                  AS MKER_NM
+            , P.SMRIZE_ID                                                 AS SMRIZE_ID
+            , USR.NAME                                                    AS SMRIZE_NM
+            , P.BEGIN_DT                                                  AS BEGIN_DT
+            , P.DE_DT                                                     AS DE_DT
+            , P.ACPTNC_DT                                                 AS ACPTNC_DT
+            , P.REQRE_DAYCNT                                              AS REQRE_DAYCNT
+            , P.DSGN_DIF_CODE_ID                                          AS DSGN_DIF_CODE_ID
+            , CM_DSGN.CODE_NM                                             AS DSGN_DIF_CODE_NM
+            , P.DSGN_PLAN_HOUR                                            AS DSGN_PLAN_HOUR
+            , P.PRDCTN_DIF_CODE_ID                                        AS PRDCTN_DIF_CODE_ID
+            , CM_PRD.CODE_NM                                              AS PRDCTN_DIF_CODE_NM
+            , P.PRDCTN_PLAN_HOUR                                          AS PRDCTN_PLAN_HOUR
+            , P.SJ_RMK                                                    AS SJ_RMK
+            , P.CLOSE_YN                                                  AS CLOSE_YN
+            , NVL(SCH.SCH_YN, 'N')                                        AS SCH_YN
+            , P.CLNT_CD                                                   AS CLNT_CD
+            , P.CLNT_NM                                                   AS CLNT_NM
+            , P.PRDT_CD                                                   AS PRDT_CD
+            , CM_PRDT.CODE_NM                                             AS PRDT_NM
+            , P.CLNT_PJT                                                  AS CLNT_PJT
+            , CM_PJT.CODE_NM                                              AS CLNT_PJT_NM
+            , P.ORDRS_NO                                                  AS ORDRS_NO
+            , P.CREAT_ID                                                  AS CREAT_ID
+            , P.CREAT_PGM                                                 AS CREAT_PGM
+            , P.CREAT_DTTM                                                AS CREAT_DTTM
+            , P.UDT_ID                                                    AS UDT_ID
+            , P.UDT_PGM                                                   AS UDT_PGM
+            , P.UDT_DTT                                                   AS UDT_DTT
+            , P.PLAN_EXCEPT                                               AS PLAN_EXCEPT
+            , DECODE(P.PLAN_EXCEPT, 'PLANEXCEPT01', '', CM_EX.CODE_NM)    AS PLAN_EXCEPT_NM
+            , P.MANUAL_YN                                                 AS MANUAL_YN
+            , D2.MANUAL_MC                                                AS MANUAL_MC
+            , D2.MANUAL_ELEC                                              AS MANUAL_ELEC
+            , CASE WHEN P.MANUAL_YN = 'Y'
+                   THEN CASE WHEN D2.MANUAL_MC IS NULL THEN 'N' ELSE 'Y' END
+                   ELSE ''
+              END                                                         AS MANUAL_MC_CHK
+            , CASE WHEN P.MANUAL_YN = 'Y'
+                   THEN CASE WHEN D2.MANUAL_ELEC IS NULL THEN 'N' ELSE 'Y' END
+                   ELSE ''
+              END                                                         AS MANUAL_ELEC_CHK
+            , P.END_YN                                                    AS END_YN
+            , NVL(ISS.ISSUE_TOT_CNT, 0)                                   AS ISSUE_TOT_CNT
+            , NVL(ISS.ISSUE_UNCOMP_CNT, 0)                                AS ISSUE_UNCOMP_CNT
+         FROM PAGED P
+              LEFT OUTER JOIN TB_WB21D02  D2      ON D2.SALES_CD     = P.SALES_CD
+              LEFT OUTER JOIN TB_BM02M01  BM      ON BM.CLNT_CD      = P.MKER_CD
+              LEFT OUTER JOIN SCH_SUM     SCH     ON SCH.CO_CD       = P.CO_CD    AND SCH.SALES_CD = P.SALES_CD
+              LEFT OUTER JOIN ISS_CNT     ISS     ON ISS.CO_CD       = P.CO_CD    AND ISS.SALES_CD = P.SALES_CD
+              LEFT OUTER JOIN TB_CM05M01  CM_CO   ON CM_CO.CODE_ID   = P.CO_CD
+              LEFT OUTER JOIN TB_CM05M01  CM_MKER ON CM_MKER.CODE_ID = P.MKER_DIV
+              LEFT OUTER JOIN TB_CM05M01  CM_DSGN ON CM_DSGN.CODE_ID = P.DSGN_DIF_CODE_ID
+              LEFT OUTER JOIN TB_CM05M01  CM_PRD  ON CM_PRD.CODE_ID  = P.PRDCTN_DIF_CODE_ID
+              LEFT OUTER JOIN TB_CM05M01  CM_PRDT ON CM_PRDT.CODE_ID = P.PRDT_CD
+              LEFT OUTER JOIN TB_CM05M01  CM_PJT  ON CM_PJT.CODE_ID  = P.CLNT_PJT
+              LEFT OUTER JOIN TB_CM05M01  CM_EX   ON CM_EX.CODE_ID   = P.PLAN_EXCEPT
+              LEFT OUTER JOIN TB_CM06M01  USR     ON USR.ID          = P.SMRIZE_ID
+        ORDER BY P.RN
       </select>
     
     <select id="ModalsjnoconfirmListCount" parameterType="Map"  resultType="int">
