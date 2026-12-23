@@ -18,6 +18,8 @@ public interface CM05Mapper {
 
 	List<Map<String, String>> selectChildCodeList(Map<String, String> param);
 
+	List<String> selectActiveUserIds(Map<String, Object> param);
+
 	List<Map<String, String>> selectComboCodeList(Map<String, String> param);
 
 	List<Map<String, String>> selectPtchildCodeList(Map<String, String> param);

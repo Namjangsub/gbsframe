@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 
 import com.dksys.biz.admin.cm.cm05.mapper.CM05Mapper;
+import com.dksys.biz.admin.cm.cm05.service.CM05Svc;
 import com.dksys.biz.admin.cm.cm08.service.CM08Svc;
 import com.dksys.biz.admin.cm.cm15.service.CM15Svc;
 import com.dksys.biz.rest.url.Base62Util;
@@ -57,6 +58,9 @@ public class WB22SvcImpl implements WB22Svc {
 
 	@Autowired
     CM05Mapper cm05Mapper;
+
+	@Autowired
+	CM05Svc cm05Svc;
 
 	@Autowired
     private UrlMapper urlMapper;
@@ -957,8 +961,8 @@ public class WB22SvcImpl implements WB22Svc {
 					// === h4ng10, sms 에게 공유 TO-DO / 알림톡 추가 ===
 					String salesCd = paramMap.get("salesCd");
 					String todoTitle = "[설계 완료 공유] " + (salesCd != null ? salesCd : "");
-					// 설계완료시 공유대상자 조회
-					List<Map<String, String>> selectChildCodeList = cm05Mapper.selectChildCodeList(paramMap);
+					// 설계완료시 공유대상자 조회 (USE_YN='Y' 활성 사용자만 필터링)
+					List<Map<String, String>> selectChildCodeList = cm05Svc.selectChildCodeList(paramMap);
 					String[] targetUsers = new String[0];
 					if (selectChildCodeList != null && !selectChildCodeList.isEmpty()) {
 						String codeEtc = selectChildCodeList.get(0).get("codeEtc");
@@ -967,6 +971,9 @@ public class WB22SvcImpl implements WB22Svc {
 						}
 					}
 					for (int i = 0; i < targetUsers.length; i++) {
+						if (targetUsers[i] == null || targetUsers[i].trim().isEmpty()) {
+							continue;
+						}
 						Map<String, String> sharngMap = new HashMap<>();
 						sharngMap.put("coCd", paramMap.get("coCd"));
 						// pgParam

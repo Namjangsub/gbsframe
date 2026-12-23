@@ -1,13 +1,20 @@
 package com.dksys.biz.admin.cm.cm05.service.impl;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.dksys.biz.admin.cm.cm05.mapper.CM05Mapper;
 import com.dksys.biz.admin.cm.cm05.service.CM05Svc;
+import com.dksys.biz.config.CamelMap;
 
 @Service
 public class CM05SvcImpl implements CM05Svc {
@@ -37,7 +44,11 @@ public class CM05SvcImpl implements CM05Svc {
 
 	@Override
 	public List<Map<String, String>> selectChildCodeList(Map<String, String> param) {
-		return cm05Mapper.selectChildCodeList(param);
+		List<Map<String, String>> resultList = cm05Mapper.selectChildCodeList(param);
+		if (isSpecrtsRequest(param)) {
+			filterSpecrtsActiveUsers(resultList);
+		}
+		return resultList;
 	}
 
 	@Override
@@ -67,7 +78,100 @@ public class CM05SvcImpl implements CM05Svc {
 
 	@Override
 	public Map<String, String> selectCodeInfo(Map<String, String> param) {
-		return cm05Mapper.selectCodeInfo(param);
+		Map<String, String> info = cm05Mapper.selectCodeInfo(param);
+		if (info != null && isSpecrtsRequest(param)) {
+			filterSpecrtsActiveUsers(Collections.singletonList(info));
+		}
+		return info;
+	}
+
+	private boolean isSpecrtsRequest(Map<String, String> param) {
+		if (param == null || "Y".equalsIgnoreCase(param.get("includeInactive"))) {
+			return false;
+		}
+		String codeKind = param.get("codeKind");
+		String codeId = param.get("codeId");
+		return "SPECRTS".equalsIgnoreCase(codeKind)
+				|| (codeId != null && codeId.toUpperCase().startsWith("SPECRTS"));
+	}
+
+	/**
+	 * 특정권한(CODE_KIND='SPECRTS') 행의 CODE_ETC(콤마 구분 사번)에서
+	 * TB_CM06M01.USE_YN = 'Y' 인 활성 사용자만 원래 순서를 유지해 필터링한다.
+	 */
+	private void filterSpecrtsActiveUsers(List<Map<String, String>> rows) {
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		List<Map<String, String>> specRows = new ArrayList<>();
+		Set<String> allCandidateIds = new LinkedHashSet<>();
+
+		for (Map<String, String> row : rows) {
+			if (row == null) continue;
+			String codeKind = row.get("codeKind");
+			String codeId = row.get("codeId");
+			boolean isSpecrts = "SPECRTS".equalsIgnoreCase(codeKind)
+					|| (codeId != null && codeId.toUpperCase().startsWith("SPECRTS") && !"SPECRTS".equalsIgnoreCase(codeId));
+			if (!isSpecrts) continue;
+
+			// 코드 자체가 미사용(USE_YN != 'Y')이면 대상자 비움
+			String codeUseYn = row.get("useYn");
+			if (codeUseYn != null && !"Y".equalsIgnoreCase(codeUseYn.trim())) {
+				putCodeEtc(row, "");
+				continue;
+			}
+
+			String codeEtc = row.get("codeEtc");
+			if (codeEtc == null || codeEtc.trim().isEmpty() || "null".equalsIgnoreCase(codeEtc.trim())) {
+				continue;
+			}
+			specRows.add(row);
+			for (String raw : codeEtc.split(",")) {
+				String uid = raw.trim();
+				if (!uid.isEmpty()) {
+					allCandidateIds.add(uid);
+				}
+			}
+		}
+
+		if (specRows.isEmpty() || allCandidateIds.isEmpty()) {
+			return;
+		}
+
+		Map<String, Object> queryParam = new HashMap<>();
+		queryParam.put("userIds", new ArrayList<>(allCandidateIds));
+		List<String> activeList = cm05Mapper.selectActiveUserIds(queryParam);
+		Set<String> activeSet = new HashSet<>();
+		if (activeList != null) {
+			for (String id : activeList) {
+				if (id != null && !id.trim().isEmpty()) {
+					activeSet.add(id.trim());
+				}
+			}
+		}
+
+		for (Map<String, String> row : specRows) {
+			String codeEtc = row.get("codeEtc");
+			List<String> filtered = new ArrayList<>();
+			Set<String> seen = new HashSet<>();
+			for (String raw : codeEtc.split(",")) {
+				String uid = raw.trim();
+				if (!uid.isEmpty() && activeSet.contains(uid) && seen.add(uid)) {
+					filtered.add(uid);
+				}
+			}
+			putCodeEtc(row, String.join(",", filtered));
+		}
+	}
+
+	// CamelMap은 put() 시 key를 snake_case 기준으로 변환하므로("codeEtc" -> "codeetc"),
+	// CamelMap 인스턴스에는 반드시 "CODE_ETC"로 넣어야 기존 "codeEtc" 키가 덮어씌워진다.
+	private void putCodeEtc(Map<String, String> row, String value) {
+		if (((Object) row) instanceof CamelMap) {
+			row.put("CODE_ETC", value);
+		} else {
+			row.put("codeEtc", value);
+		}
 	}
 
 	@Override
