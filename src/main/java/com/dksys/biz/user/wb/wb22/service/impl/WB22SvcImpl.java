@@ -3,6 +3,7 @@ package com.dksys.biz.user.wb.wb22.service.impl;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -158,7 +159,7 @@ public class WB22SvcImpl implements WB22Svc {
 				String stageCodeId = toSafeStr(sharngMap.get("wbsPlanCodeId"));
 				sharngMap.put("coCd", paramMap.get("coCd"));
 
-				boolean isPlanExceptLockedStage = mainPlanExceptActive && isPlanExceptExcludedCode(stageCodeId);
+				boolean isPlanExceptLockedStage = mainPlanExceptActive && isPlanExceptExcludedCode(mainPlanExcept, stageCodeId);
 
 				if (!sharngMap.containsKey("fileTrgtKey")) {
 					if (isPlanExceptLockedStage) {
@@ -1811,7 +1812,7 @@ public class WB22SvcImpl implements WB22Svc {
 
 				String targetCreatId = userId.isEmpty() ? toSafeStr(srcRow.get("creatId")) : userId;
 				String targetCreatPgm = toSafeStr(srcRow.get("creatPgm")).isEmpty() ? "WB2201M01" : toSafeStr(srcRow.get("creatPgm"));
-				boolean isTargetPlanExceptLocked = targetPlanExceptActive && isPlanExceptExcludedCode(wbsPlanCodeId);
+				boolean isTargetPlanExceptLocked = targetPlanExceptActive && isPlanExceptExcludedCode(targetPlanExcept, wbsPlanCodeId);
 
 				Map<String, String> targetMap = new HashMap<>();
 				targetMap.put("coCd", coCd);
@@ -2582,6 +2583,8 @@ public class WB22SvcImpl implements WB22Svc {
 
 	private static final List<String> PLAN_EXCEPT_EXCLUDED_CODES = Arrays.asList(
 			"WBSCODE11", "WBSCODE12", "WBSCODE13", "WBSCODE14");
+	private static final List<String> PLAN_EXCEPT02_EXCLUDED_CODES = Arrays.asList(
+			"WBSCODE13", "WBSCODE14");
 
 	private static class StageCleanupResult {
 		final int deletedCount;
@@ -2598,8 +2601,20 @@ public class WB22SvcImpl implements WB22Svc {
 		return !val.isEmpty() && !"PLANEXCEPT01".equals(val);
 	}
 
-	private boolean isPlanExceptExcludedCode(String wbsPlanCodeId) {
-		return PLAN_EXCEPT_EXCLUDED_CODES.contains(toSafeStr(wbsPlanCodeId));
+	private List<String> getPlanExceptExcludedCodes(String planExcept) {
+		String val = toSafeStr(planExcept);
+		if (val.isEmpty() || "PLANEXCEPT01".equals(val)) {
+			return Collections.emptyList();
+		}
+		// PLANEXCEPT02(배송으로 작업종료(설치없음)): 출고(WBSCODE11)·도착(WBSCODE12)은 허용, 설치시운전(WBSCODE13, WBSCODE14)만 제외
+		if ("PLANEXCEPT02".equals(val)) {
+			return PLAN_EXCEPT02_EXCLUDED_CODES;
+		}
+		return PLAN_EXCEPT_EXCLUDED_CODES;
+	}
+
+	private boolean isPlanExceptExcludedCode(String planExcept, String wbsPlanCodeId) {
+		return getPlanExceptExcludedCodes(planExcept).contains(toSafeStr(wbsPlanCodeId));
 	}
 
 	private void clearLevel1MapFields(Map<String, String> map) {
@@ -2730,7 +2745,7 @@ public class WB22SvcImpl implements WB22Svc {
 		String safePgmId = toSafeStr(pgmId).isEmpty() ? "WB2201P01" : toSafeStr(pgmId);
 		int total = 0;
 
-		for (String stageCodeId : PLAN_EXCEPT_EXCLUDED_CODES) {
+		for (String stageCodeId : getPlanExceptExcludedCodes(planExcept)) {
 			StageCleanupResult cleanup = cleanupStageLevel2RespectingIssues(
 					safeCoCd, safeSalesCd, stageCodeId, safeUserId, safePgmId);
 			total += cleanup.deletedCount;

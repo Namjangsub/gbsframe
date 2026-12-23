@@ -525,23 +525,36 @@
 	}
 
 	// 일정예외사항(planExcept)에 따른 그리드 입력 통제 대상 단계 판정
-	// PLANEXCEPT01(예외사항없음) 이외 선택 시 출고(11)·도착(12)·설치시운전(13, 14) 행 입력 차단
+	// - PLANEXCEPT01(예외사항없음): 통제 없음
+	// - PLANEXCEPT02(배송으로 작업종료(설치없음)): 출고(11)·도착(12)은 허용, 설치시운전(13, 14)만 차단
+	// - 그 외 일정예외사항: 출고(11)·도착(12)·설치시운전(13, 14) 행 입력 차단
 	var PLAN_EXCEPT_EXCLUDED_CODES = ["WBSCODE11", "WBSCODE12", "WBSCODE13", "WBSCODE14"];
+	var PLAN_EXCEPT02_EXCLUDED_CODES = ["WBSCODE13", "WBSCODE14"];
 
-	function isPlanExceptLockedCode(planExcept, wbsPlanCodeId) {
+	function getPlanExceptExcludedCodes(planExcept) {
 		var ex = (planExcept || "").trim();
-		if (!ex || ex === "PLANEXCEPT01") return false;
-		return PLAN_EXCEPT_EXCLUDED_CODES.indexOf(String(wbsPlanCodeId || "")) !== -1;
+		if (!ex || ex === "PLANEXCEPT01") return [];
+		if (ex === "PLANEXCEPT02") return PLAN_EXCEPT02_EXCLUDED_CODES;
+		return PLAN_EXCEPT_EXCLUDED_CODES;
 	}
 
-	// 일정예외사항 잠금 전 제외 대상 단계(WBSCODE11~14)별 문제(TB_WB24M02) 등록 여부 조회
-	function fetchPlanExceptIssueStageMap(coCd, salesCd) {
+	function isPlanExceptLockedCode(planExcept, wbsPlanCodeId) {
+		var excluded = getPlanExceptExcludedCodes(planExcept);
+		if (!excluded.length) return false;
+		return excluded.indexOf(String(wbsPlanCodeId || "")) !== -1;
+	}
+
+	// 일정예외사항 잠금 전 제외 대상 단계별 문제(TB_WB24M02) 등록 여부 조회
+	function fetchPlanExceptIssueStageMap(coCd, salesCd, planExcept) {
 		var issueMap = {};
 		if (!coCd || !salesCd || typeof postAjaxSync !== "function") {
 			return issueMap;
 		}
-		for (var i = 0; i < PLAN_EXCEPT_EXCLUDED_CODES.length; i++) {
-			var codeId = PLAN_EXCEPT_EXCLUDED_CODES[i];
+		var targetCodes = (planExcept !== undefined && planExcept !== null && String(planExcept).trim() !== "")
+			? getPlanExceptExcludedCodes(planExcept)
+			: PLAN_EXCEPT_EXCLUDED_CODES;
+		for (var i = 0; i < targetCodes.length; i++) {
+			var codeId = targetCodes[i];
 			postAjaxSync("/user/wb/wb22/selectWBS2Level", {
 				coCd: coCd,
 				salesCd: salesCd,
@@ -632,6 +645,7 @@
 		formatPlanBadge: formatPlanBadge,
 		isPlanChangesEligible: isPlanChangesEligible,
 		PLAN_EXCEPT_EXCLUDED_CODES: PLAN_EXCEPT_EXCLUDED_CODES,
+		getPlanExceptExcludedCodes: getPlanExceptExcludedCodes,
 		isPlanExceptLockedCode: isPlanExceptLockedCode,
 		fetchPlanExceptIssueStageMap: fetchPlanExceptIssueStageMap,
 		formatPlanExceptIssueAlert: formatPlanExceptIssueAlert,
