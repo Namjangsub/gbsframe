@@ -59,4 +59,10 @@ public interface SM01Svc {
   // tree move
   int moveMatrBom(List<Map<String, String>> paramList);
 
+  int selectSimilarBomCount(Map<String, String> paramMap);
+
+  List<Map<String, String>> selectSimilarBomList(Map<String, String> paramMap);
+
+  List<Map<String, String>> selectSimilarBomChildList(Map<String, String> paramMap);
+
 }

@@ -1489,5 +1489,493 @@ WITH BAL_CNT AS (
 	<select id="selectMatrBomSeqNext" parameterType="Map" resultType="int">
 			SELECT TB_SM01D01_SQ01.NEXTVAL  FROM DUAL 
 	</select>
+
+	<!-- 유사 구매BOM 마스터 조회 조건 공통 SQL (품명, 소재/Maker, 형번/규격, 크기 기준 / 동일 구매BOM 내용 중복 제거) -->
+	<sql id="selectSimilarBomSql">
+		SELECT G.CO_CD
+		     , G.ORDRS_NO
+		     , G.SALES_CD
+		     , G.UPPER_CD
+		     , G.LOWER_CD
+		     , G.DSGN_NO
+		     , G.LOWER_NM
+		     , G.MATR_NM
+		     , G.PAR_TEXT
+		     , G.MATR_MAT
+		     , G.MATR_SPEC
+		     , G.MATR_SIZE
+		     , G.BOM_QTY
+		     , G.MATR_RMK
+		     , G.CHILD_CNT
+		     , G.LAST_CREAT_DTTM
+		FROM (
+			SELECT B2.*
+			     , ROW_NUMBER() OVER (
+			           PARTITION BY B2.CHILD_CNT, B2.BOM_SIG
+			           ORDER BY B2.LAST_CREAT_DTTM DESC, B2.SALES_CD DESC, B2.LOWER_CD DESC
+			       ) AS DUP_RN
+			FROM (
+				SELECT B.*
+				     , (
+				           SELECT COUNT(*)
+				           FROM   TB_SM01D01 D2
+				           WHERE  D2.CO_CD    = B.CO_CD
+				           AND    D2.ORDRS_NO = B.ORDRS_NO
+				           AND    D2.SALES_CD = B.SALES_CD
+				           AND    D2.UPPER_CD = B.LOWER_CD
+				       ) AS CHILD_CNT
+				     , (
+				           SELECT LISTAGG(
+				                      SUBSTR(
+				                          NVL(D2.MATR_CD, '') || ':' || REPLACE(UPPER(NVL(TRIM(D2.MATR_SIZE), '')), ' ', '') || ':' || REPLACE(UPPER(NVL(TRIM(D2.MATR_SPEC), '')), ' ', ''),
+				                          1, 80
+				                      ),
+				                      '|'
+				                  ) WITHIN GROUP (
+				                      ORDER BY D2.MATR_CD, NVL(TRIM(D2.MATR_SIZE), ''), NVL(TRIM(D2.MATR_SPEC), '')
+				                  )
+				           FROM   TB_SM01D01 D2
+				           WHERE  D2.CO_CD    = B.CO_CD
+				           AND    D2.ORDRS_NO = B.ORDRS_NO
+				           AND    D2.SALES_CD = B.SALES_CD
+				           AND    D2.UPPER_CD = B.LOWER_CD
+				           AND    ROWNUM &lt;= 40
+				       ) AS BOM_SIG
+				FROM (
+					SELECT M.CO_CD
+					     , M.ORDRS_NO
+					     , M.SALES_CD
+					     , M.UPPER_CD
+					     , M.LOWER_CD
+					     , M.DSGN_NO
+					     , M.LOWER_NM
+					     , M.MATR_NM
+					     , M.LOWER_NM || '(' || NVL(M.MATR_NM, '') || ')' AS PAR_TEXT
+					     , NVL(M.MATR_MAT, M.MATR_MAKR_NM)                 AS MATR_MAT
+					     , NVL(M.MATR_MNO, M.MATR_SPEC)                    AS MATR_SPEC
+					     , MAX(D.MATR_SIZE)                                AS MATR_SIZE
+					     , M.DSGN_BOM_QTY                                  AS BOM_QTY
+					     , M.MATR_RMK
+					     , MAX(TO_CHAR(D.CREAT_DTTM, 'YYYY-MM-DD'))        AS LAST_CREAT_DTTM
+					FROM   TB_SM01M01 M
+					       INNER JOIN TB_SM01D01 D  ON D.CO_CD    = M.CO_CD
+					                               AND D.ORDRS_NO = M.ORDRS_NO
+					                               AND D.SALES_CD = M.SALES_CD
+					                               AND D.UPPER_CD = M.LOWER_CD
+					WHERE  1 = 1
+					<if test="coCd != null and !coCd.equals('')">
+					AND    M.CO_CD = #{coCd}
+					</if>
+					<if test="excludeSalesCd != null and !excludeSalesCd.equals('') and excludeLowerCd != null and !excludeLowerCd.equals('')">
+					AND    NOT (M.SALES_CD = #{excludeSalesCd} AND M.LOWER_CD = #{excludeLowerCd})
+					</if>
+					<if test="searchSalesCd != null and !searchSalesCd.equals('')">
+					AND    UPPER(M.SALES_CD) LIKE '%' || UPPER(#{searchSalesCd}) || '%'
+					</if>
+					<choose>
+						<when test="searchMode != null and searchMode.equals('LIKE')">
+							<if test="matrNm != null and !matrNm.equals('')">
+							AND (
+								UPPER(NVL(M.MATR_NM, '')) LIKE '%' || UPPER(#{matrNm}) || '%'
+								OR UPPER(NVL(D.MATR_NM, '')) LIKE '%' || UPPER(#{matrNm}) || '%'
+							)
+							</if>
+							<if test="matrMat != null and !matrMat.equals('')">
+							AND (
+								UPPER(NVL(M.MATR_MAT, '')) LIKE '%' || UPPER(#{matrMat}) || '%'
+								OR UPPER(NVL(M.MATR_MAKR_NM, '')) LIKE '%' || UPPER(#{matrMat}) || '%'
+								OR UPPER(NVL(D.MATR_MAT, '')) LIKE '%' || UPPER(#{matrMat}) || '%'
+								OR UPPER(NVL(D.MATR_MAKR_NM, '')) LIKE '%' || UPPER(#{matrMat}) || '%'
+							)
+							</if>
+							<if test="matrSpec != null and !matrSpec.equals('')">
+							AND (
+								UPPER(NVL(M.MATR_MNO, '')) LIKE '%' || UPPER(#{matrSpec}) || '%'
+								OR UPPER(NVL(M.MATR_SPEC, '')) LIKE '%' || UPPER(#{matrSpec}) || '%'
+								OR UPPER(NVL(D.MATR_MNO, '')) LIKE '%' || UPPER(#{matrSpec}) || '%'
+								OR UPPER(NVL(D.MATR_SPEC, '')) LIKE '%' || UPPER(#{matrSpec}) || '%'
+							)
+							</if>
+							<if test="matrSize != null and !matrSize.equals('')">
+							AND UPPER(NVL(D.MATR_SIZE, '')) LIKE '%' || UPPER(#{matrSize}) || '%'
+							</if>
+						</when>
+						<otherwise>
+							<if test="matrNm != null and !matrNm.equals('')">
+							AND (
+								REPLACE(UPPER(NVL(M.MATR_NM, '')), ' ', '') = REPLACE(UPPER(#{matrNm}), ' ', '')
+								OR REPLACE(UPPER(NVL(D.MATR_NM, '')), ' ', '') = REPLACE(UPPER(#{matrNm}), ' ', '')
+							)
+							</if>
+							<if test="matrMat != null and !matrMat.equals('')">
+							AND (
+								REPLACE(UPPER(NVL(M.MATR_MAT, '')), ' ', '') = REPLACE(UPPER(#{matrMat}), ' ', '')
+								OR REPLACE(UPPER(NVL(M.MATR_MAKR_NM, '')), ' ', '') = REPLACE(UPPER(#{matrMat}), ' ', '')
+								OR REPLACE(UPPER(NVL(D.MATR_MAT, '')), ' ', '') = REPLACE(UPPER(#{matrMat}), ' ', '')
+								OR REPLACE(UPPER(NVL(D.MATR_MAKR_NM, '')), ' ', '') = REPLACE(UPPER(#{matrMat}), ' ', '')
+							)
+							</if>
+							<if test="matrSpec != null and !matrSpec.equals('')">
+							AND (
+								REPLACE(UPPER(NVL(M.MATR_MNO, '')), ' ', '') = REPLACE(UPPER(#{matrSpec}), ' ', '')
+								OR REPLACE(UPPER(NVL(M.MATR_SPEC, '')), ' ', '') = REPLACE(UPPER(#{matrSpec}), ' ', '')
+								OR REPLACE(UPPER(NVL(D.MATR_MNO, '')), ' ', '') = REPLACE(UPPER(#{matrSpec}), ' ', '')
+								OR REPLACE(UPPER(NVL(D.MATR_SPEC, '')), ' ', '') = REPLACE(UPPER(#{matrSpec}), ' ', '')
+							)
+							</if>
+							<if test="matrSize != null and !matrSize.equals('')">
+							AND REPLACE(UPPER(NVL(D.MATR_SIZE, '')), ' ', '') = REPLACE(UPPER(#{matrSize}), ' ', '')
+							</if>
+						</otherwise>
+					</choose>
+					<if test="(matrNm == null or matrNm.equals('')) and (matrMat == null or matrMat.equals('')) and (matrSpec == null or matrSpec.equals('')) and (matrSize == null or matrSize.equals('')) and (searchSalesCd == null or searchSalesCd.equals(''))">
+					AND    1 = 0
+					</if>
+					GROUP BY M.CO_CD
+					       , M.ORDRS_NO
+					       , M.SALES_CD
+					       , M.UPPER_CD
+					       , M.LOWER_CD
+					       , M.DSGN_NO
+					       , M.LOWER_NM
+					       , M.MATR_NM
+					       , M.MATR_MAT
+					       , M.MATR_MAKR_NM
+					       , M.MATR_MNO
+					       , M.MATR_SPEC
+					       , M.DSGN_BOM_QTY
+					       , M.MATR_RMK
+				) B
+			) B2
+		) G
+		WHERE G.DUP_RN = 1
+	</sql>
+
+	<select id="selectSimilarBomCount" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		FROM (
+			<include refid="selectSimilarBomSql"></include>
+		)
+	</select>
+
+	<select id="selectSimilarBomList" parameterType="Map" resultType="camelMap">
+		WITH MATCHED_PARENTS AS (
+			SELECT RN AS SORT_RN
+			     , A.*
+			FROM (
+				SELECT ROWNUM AS RN
+				     , S.*
+				FROM (
+					<include refid="selectSimilarBomSql"></include>
+					ORDER BY G.LAST_CREAT_DTTM DESC, G.SALES_CD DESC, G.LOWER_CD DESC
+				) S
+			) A
+			WHERE RN BETWEEN #{firstIndex} AND #{lastIndex}
+		)
+		SELECT *
+		FROM (
+			/* 1. 상위 유사 설계BOM 노드 (LVL = 0) */
+			SELECT 0                                                                 AS LVL
+			     , P.SORT_RN
+			     , 0                                                                 AS SORT_SEQ
+			     , 'top'                                                             AS TREE_UPPER_CD
+			     , P.CO_CD || '|' || P.ORDRS_NO || '|' || P.SALES_CD || '|' || P.LOWER_CD AS TREE_LOWER_CD
+			     , ''                                                                AS MATR_YN
+			     , P.CO_CD
+			     , P.ORDRS_NO
+			     , P.SALES_CD
+			     , P.UPPER_CD
+			     , P.LOWER_CD
+			     , 0                                                                 AS MATR_SEQ
+			     , P.DSGN_NO
+			     , P.PAR_TEXT                                                        AS TEXT
+			     , P.PAR_TEXT
+			     , P.CHILD_CNT
+			     , ''                                                                AS ORDRG_DIV_10
+			     , ''                                                                AS ORDRG_DIV_20
+			     , ''                                                                AS NEXT_PRCSN_NM
+			     , ''                                                                AS DLVPLC_NM
+			     , P.BOM_QTY
+			     , P.BOM_QTY                                                         AS POS_QTY
+			     , ''                                                                AS MATR_CD
+			     , P.MATR_NM
+			     , ''                                                                AS GOODS_DIV
+			     , ''                                                                AS MATR_CLNT_DIV
+			     , ''                                                                AS MATR_DIV
+			     , ''                                                                AS MATR_GRP
+			     , P.MATR_MAT
+			     , P.MATR_SIZE
+			     , P.MATR_SPEC
+			     , ''                                                                AS MATR_MAKR_NM
+			     , ''                                                                AS MATR_MNO
+			     , NULL                                                              AS MATR_WT
+			     , ''                                                                AS MATR_UNIT
+			     , ''                                                                AS MATR_UNIT_NM
+			     , ''                                                                AS ORIGIN_NM
+			     , ''                                                                AS MATR_DRW_NO
+			     , ''                                                                AS MATR_TEST_DIV
+			     , NULL                                                              AS DLVR_RQM_DAY
+			     , ''                                                                AS MATR_PURC_DIV
+			     , NULL                                                              AS MIN_ORDRG_QTY
+			     , NULL                                                              AS MATR_SAFT_QTY
+			     , ''                                                                AS MATR_STOCK_CD
+			     , NULL                                                              AS DSGN_2D_MD
+			     , NULL                                                              AS AVRG_2D_MD
+			     , NULL                                                              AS DSGN_3D_MD
+			     , NULL                                                              AS AVRG_3D_MD
+			     , NULL                                                              AS PRDCTN_RQM_MD
+			     , NULL                                                              AS PRDCTN_AVRG_MD
+			     , ''                                                                AS USE_YN
+			     , ''                                                                AS MATR_EXISTS_YN
+			     , ''                                                                AS MATR_PART_NO
+			     , ''                                                                AS PCHS_CLNT_NM
+			     , ''                                                                AS MNG_NM
+			     , ''                                                                AS MNG_ACTIVE_YN
+			     , ''                                                                AS PCHS_CLNT_CD1
+			     , ''                                                                AS PCHS_CLNT_NM1
+			     , NULL                                                              AS PCHS_CLNT_PCT1
+			     , ''                                                                AS PCHS_CLNT_CD2
+			     , ''                                                                AS PCHS_CLNT_NM2
+			     , NULL                                                              AS PCHS_CLNT_PCT2
+			     , ''                                                                AS PCHS_CLNT_CD3
+			     , ''                                                                AS PCHS_CLNT_NM3
+			     , NULL                                                              AS PCHS_CLNT_PCT3
+			     , NULL                                                              AS MATR_UPR
+			     , NULL                                                              AS MATR_AVRG_UPR
+			     , P.MATR_RMK
+			     , ''                                                                AS MATR_LAST_TRST_DT
+			     , ''                                                                AS MATR_ATNT_CD
+			     , ''                                                                AS MATR_NO
+			     , P.LAST_CREAT_DTTM                                                 AS CREAT_DTTM
+			FROM   MATCHED_PARENTS P
+			UNION ALL
+			/* 2. 하위 구매자재 자식노드 (LVL = 1) */
+			SELECT 1                                                                 AS LVL
+			     , P.SORT_RN
+			     , D.MATR_SEQ                                                        AS SORT_SEQ
+			     , P.CO_CD || '|' || P.ORDRS_NO || '|' || P.SALES_CD || '|' || P.LOWER_CD AS TREE_UPPER_CD
+			     , P.CO_CD || '|' || P.ORDRS_NO || '|' || P.SALES_CD || '|' || P.LOWER_CD || '|' || D.LOWER_CD || '|' || D.MATR_SEQ AS TREE_LOWER_CD
+			     , '자재'                                                            AS MATR_YN
+			     , D.CO_CD
+			     , D.ORDRS_NO
+			     , D.SALES_CD
+			     , D.UPPER_CD
+			     , D.LOWER_CD
+			     , D.MATR_SEQ
+			     , P.DSGN_NO
+			     , D.MATR_CD || '(' || NVL(D.MATR_NM, '') || ')'                     AS TEXT
+			     , P.PAR_TEXT
+			     , 0                                                                 AS CHILD_CNT
+			     , D.ORDRG_DIV_10
+			     , D.ORDRG_DIV_20
+			     , D.NEXT_PRCSN_NM
+			     , D.DLVPLC_NM
+			     , D.BOM_QTY
+			     , D.POS_QTY
+			     , D.MATR_CD
+			     , D.MATR_NM
+			     , D.GOODS_DIV
+			     , D.MATR_CLNT_DIV
+			     , D.MATR_DIV
+			     , D.MATR_GRP
+			     , NVL(D.MATR_MAT, D.MATR_MAKR_NM)                                   AS MATR_MAT
+			     , D.MATR_SIZE
+			     , D.MATR_SPEC
+			     , D.MATR_MAKR_NM
+			     , D.MATR_MNO
+			     , D.MATR_WT
+			     , D.MATR_UNIT
+			     , FN_CM05M01_CD_TO_NM(D.MATR_UNIT)                                  AS MATR_UNIT_NM
+			     , D.ORIGIN_NM
+			     , D.MATR_DRW_NO
+			     , D.MATR_TEST_DIV
+			     , D.DLVR_RQM_DAY
+			     , D.MATR_PURC_DIV
+			     , D.MIN_ORDRG_QTY
+			     , D.MATR_SAFT_QTY
+			     , D.MATR_STOCK_CD
+			     , D.DSGN_2D_MD
+			     , D.AVRG_2D_MD
+			     , D.DSGN_3D_MD
+			     , D.AVRG_3D_MD
+			     , D.PRDCTN_RQM_MD
+			     , D.PRDCTN_AVRG_MD
+			     , CASE WHEN BM.MATR_CD IS NULL THEN 'N' ELSE NVL(BM.USE_YN, 'N') END AS USE_YN
+			     , CASE WHEN BM.MATR_CD IS NULL THEN 'N' ELSE 'Y' END                 AS MATR_EXISTS_YN
+			     , D.MATR_PART_NO
+			     , D.PCHS_CLNT_NM
+			     , D.MNG_NM
+			     , CASE
+			           WHEN TRIM(D.MNG_NM) IS NULL THEN ''
+			           WHEN EXISTS (
+			               SELECT 1
+			               FROM   TB_CM06M01 U
+			               WHERE  TRIM(U.NAME) = TRIM(D.MNG_NM)
+			               AND    U.USE_YN = 'Y'
+			               AND    (U.LEAVE_DT IS NULL OR TO_CHAR(U.LEAVE_DT, 'YYYYMMDD') &gt;= TO_CHAR(SYSDATE, 'YYYYMMDD'))
+			           ) THEN 'Y'
+			           ELSE 'N'
+			       END                                                               AS MNG_ACTIVE_YN
+			     , D.PCHS_CLNT_CD1
+			     , B1.CLNT_NM                                                        AS PCHS_CLNT_NM1
+			     , D.PCHS_CLNT_PCT1
+			     , D.PCHS_CLNT_CD2
+			     , B2.CLNT_NM                                                        AS PCHS_CLNT_NM2
+			     , D.PCHS_CLNT_PCT2
+			     , D.PCHS_CLNT_CD3
+			     , B3.CLNT_NM                                                        AS PCHS_CLNT_NM3
+			     , D.PCHS_CLNT_PCT3
+			     , D.MATR_UPR
+			     , D.MATR_AVRG_UPR
+			     , D.MATR_RMK
+			     , TO_CHAR(D.MATR_LAST_TRST_DT, 'YYYY-MM-DD')                        AS MATR_LAST_TRST_DT
+			     , D.MATR_ATNT_CD
+			     , D.MATR_NO
+			     , TO_CHAR(D.CREAT_DTTM, 'YYYY-MM-DD')                               AS CREAT_DTTM
+			FROM   MATCHED_PARENTS P
+			       INNER JOIN TB_SM01D01 D  ON D.CO_CD    = P.CO_CD
+			                               AND D.ORDRS_NO = P.ORDRS_NO
+			                               AND D.SALES_CD = P.SALES_CD
+			                               AND D.UPPER_CD = P.LOWER_CD
+			       LEFT OUTER JOIN TB_BM05M01 BM ON BM.CO_CD   = 'GUN'
+			                                    AND BM.MATR_CD = D.MATR_CD
+			       LEFT OUTER JOIN TB_BM02M01 B1 ON B1.CLNT_CD = D.PCHS_CLNT_CD1
+			       LEFT OUTER JOIN TB_BM02M01 B2 ON B2.CLNT_CD = D.PCHS_CLNT_CD2
+			       LEFT OUTER JOIN TB_BM02M01 B3 ON B3.CLNT_CD = D.PCHS_CLNT_CD3
+		) T
+		ORDER BY T.LVL ASC, T.SORT_RN ASC, T.SORT_SEQ ASC
+	</select>
+
+	<!-- 선택한 유사 설계BOM 하부 자식노드(구매자재) 목록 조회 -->
+	<select id="selectSimilarBomChildList" parameterType="Map" resultType="camelMap">
+		SELECT ROWNUM AS RN
+		     , C.*
+		FROM (
+			SELECT M.LVL
+			     , M.LOWER_NM || '(' || NVL(M.MATR_NM, '') || ')' AS PAR_TEXT
+			     , D.CO_CD
+			     , D.ORDRS_NO
+			     , D.SALES_CD
+			     , D.UPPER_CD
+			     , D.LOWER_CD
+			     , D.MATR_SEQ
+			     , D.ORDRG_DIV_10
+			     , D.ORDRG_DIV_20
+			     , D.NEXT_PRCSN_NM
+			     , D.DLVPLC_NM
+			     , D.BOM_QTY
+			     , D.POS_QTY
+			     , D.MATR_CD
+			     , D.MATR_NM
+			     , D.GOODS_DIV
+			     , D.MATR_CLNT_DIV
+			     , D.MATR_DIV
+			     , D.MATR_GRP
+			     , NVL(D.MATR_MAT, D.MATR_MAKR_NM)                 AS MATR_MAT
+			     , D.MATR_SIZE
+			     , D.MATR_SPEC
+			     , D.MATR_MAKR_NM
+			     , D.MATR_MNO
+			     , D.MATR_WT
+			     , D.MATR_UNIT
+			     , FN_CM05M01_CD_TO_NM(D.MATR_UNIT)                AS MATR_UNIT_NM
+			     , D.ORIGIN_NM
+			     , D.MATR_DRW_NO
+			     , D.MATR_TEST_DIV
+			     , D.DLVR_RQM_DAY
+			     , D.MATR_PURC_DIV
+			     , D.MIN_ORDRG_QTY
+			     , D.MATR_SAFT_QTY
+			     , D.MATR_STOCK_CD
+			     , D.DSGN_2D_MD
+			     , D.AVRG_2D_MD
+			     , D.DSGN_3D_MD
+			     , D.AVRG_3D_MD
+			     , D.PRDCTN_RQM_MD
+			     , D.PRDCTN_AVRG_MD
+			     , CASE WHEN BM.MATR_CD IS NULL THEN 'N' ELSE NVL(BM.USE_YN, 'N') END AS USE_YN
+			     , CASE WHEN BM.MATR_CD IS NULL THEN 'N' ELSE 'Y' END                 AS MATR_EXISTS_YN
+			     , D.MATR_PART_NO
+			     , D.PCHS_CLNT_NM
+			     , D.MNG_NM
+			     , CASE
+			           WHEN TRIM(D.MNG_NM) IS NULL THEN ''
+			           WHEN EXISTS (
+			               SELECT 1
+			               FROM   TB_CM06M01 U
+			               WHERE  TRIM(U.NAME) = TRIM(D.MNG_NM)
+			               AND    U.USE_YN = 'Y'
+			               AND    (U.LEAVE_DT IS NULL OR TO_CHAR(U.LEAVE_DT, 'YYYYMMDD') &gt;= TO_CHAR(SYSDATE, 'YYYYMMDD'))
+			           ) THEN 'Y'
+			           ELSE 'N'
+			       END                                            AS MNG_ACTIVE_YN
+			     , D.PCHS_CLNT_CD1
+			     , B1.CLNT_NM                                      AS PCHS_CLNT_NM1
+			     , D.PCHS_CLNT_PCT1
+			     , D.PCHS_CLNT_CD2
+			     , B2.CLNT_NM                                      AS PCHS_CLNT_NM2
+			     , D.PCHS_CLNT_PCT2
+			     , D.PCHS_CLNT_CD3
+			     , B3.CLNT_NM                                      AS PCHS_CLNT_NM3
+			     , D.PCHS_CLNT_PCT3
+			     , D.MATR_UPR
+			     , D.MATR_AVRG_UPR
+			     , D.MATR_RMK
+			     , TO_CHAR(D.MATR_LAST_TRST_DT, 'YYYY-MM-DD')      AS MATR_LAST_TRST_DT
+			     , D.MATR_ATNT_CD
+			     , D.MATR_NO
+			     , TO_CHAR(D.CREAT_DTTM, 'YYYY-MM-DD')             AS CREAT_DTTM
+			FROM (
+				SELECT LEVEL - 1 AS LVL
+				     , X.CO_CD
+				     , X.ORDRS_NO
+				     , X.SALES_CD
+				     , X.LOWER_CD
+				     , X.LOWER_NM
+				     , X.MATR_NM
+				FROM   TB_SM01M01 X
+				WHERE  X.CO_CD    = #{coCd}
+				AND    X.ORDRS_NO = #{ordrsNo}
+				AND    X.SALES_CD = #{salesCd}
+				START WITH X.CO_CD    = #{coCd}
+				       AND X.ORDRS_NO = #{ordrsNo}
+				       AND X.SALES_CD = #{salesCd}
+				       AND X.LOWER_CD = #{lowerCd}
+				CONNECT BY PRIOR X.LOWER_CD = X.UPPER_CD
+				       AND PRIOR X.CO_CD    = X.CO_CD
+				       AND PRIOR X.ORDRS_NO = X.ORDRS_NO
+				       AND PRIOR X.SALES_CD = X.SALES_CD
+			) M
+			INNER JOIN TB_SM01D01 D  ON D.CO_CD    = M.CO_CD
+			                        AND D.ORDRS_NO = M.ORDRS_NO
+			                        AND D.SALES_CD = M.SALES_CD
+			                        AND D.UPPER_CD = M.LOWER_CD
+			LEFT OUTER JOIN TB_BM05M01 BM ON BM.CO_CD   = 'GUN'
+			                             AND BM.MATR_CD = D.MATR_CD
+			LEFT OUTER JOIN TB_BM02M01 B1 ON B1.CLNT_CD = D.PCHS_CLNT_CD1
+			LEFT OUTER JOIN TB_BM02M01 B2 ON B2.CLNT_CD = D.PCHS_CLNT_CD2
+			LEFT OUTER JOIN TB_BM02M01 B3 ON B3.CLNT_CD = D.PCHS_CLNT_CD3
+			ORDER BY M.LVL, D.UPPER_CD, D.MATR_SEQ
+		) C
+	</select>
+
+	<!-- 백엔드 Final Pre-Check: 구매BOM 자재 발주 존재 건수 실시간 조회 -->
+	<select id="selectOrderedMatrCnt" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		FROM   TB_SM02D01
+		WHERE  SALES_CD = #{salesCd}
+		AND    MATR_SEQ = #{matrSeq}
+		AND    UPPER_CD = #{upperCd}
+		AND    LOWER_CD = #{lowerCd}
+	</select>
+
+	<!-- 백엔드 Final Pre-Check: 자재마스터 현재 사용가능 여부 실시간 조회 -->
+	<select id="selectUsableMatrCnt" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		FROM   TB_BM05M01
+		WHERE  CO_CD   = 'GUN'
+		AND    MATR_CD = #{matrCd}
+		AND    USE_YN  = 'Y'
+	</select>
 	
 </mapper>

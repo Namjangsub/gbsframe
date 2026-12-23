@@ -67,5 +67,15 @@ public interface SM01Mapper {
   List<Map<String, String>> selectMatrBomlevelList(Map<String, String> paramMap);
   
   int selectMatrBomSeqNext(Map<String, String> paramMap);
+
+  int selectSimilarBomCount(Map<String, String> paramMap);
+
+  List<Map<String, String>> selectSimilarBomList(Map<String, String> paramMap);
+
+  List<Map<String, String>> selectSimilarBomChildList(Map<String, String> paramMap);
+
+  int selectOrderedMatrCnt(Map<String, String> paramMap);
+
+  int selectUsableMatrCnt(Map<String, String> paramMap);
   
 }

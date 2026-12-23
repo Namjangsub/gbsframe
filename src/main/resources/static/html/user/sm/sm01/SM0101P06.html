@@ -71,10 +71,18 @@
             left: 480px; /* Adjust to desired left position */
         }
 
-        /* jstree contextmenu가 ax5modal(z-index:1001) 뒤에 가려지지 않도록 */
+        /* jstree / ax5menu contextmenu가 ax5modal(z-index:1001) 뒤에 가려지지 않도록 */
         .vakata-context,
-        .vakata-context ul {
+        .vakata-context ul,
+        .ax5-ui-menu {
             z-index: 9999 !important;
+        }
+
+        /* 변경 내역이 없을 때 수정/등록 버튼 비활성 톤 (변경 발생 시 클래스 제거되어 원래 색으로 표시) */
+        #actionBtn.btn-no-changes {
+            background: #e2e8f0 !important;
+            border-color: #cbd5e1 !important;
+            color: #64748b !important;
         }
 
 	</style>
@@ -83,7 +91,7 @@
 		<h4 class="tit">구매BOM 등록</h4>
 	</div>
 
-	<div class="form-group popup_table">
+	<div class="form-group popup_table" style="margin-bottom: 4px;">
 		<form id="popForm" onSubmit="return false;">
 			<input type="hidden" id="fileTrgtKey" name="fileTrgtKey">
 			<input type="hidden" id="pgmId" name="pgmId" value="SM0101P06">
@@ -196,8 +204,9 @@
 
 					<div class="add_btn pdl10" style="float:right;margin-right:8px; margin-top: 8px;">
 						<button type="button" id="actionBtn" title="수정 내용을 시스템에 반영합니다." authChk>등록</button>
-						<a data-onclick="openMatListSearchMulti()" onclick="openMatListSearchMulti()" style="width: 80px;" title="첫번 Row를 기준으로 자재마스터 검색합니다." authchk><i class="fas fa-folder-plus"></i> 자재검색</a>
-						<a data-onclick="updateBomMtrlSecondModal()" onclick="updateBomMtrlSecondModal()" style="width: 80px;" title="선택된 Row의 자래마스터 수정 팝업입니다." authchk><i class="fas fa-money-check"></i> 자재수정 </a>
+						<a data-onclick="openSimilarBomModal()" onclick="openSimilarBomModal()" style="width: 95px;" title="선택된 설계BOM과 품명, 소재/Maker, 형번/규격, 크기가 동일한 구매BOM을 검색합니다." authchk><i class="fas fa-search-plus"></i> 유사BOM검색</a>
+						<a data-onclick="openMatListSearchMulti()" onclick="openMatListSearchMulti()" style="width: 80px;" title="선택된 설계BOM Row를 기준으로 자재마스터를 검색합니다." authchk><i class="fas fa-folder-plus"></i> 자재검색</a>
+						<a data-onclick="updateBomMtrlSecondModal()" onclick="updateBomMtrlSecondModal()" style="width: 80px;" title="선택된 Row의 자재마스터 수정 팝업입니다." authchk><i class="fas fa-money-check"></i> 자재수정 </a>
 						<a data-onclick="delRowMatr()" onclick="delRowMatr()" style="width: 50px;" title="선택된 Row 삭제 처리합니다." authchk><i class="fas fa-trash"></i> 삭제 </a>
 						<a onclick="setCustomGrid();" style="width: 60px;" title="그리드 설정을 편집합니다."><i class="fas fa-cog"></i> 설정</a>
 					</div>
@@ -212,8 +221,8 @@
 	<div id="fileList_area" style="margin-bottom: 35px; display: none;"></div>
 
 	<!-- 하단 버튼 -->
-	<div class ="popup_bottom_btn"  style="margin-bottom: 30px; padding-top: 0px">
-		<button type="button" class="close_btn" onclick="if(secondModal && secondModal.activeModal){modalStack.close();} modalStack.last().callback(); modalStack.close();">닫기</button>
+	<div class="popup_bottom_btn" style="position: static; width: 100%; margin: 0px; padding: 6px 0px; background: #ffffff;">
+		<button type="button" class="close_btn" onclick="closeBomModal();">닫기</button>
 	</div>
 </div>
 
@@ -236,6 +245,12 @@
 	var treeChkRefresh = '';	//왼쪽 jstree refresh 변경여부
 
 	var select_origin_index = null;
+	var matrNewRowSeq = 0; // 신규 추가 자재 행 고유 트리 키 시퀀스
+	var sm01p06ResizeTimer = null;
+	var currentTreeNodeId = null;       // 우측 그리드에 현재 로드된 좌측 트리 노드 ID
+	var suppressTreeSelectGuard = false; // 프로그램적 트리 선택/원복 시 미저장 확인 우회 플래그
+	var isBomSaving = false;             // 저장 요청 중복 실행 방지 플래그
+	var matrMenuPosTimer = null;         // 우클릭 팝업메뉴 뷰포트 위치 보정 타이머
 
 	let bomData = "";
 
@@ -269,7 +284,7 @@
 			editor:{type: "text",
 				attributes: {'maxlength': 100,'data-maxlength': 100},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			}
 		},
@@ -278,7 +293,7 @@
 				type: "text",
 				attributes: {'maxlength': 100,'data-maxlength': 300},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			}
 		},
@@ -287,7 +302,7 @@
 				type: "text",
 				attributes: {'maxlength': 20,'data-maxlength': 20},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			}
 		},
@@ -296,7 +311,7 @@
 			editor : {type: "text",
 				attributes: {'maxlength': 100,'data-maxlength': 300},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			}
 		},
@@ -304,14 +319,14 @@
 		{key: "bomQty"    , label: "발주대상수량", width: 80 , align: "right" , styleClass: function () { return gridStyle(this.item); },
 			editor:{type: "number",
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			}
 		},
 		{key: "posQty"    , label: "소요량"      , width: 60 , align: "right" , styleClass: function () { return gridStyle(this.item); },
 			editor:{type: "number",
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			}
 		},
@@ -323,7 +338,7 @@
 			editor : {type: "text",
 				attributes: {'maxlength': 300,'data-maxlength': 300},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			},
 			hidden:true
@@ -332,7 +347,7 @@
 		{key: "matrWt"    , label: "중량(kg)"    , width: 60, align: "right", formatter:"money",
 			editor:{type: "number",
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			}
 		},
@@ -343,7 +358,7 @@
 					options: options_07
 				},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			},
 			formatter: function () {
@@ -367,7 +382,7 @@
 					options: options_08
 				},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			},
 			formatter: function () {
@@ -387,7 +402,7 @@
 					options: options_09
 				},
 				disabled : function () {
-					return this.item.matrYn == "true";
+					return this.item.matrYn != "자재" || this.item.dtaChk == "D";
 				}
 			},
 			formatter: function () {
@@ -450,16 +465,30 @@
 				body: {
 					//mergeCells : ["coCd","salesCd", "dsgnNo", "upperCd","lowerCd","ordrgDiv10"],
 					onClick: function () {
-						$.each($.extend({}, this.list), function(idx, obj) {
-							matrGridView.target.select(obj.__index, {selected: false});
-						});
-// 						this.self.select(this.dindex); //그리드에 보이는 인덱스 번호임.
-						matrGridView.target.select(this.doindex, {selected: true}); //tree 구조에서 접었을때 오리지날 인덱스 번호로 접근하기 위함.
-// 						matrGridView.target.repaint();	//더블클릭 이벤트 작동 안함 삭제
+						var targetList = matrGridView.target.list || [];
+						for (var i = 0; i < targetList.length; i++) {
+							if (targetList[i] && targetList[i].__selected__) {
+								matrGridView.target.select(i, {selected: false});
+							}
+						}
+						var rowIdx = (typeof this.doindex === "number") ? this.doindex : this.dindex;
+						matrGridView.target.select(rowIdx, {selected: true}); //tree 구조에서 접었을때 오리지날 인덱스 번호로 접근하기 위함.
 					},
 					onDBLClick: function () {
 						if (this.item.matrYn != "자재") {
-							matrGridView.setData(this.item.treeLowerCd);
+							var nextLowerCd = this.item.treeLowerCd;
+							var nextUpperCd = this.item.upperCd;
+							confirmUnsavedBeforeMove(
+								function () {
+									matrGridView.initView();
+									treeChkRefresh = nextLowerCd;
+									dataRefreshMatrBomTree();
+								},
+								function () {
+									currentTreeNodeId = nextLowerCd;
+									matrGridView.setData(nextLowerCd, nextUpperCd);
+								}
+							);
 						} else {
 							if(this.item.matrCd == undefined || this.item.matrCd === '') {
 								return;
@@ -468,33 +497,42 @@
 						}
 					},
 					onDataChanged: function () {
-						// 입력항목이 이전데이타와 같다면 저장체크(dtaChk) 지움
-						// 데이타조회 initGridDataNullValue 사용 , 이전데이타 조회
-						if(isSameValue(this.list, this.dindex, getViewColumnKey(matrGridView.target,["dtaChk"])) == true) {
-							this.item.__modified__ = false;
-						}
+						var rowIdx = (typeof this.doindex !== "undefined" && this.doindex !== null) ? this.doindex : this.dindex;
+						var item = this.list[rowIdx];
+						if (!item) return;
 
-						if(this.item.dtaChk != "I" && this.key != "dtaChk" && this.key != "__selected__" && this.item.__modified__) {
-							if(isEmpty(this.item.dtaChk)) {
-								this.item.dtaChk = "U";
+						// 설계BOM 행은 수정 대상이 아님 (자재 행만 수정 처리)
+						if (item.matrYn !== "자재") {
+							if (this.key !== "__selected__") {
+								item.dtaChk = "";
+								item.__modified__ = false;
 							}
-						} else if (this.item.dtaChk != "I" && this.key != "dtaChk" && this.key != "__selected__") {
-							this.item.dtaChk = "";
+							this.self.repaint();
+							return;
 						}
 
-						if(this.key == "bomQty" && this.value != "") {
-							this.item.bomQty = Number(this.item.bomQty.replace(/[^0-9]/g,""));
+						if (this.key == "bomQty" && !isEmpty(this.value)) {
+							var bomNum = String(item.bomQty).replace(/[^0-9]/g, "");
+							item.bomQty = bomNum === "" ? 0 : Number(bomNum);
 						}
 
-						if(this.key == "posQty" && this.value != "") {
-							this.item.posQty = Number(this.item.posQty.replace(/[^0-9]/g,""));
+						if (this.key == "posQty" && !isEmpty(this.value)) {
+							var posNum = String(item.posQty).replace(/[^0-9]/g, "");
+							item.posQty = posNum === "" ? 0 : Number(posNum);
 						}
 
-						if(this.item.matrCd == undefined || this.item.matrCd === ''){
-							setClearValue(this.dindex);
+						if (item.dtaChk != "I" && item.dtaChk != "D" && this.key != "dtaChk" && this.key != "__selected__") {
+							if (item.__modified__) {
+								if (isEmpty(item.dtaChk)) {
+									item.dtaChk = "U";
+								}
+							} else {
+								item.dtaChk = "";
+							}
 						}
 
 						this.self.repaint();
+						updateActionBtnState();
 					},
 				},
 
@@ -515,6 +553,93 @@
 						parentKey: "treeUpperCd",
 						selfKey: "treeLowerCd",
 					}
+				},
+				contextMenu: {
+					iconWidth: 22,
+					acceleratorWidth: 60,
+					itemClickAndClose: false,
+					icons: {
+						'arrow': '<i class="fa fa-caret-right"></i>'
+					},
+					items: [
+						{action: "similarBom",    icon: '<i class="fas fa-search-plus"></i>',  label: "유사BOM검색"},
+						{action: "matListSearch", icon: '<i class="fas fa-folder-plus"></i>',  label: "자재검색"},
+						{action: "updateMatr",    icon: '<i class="fas fa-money-check"></i>',  label: "자재수정"},
+						{action: "delRow",        icon: '<i class="fas fa-trash"></i>',        label: "삭제"},
+						{divide: true},
+						{action: "save",          icon: '<i class="fas fa-save"></i>',         label: "저장 (등록/수정)"},
+						{action: "customGrid",    icon: '<i class="fas fa-cog"></i>',          label: "그리드 설정"}
+					],
+					popupFilter: function (item, param) {
+						clearTimeout(matrMenuPosTimer);
+						matrMenuPosTimer = setTimeout(function () {
+							clampPopupMenuToViewport($('.ax5-ui-menu:visible').last());
+						}, 0);
+
+						var hasAuth = ($("#actionBtn").length > 0 && $("#actionBtn").is(":visible"));
+						var rowIdx = (typeof param.doindex === "number" && !isNaN(param.doindex)) ? param.doindex : param.dindex;
+						var rowItem = (typeof rowIdx === "number" && !isNaN(rowIdx) && matrGridView.target.list) ? matrGridView.target.list[rowIdx] : null;
+
+						if (item.action === "customGrid") return true;
+						if (!hasAuth) return false;
+						if (item.action === "save") return true;
+						if (item.divide) return true;
+
+						if (!rowItem) return false;
+						if (item.action === "similarBom") {
+							return isSimilarBomEligibleNode(rowItem);
+						}
+						if (item.action === "matListSearch") {
+							return rowItem.matrYn !== "자재" && rowItem.upperCd !== "top" && rowItem.lowerNm !== $('#salesCd').val();
+						}
+						if (item.action === "updateMatr") {
+							return rowItem.matrYn === "자재" && !isEmpty(rowItem.matrCd) && rowItem.dtaChk !== "I" && rowItem.dtaChk !== "D" && pasFloatChk(rowItem.balCnt) === 0;
+						}
+						if (item.action === "delRow") {
+							return rowItem.matrYn === "자재" && !isEmpty(rowItem.matrCd) && pasFloatChk(rowItem.balCnt) === 0;
+						}
+						return true;
+					},
+					onClick: function (item, param) {
+						var rowIdx = (typeof param.doindex === "number" && !isNaN(param.doindex)) ? param.doindex : param.dindex;
+						var list = matrGridView.target.list || [];
+						var rowItem = (typeof rowIdx === "number" && !isNaN(rowIdx)) ? list[rowIdx] : null;
+
+						matrGridView.target.contextMenu.close();
+
+						if (item.action === "similarBom" || item.action === "matListSearch" || item.action === "updateMatr") {
+							if (rowItem) {
+								for (var i = 0; i < list.length; i++) {
+									if (list[i] && list[i].__selected__) {
+										matrGridView.target.select(i, {selected: false});
+									}
+								}
+								matrGridView.target.select(rowIdx, {selected: true});
+							}
+							if (item.action === "similarBom") {
+								openSimilarBomModal();
+							} else if (item.action === "matListSearch") {
+								openMatListSearchMulti();
+							} else if (item.action === "updateMatr") {
+								updateBomMtrlSecondModal();
+							}
+						} else if (item.action === "delRow") {
+							// 우클릭한 행이 선택되지 않은 경우 해당 행만 선택, 이미 다중 선택된 경우 기존 선택 유지
+							if (rowItem && !rowItem.__selected__) {
+								for (var j = 0; j < list.length; j++) {
+									if (list[j] && list[j].__selected__) {
+										matrGridView.target.select(j, {selected: false});
+									}
+								}
+								matrGridView.target.select(rowIdx, {selected: true});
+							}
+							delRowMatr();
+						} else if (item.action === "save") {
+							$('#actionBtn').trigger('click');
+						} else if (item.action === "customGrid") {
+							setCustomGrid();
+						}
+					}
 				}
 			});
 			return this;
@@ -522,39 +647,35 @@
 		selectGrid : function(click_dsgnNo) {
 
 		},
-		setData: function(select_lowerCd, select_upperCd) {
+		setData: function(lowerCdArg, upperCdArg, callback) {
 			var target = this.target;
-			if(select_upperCd == null || select_upperCd == "") {
-				select_upperCd = "top";
+			if(upperCdArg == null || upperCdArg == "") {
+				upperCdArg = "top";
 			}
+			select_lowerCd = lowerCdArg;
+			select_upperCd = upperCdArg;
 			var formData = {
 				"coCd"    : $("#coCd").val(),
 				"ordrsNo" : $("#ordrsNo").val(),
 				"salesCd" : $("#salesCd").val(),
-				"upperCd" : select_upperCd,
-				"lowerCd" : select_lowerCd
+				"upperCd" : upperCdArg,
+				"lowerCd" : lowerCdArg
 			}
 
 			postAjax("/user/sm/sm01/selectBomMatrList", formData, null, function(data) {
 				try {
-					var list = data.resultList;
+					var list = data.resultList || [];
 					target.setData({
 						list : list,
 						page : {
 							totalElements : list.length
 						}
 					});
-					let workHeight = Math.floor($('body').height() - 180);
-					let formWidth = $('#popForm').width();
-					let treeWidth = $('#treeFrame').width();
-					let workWidth = Math.floor(formWidth - treeWidth - 10);
-					$("#gridFrame").width(workWidth);
-
-					$('#treeFrame .contents').height(workHeight+2);
-					$('#treeFrame').height(workHeight+2);
-					$('#MatrBomTree').height(workHeight -47);
-					$('#gridFrame').height(workHeight+2);
-					gridHeightResize(matrGridView, 205); // 205 = 919 - 706 : 화면 Body 높이 - 그리드 기본크기 706
+					resizeBomLayout();
+					updateActionBtnState();
+					if (typeof callback === "function") {
+						callback(list);
+					}
 				} catch (error) {
 					alert("오류 발생!! 전산실 연락 바랍니다", error.message);
 					return null; // 오류 발생 시 null 반환
@@ -562,6 +683,273 @@
 					// console.log("함수 실행 완료.");
 				}
 			});
+		}
+	}
+
+	// 우클릭 컨텍스트 메뉴가 화면 하단/우측 밖으로 잘리지 않도록 뷰포트 내부로 위치 보정
+	function clampPopupMenuToViewport($menu) {
+		if (!$menu || !$menu.length) return;
+		var el = $menu.get(0);
+		if (!el) return;
+		var rect = el.getBoundingClientRect();
+		if (!rect || (rect.width === 0 && rect.height === 0)) return;
+
+		var margin = 8;
+		var curTop = parseFloat($menu.css('top')) || 0;
+		var curLeft = parseFloat($menu.css('left')) || 0;
+
+		if (rect.bottom > window.innerHeight - margin) {
+			var overflowY = rect.bottom - (window.innerHeight - margin);
+			var newTop = curTop - overflowY;
+			if (rect.top - overflowY < margin) {
+				newTop = curTop - (rect.top - margin);
+			}
+			$menu.css('top', Math.floor(newTop) + 'px');
+		}
+		if (rect.right > window.innerWidth - margin) {
+			var overflowX = rect.right - (window.innerWidth - margin);
+			var newLeft = curLeft - overflowX;
+			if (rect.left - overflowX < margin) {
+				newLeft = curLeft - (rect.left - margin);
+			}
+			$menu.css('left', Math.floor(newLeft) + 'px');
+		}
+	}
+
+	// 해상도/창 크기 기준 좌측 트리 및 우측 그리드 동적 높이·너비 조절
+	function resizeBomLayout() {
+		var $treeFrame = $('#treeFrame');
+		var $gridFrame = $('#gridFrame');
+		var $grid = $('[data-ax5grid="matr-grid"]');
+		if (!$treeFrame.length || !$gridFrame.length || !$grid.length) return;
+
+		var $popupArea = $treeFrame.closest('.popup_area');
+		var $modalBody = $popupArea.closest('[data-modal-els="body"]');
+		var modalBodyBottom = $modalBody.length
+			? ($modalBody.offset().top + $modalBody.innerHeight())
+			: window.innerHeight;
+		var containerBottom = Math.min(window.innerHeight, modalBodyBottom);
+		var $bottomBtn = $popupArea.children('.popup_bottom_btn');
+		var bottomBtnH = $bottomBtn.length ? $bottomBtn.outerHeight(true) : 42;
+		var bottomReserve = 12;
+
+		var frameTop = $treeFrame.offset().top;
+		var workHeight = Math.max(260, Math.floor(containerBottom - frameTop - bottomBtnH - bottomReserve));
+
+		var formWidth = $('#popForm').width();
+		var treeWidth = $treeFrame.width();
+		var workWidth = Math.max(300, Math.floor(formWidth - treeWidth - 10));
+		$gridFrame.width(workWidth);
+
+		$('#treeFrame .contents').height(workHeight);
+		$treeFrame.height(workHeight);
+		$('#MatrBomTree').height(Math.max(200, workHeight - 40));
+		$gridFrame.height(workHeight);
+
+		var gridTop = $grid.offset().top;
+		var gridH = Math.max(200, Math.floor(containerBottom - gridTop - bottomBtnH - bottomReserve));
+		$grid.css('height', gridH + 'px');
+		if (matrGridView && matrGridView.target) {
+			matrGridView.target.setHeight(gridH);
+		}
+	}
+
+	// 트리 정렬/접힘 상태에서도 matrGridView.target.list 내 정확한 현재 인덱스 반환
+	function findMatrGridIndex(targetRow) {
+		var list = (matrGridView && matrGridView.target && matrGridView.target.list) ? matrGridView.target.list : [];
+		if (!targetRow) return -1;
+		if (typeof targetRow.__origin_index__ === "number" && list[targetRow.__origin_index__]) {
+			var cand = list[targetRow.__origin_index__];
+			if (cand.treeLowerCd === targetRow.treeLowerCd
+				&& cand.upperCd === targetRow.upperCd
+				&& String(cand.matrSeq || "") === String(targetRow.matrSeq || "")
+				&& cand.matrYn === targetRow.matrYn) {
+				return targetRow.__origin_index__;
+			}
+		}
+		for (var i = 0; i < list.length; i++) {
+			var r = list[i];
+			if (!r) continue;
+			if (r.treeLowerCd === targetRow.treeLowerCd
+				&& r.upperCd === targetRow.upperCd
+				&& String(r.matrSeq || "") === String(targetRow.matrSeq || "")
+				&& r.matrYn === targetRow.matrYn) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	// 우측 그리드에서 자재를 연계할 대상 설계BOM 행 반환 (다단계 하위 설계BOM 선택 지원)
+	function getTargetDesignBomRow() {
+		var list = (matrGridView && matrGridView.target && matrGridView.target.list) ? matrGridView.target.list : [];
+		if (list.length === 0) {
+			alert("선택된 설계BOM이 없습니다.");
+			return null;
+		}
+		var selList = matrGridView.target.getList("selected");
+		var targetRow = null;
+		if (selList.length > 1) {
+			alert("자재를 등록할 설계BOM 행을 1건만 선택해 주세요.");
+			return null;
+		} else if (selList.length === 1) {
+			if (selList[0].matrYn === "자재") {
+				alert("자재 행 하부에는 자재를 등록할 수 없습니다.\n연계할 설계BOM 행을 선택해 주세요.");
+				return null;
+			}
+			targetRow = selList[0];
+		} else {
+			// 우측 그리드 미선택 시 최상단(좌측 트리에서 선택한) 설계BOM 행 기준
+			targetRow = list[0];
+		}
+		if (!targetRow) {
+			alert("선택된 설계BOM이 없습니다.");
+			return null;
+		}
+		// 설비(최상위)에 자재를 바로 등록 금지
+		if (targetRow.lowerNm == $('#salesCd').val() || targetRow.upperCd == 'top') {
+			alert("Main 설비에는 자재등록 불가능합니다.\nAssy 또는 Sub-Assy에 등록 하세요!");
+			return null;
+		}
+		return targetRow;
+	}
+
+	// 선택된 설계BOM 행 하부에 구매자재 자식노드 일괄 추가 (자재검색 / 유사BOM검색 공통)
+	function appendMatrChildRows(targetBomRow, dataList, options) {
+		if (!targetBomRow || !dataList || dataList.length === 0) return;
+		var opts = options || {};
+		var parentIdx = findMatrGridIndex(targetBomRow);
+
+		// 부모 노드가 접혀 있으면 펼쳐서 추가된 자식 노드가 즉시 보이도록 처리
+		if (parentIdx >= 0 && matrGridView.target.list[parentIdx] && matrGridView.target.list[parentIdx].__collapse__) {
+			var pNode = matrGridView.target.list[parentIdx];
+			pNode.__collapse__ = false;
+			var pHash = pNode.__hs__ || "";
+			if (pHash) {
+				var allList = matrGridView.target.list;
+				for (var k = 0; k < allList.length; k++) {
+					if (allList[k] && allList[k].__hp__ && allList[k].__hp__.substr(0, pHash.length) === pHash) {
+						allList[k].__hidden__ = false;
+					}
+				}
+			}
+		}
+
+		var matrLength = matrGridView.target.list.length;
+		var parentTreeKey = targetBomRow.treeLowerCd || targetBomRow.lowerCd;
+		var newRows = [];
+
+		$.each(dataList, function (idx, elem) {
+			if (!elem) return;
+			var row_index = Number(idx);
+			var newRow = $.extend({}, elem);
+
+			// 그리드 내부 속성 및 유사BOM 조회 보조 필드 정리
+			delete newRow.__index;
+			delete newRow.__origin_index__;
+			delete newRow.__selected__;
+			delete newRow.__modified__;
+			delete newRow.__children__;
+			delete newRow.__hp__;
+			delete newRow.__hs__;
+			delete newRow.__depth__;
+			delete newRow.__hidden__;
+			delete newRow.__collapse__;
+			delete newRow.rn;
+			delete newRow.parDsgnNo;
+			delete newRow.parLowerNm;
+			delete newRow.parMatrNm;
+			delete newRow.parText;
+			delete newRow.parMatrMat;
+			delete newRow.parMatrSpec;
+			delete newRow.parBomQty;
+			delete newRow.balCnt;
+			delete newRow.mngActiveYn;
+			delete newRow.matrExistsYn;
+
+			// 유사BOM에서 넘어온 담당자가 현재 미근무(퇴사/미사용)인 경우 현재 발주담당자 기본값으로 대체
+			if (elem.mngActiveYn === "N") {
+				newRow.mngNm = "";
+			}
+
+			var vmatr_bomQty = "";
+			if ($('#matr_bomQty').val() !== '') {
+				vmatr_bomQty = $('#matr_bomQty').val();
+			} else if (!isEmpty(targetBomRow.bomQty)) {
+				vmatr_bomQty = targetBomRow.bomQty;
+			} else if (!isEmpty(elem.bomQty)) {
+				vmatr_bomQty = elem.bomQty;
+			}
+
+			var vmatr_posQty = "";
+			if ($('#matr_posQty').val() !== '') {
+				vmatr_posQty = $('#matr_posQty').val();
+			} else if (!isEmpty(targetBomRow.bomQty)) {
+				vmatr_posQty = targetBomRow.bomQty;
+			} else if (!isEmpty(elem.posQty)) {
+				vmatr_posQty = elem.posQty;
+			}
+
+			newRow.dtaChk = "I";
+			newRow.gubun = "M";
+			newRow.matrYn = "자재";
+			newRow.coCd = targetBomRow.coCd || $('#coCd').val();
+			newRow.ordrsNo = targetBomRow.ordrsNo || $('#ordrsNo').val();
+			newRow.salesCd = targetBomRow.salesCd || $('#salesCd').val();
+			newRow.dsgnNo = targetBomRow.dsgnNo || "";
+			newRow.partNo = targetBomRow.partNo || "";
+			newRow.unitNo = targetBomRow.unitNo || "";
+			newRow.revNo  = targetBomRow.revNo || "";
+			newRow.dsgnNm = targetBomRow.dsgnNm || "";
+			newRow.upperNm = targetBomRow.lowerNm || targetBomRow.dsgnNm || "";
+			newRow.lowerNm = "";
+			newRow.text = !isEmpty(newRow.matrCd) ? (newRow.matrCd + "(" + (newRow.matrNm || "") + ")") : (newRow.matrNm || "");
+
+			newRow.upperCd = targetBomRow.lowerCd;
+			newRow.lowerCd = '.';
+			newRow.treeUpperCd = parentTreeKey;
+			newRow.treeLowerCd = "NEW_" + targetBomRow.lowerCd + "_" + Date.now() + "_" + (++matrNewRowSeq);
+			newRow.ordrgDiv10 = $('#matr_ordrgDiv10').val() || newRow.ordrgDiv10 || "";
+			newRow.ordrgDiv20 = $('#matr_ordrgDiv20').val() || newRow.ordrgDiv20 || "";
+
+			if (!opts.preserveSimilarDefaults) {
+				// 1. 자재마스터에 등록된 관리담당자명을 발주담당자명에 저장
+				if (newRow.matrMngIdNm != undefined && newRow.matrMngIdNm != "") {
+					newRow.mngNm = newRow.matrMngIdNm;
+				}
+				// 제조사가 SMC인경우 발주담당자/구매업체 기본값 적용
+				if (newRow.matrMat) {
+					if (newRow.matrMat.indexOf('SMC') !== -1) {
+						newRow.mngNm = "김민규";
+						newRow.pchsClntNm = "대영유공압";
+					}
+				}
+			}
+
+			// 발주담당자, 구매업체, 배송업체가 비어 있으면 대표입력내용으로 교체
+			if (isEmpty(newRow.pchsClntNm)) newRow.pchsClntNm = $('#pchsClntNm_S').val();
+			if (isEmpty(newRow.mngNm)) newRow.mngNm = $('#mngNm_S').val();
+			if (isEmpty(newRow.dlvplcNm)) newRow.dlvplcNm = $('#matr_dlvplcNm').val();
+			if (isEmpty(newRow.pchsClntNm)) newRow.pchsClntNm = newRow.pchsClntNm1 || "";
+
+			newRow.bomQty = vmatr_bomQty;
+			newRow.posQty = vmatr_posQty;
+			newRow.matrSeq = matrLength + (row_index + 1);
+			newRows.push(newRow);
+		});
+
+		if (newRows.length > 0) {
+			matrGridView.target.addRow(newRows, "last");
+			updateActionBtnState();
+			// B안: 자재검색/유사BOM검색 명시적 추가 시 즉시 저장
+			if (opts.autoSave !== false) {
+				saveBomMatr({
+					silentNoChanges: true,
+					onFail: function () {
+						reloadCurrentBomGrid();
+					}
+				});
+			}
 		}
 	}
 
@@ -587,12 +975,13 @@
 
 	//openMatListSearch
 	ax5.ui.grid.formatter["popupGrid3"] = function () {
+		if(this.item.matrYn != "자재" || this.item.dtaChk == "D" || this.item.matrCd == undefined || this.item.matrCd === '') {
+			return "";
+		}
+		var originIdx = (typeof this.item.__origin_index__ === "number") ? this.item.__origin_index__ : this.dindex;
 		var aHtml = "";
 		aHtml += '<a style="background:url(/static/img/svg/search.svg) no-repeat 50% 50%;background-size:18px 18px;opacity:0.5;" ';
-		aHtml += 'onclick="openMatListSearchGrid(\'matrCd\','+this.dindex+');" data-onclick="openMatListSearchGrid(\'matrCd\','+this.dindex+');">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</a>';
-		if(this.item.matrCd == undefined || this.item.matrCd === '') {
-			aHtml = "";
-		}
+		aHtml += 'onclick="event.stopPropagation(); openMatListSearchGrid(\'matrCd\','+originIdx+');" data-onclick="openMatListSearchGrid(\'matrCd\','+originIdx+');">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</a>';
 		return aHtml;
 	};
 
@@ -623,78 +1012,99 @@
 		}
 		var selDataList = matrGridView.target.getList("selected");
 		if(selDataList.length == 0) return;
-		$.each($.extend({}, selDataList), function(idx, elem) {
-			if(isEmpty(elem.dtaChk)) {
-				elem.dtaChk = "";
-			}
-			matrGridView.target.setValue(elem.__index, column, thisValue);
+		$.each(selDataList, function(idx, elem) {
+			if (!elem || elem.matrYn !== "자재" || elem.dtaChk === "D") return;
+			var rowIdx = findMatrGridIndex(elem);
+			if (rowIdx < 0) return;
+			matrGridView.target.setValue(rowIdx, column, thisValue);
 		});
 	}
 
 	//그리드 거래처 검색
 	function openClntSearchGrid(column, rowIndex) {
-		var __select__  =  getValue(matrGridView.target.list, rowIndex, "__selected__");
-		if(__select__ == true){
-			matrGridView.target.select(rowIndex);
-		}
+		var targetRow = matrGridView.target.list[rowIndex];
+		if (!targetRow || targetRow.matrYn !== "자재") return;
 		var searchValue = getValue(matrGridView.target.list, rowIndex, column);
 		openSecondModal("/static/html/cmn/modal/clntSearch.html", 650, 650, "거래처 검색", {searchValue: searchValue}, function (grid) {
 			var row = grid.target.getList("selected")[0];
-			var set_clntNm = row.clntNm;
-			var set_clntCd = row.clntCd;
-			matrGridView.target.setValue(rowIndex, "pchsClntCd", set_clntCd);
-			matrGridView.target.setValue(rowIndex, column, set_clntNm);
+			if (!row) return;
+			var actualIdx = findMatrGridIndex(targetRow);
+			if (actualIdx < 0) return;
+			matrGridView.target.setValue(actualIdx, "pchsClntCd", row.clntCd);
+			matrGridView.target.setValue(actualIdx, column, row.clntNm);
 		});
 	}
 
-	//그리드 자재품번 검색
+	//그리드 자재품번 검색 (행 단위 자재 교체)
 	function openMatListSearchGrid(column, rowIndex) {
-		var __select__  =  getValue(matrGridView.target.list, rowIndex, "__selected__");
-		if(__select__ == true){
-			matrGridView.target.select(rowIndex);
+		var origRow = matrGridView.target.list[rowIndex];
+		if (!origRow || origRow.matrYn !== "자재") return;
+		if (origRow.dtaChk == "D") {
+			alert("삭제 예정인 자재는 변경할 수 없습니다.");
+			return;
 		}
+		if (pasFloatChk(origRow.balCnt) > 0) {
+			alert("발주자료가 존재하는 자재는 변경할 수 없습니다.");
+			return;
+		}
+		var capturedRow = $.extend({}, origRow);
 		var searchValue = getValue(matrGridView.target.list, rowIndex, column);
 		var paramObj = {
 			"coCd" : $('#coCd').val(),
 			"searchValue" : searchValue
 		}
 		openSecondModal("/static/html/cmn/modal/matListSearchMulti.html", 1200, 700, "자재 검색", paramObj, function (grid) {
-			var selData = matrGridView.target.getList("selected")[0];
-			var gridRow = grid;
+			var gridRow = Array.isArray(grid) ? grid[0] : grid;
+			if (!gridRow) return;
 
-			gridRow.dtaChk      = selData.dtaChk;
-			gridRow.coCd        = selData.coCd;
-			gridRow.ordrsNo     = selData.ordrsNo;
-			gridRow.salesCd     = selData.salesCd;
-			gridRow.oldUpperCd  = selData.oldUpperCd;
-			gridRow.oldLowerCd  = selData.oldLowerCd;
-			gridRow.dsgnNo      = selData.dsgnNo;
-			gridRow.upperCd     = selData.upperCd;
-			gridRow.lowerCd     = selData.lowerCd;
-			gridRow.ordrgDiv20  = selData.ordrgDiv20;
-			gridRow.ordrgDiv10  = selData.ordrgDiv10;
-			gridRow.nextPrcsnNm = selData.nextPrcsnNm;
-			gridRow.dlvplcNm    = selData.dlvplcNm;
-			gridRow.bomQty      = selData.bomQty;
-			gridRow.posQty      = selData.posQty;
-			gridRow.pchsClntNm  = selData.pchsClntNm;
-			gridRow.matrSeq     = selData.matrSeq;
+			var actualIdx = findMatrGridIndex(capturedRow);
+			if (actualIdx < 0) return;
+			var currRow = matrGridView.target.list[actualIdx];
+			var nextData = $.extend({}, gridRow);
 
-			gridRow.__index = selData.__index;
-			gridRow.__origin_index__ = selData.__origin_index__;
-			gridRow.__modified__ = selData.__modified__;
-			gridRow.__selected__ = selData.__selected__;
+			nextData.coCd        = currRow.coCd;
+			nextData.ordrsNo     = currRow.ordrsNo;
+			nextData.salesCd     = currRow.salesCd;
+			nextData.oldUpperCd  = currRow.oldUpperCd;
+			nextData.oldLowerCd  = currRow.oldLowerCd;
+			nextData.dsgnNo      = currRow.dsgnNo;
+			nextData.dsgnNm      = currRow.dsgnNm;
+			nextData.partNo      = currRow.partNo;
+			nextData.unitNo      = currRow.unitNo;
+			nextData.revNo       = currRow.revNo;
+			nextData.upperCd     = currRow.upperCd;
+			nextData.lowerCd     = currRow.lowerCd;
+			nextData.upperNm     = currRow.upperNm;
+			nextData.lowerNm     = currRow.lowerNm;
+			nextData.treeUpperCd = currRow.treeUpperCd;
+			nextData.treeLowerCd = currRow.treeLowerCd;
+			nextData.matrYn      = "자재";
+			nextData.gubun       = "M";
+			nextData.ordrgDiv20  = currRow.ordrgDiv20;
+			nextData.ordrgDiv10  = currRow.ordrgDiv10;
+			nextData.nextPrcsnNm = currRow.nextPrcsnNm;
+			nextData.dlvplcNm    = currRow.dlvplcNm;
+			nextData.bomQty      = currRow.bomQty;
+			nextData.posQty      = currRow.posQty;
+			nextData.pchsClntNm  = currRow.pchsClntNm;
+			nextData.mngNm       = currRow.mngNm;
+			nextData.matrSeq     = currRow.matrSeq;
+			nextData.balCnt      = currRow.balCnt;
+			nextData.text        = !isEmpty(nextData.matrCd) ? (nextData.matrCd + "(" + (nextData.matrNm || "") + ")") : (nextData.matrNm || "");
+			nextData.dtaChk      = (currRow.dtaChk == "I") ? "I" : "U";
 
-			gridRow.text = gridRow.matrNm;
-
-			if(selData.dtaChk == "I"||selData.dtaChk == "D") {
-				gridRow.dtaChk = selData.dtaChk;
-			}else{
-				gridRow.dtaChk = "U";
-			}
-
-			$.each($.extend({}, gridRow), function (key, value) {
-				matrGridView.target.setValue(rowIndex, key, value);
+			$.each(nextData, function (key, value) {
+				if (key.indexOf("__") === 0 || typeof value === "function" || typeof value === "object") return;
+				matrGridView.target.setValue(actualIdx, key, value);
+			});
+			matrGridView.target.repaint();
+			updateActionBtnState();
+			// B안: 그리드 자재교체 명시적 액션 즉시 저장
+			saveBomMatr({
+				silentNoChanges: true,
+				onFail: function () {
+					reloadCurrentBomGrid();
+				}
 			});
 		});
 	}
@@ -796,6 +1206,43 @@
 		    $("#gridFrame").width(chgWidth);
 		});
 
+		$(window).off('resize.sm0101p06').on('resize.sm0101p06', function() {
+			clearTimeout(sm01p06ResizeTimer);
+			sm01p06ResizeTimer = setTimeout(function() {
+				if ($('#MatrBomTree').length) {
+					resizeBomLayout();
+				} else {
+					$(window).off('resize.sm0101p06');
+				}
+			}, 150);
+		});
+
+		$(window).off('keydown.sm0101p06Save').on('keydown.sm0101p06Save', function(e) {
+			if (!$('#MatrBomTree').length) {
+				$(window).off('keydown.sm0101p06Save');
+				return;
+			}
+			if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S' || e.keyCode === 83)) {
+				if ($('#actionBtn').length > 0 && $('#actionBtn').is(':visible')) {
+					e.preventDefault();
+					saveBomMatr();
+				}
+			}
+		});
+
+		$(document).off('context_show.vakata.sm0101p06').on('context_show.vakata.sm0101p06', function(e, data) {
+			if (!$('#MatrBomTree').length) {
+				$(document).off('context_show.vakata.sm0101p06');
+				return;
+			}
+			var $ctx = (data && data.element) ? $(data.element) : $('.vakata-context:visible').last();
+			setTimeout(function() {
+				clampPopupMenuToViewport($ctx);
+			}, 0);
+		});
+
+		updateActionBtnState();
+
 		var param_fileTrgtKey = modalStack.last().paramObj.fileTrgtKey;
 		$("#fileTrgtKey").val(param_fileTrgtKey);
 		//---------------------------------------------------------------
@@ -841,6 +1288,32 @@
   					// console.log("$node:", $node);
 //   					var tree = $("#MatrBomTree").jstree(true);
   					return {
+	  					"similarBom" : {
+	  		        		"separator_before" : false,
+	  						"separator_after" : true,
+	  						"icon": "glyphicon glyphicon-search",
+	  						"label" : "유사BOM검색",
+	  						"_disabled": !$node || $node.parent == "#" || !isSimilarBomEligibleNode($node.original),
+	  						"action" : function(obj){
+	  							var orig = $node.original;
+	  							if (!isSimilarBomEligibleNode(orig)) {
+	  								alert("노드명 또는 도번이 000~999 형식(예: 001, 001R1)인 경우에만 유사BOM검색을 사용할 수 있습니다.");
+	  								return false;
+	  							}
+	  							if (secondModal && secondModal.activeModal) {
+	  								modalStack.close();
+	  								setTimeout(function() {
+	  									matrGridView.setData(orig.lowerCd, orig.upperCd, function() {
+	  										openSimilarBomModal();
+	  									});
+	  								}, 300);
+	  							} else {
+	  								matrGridView.setData(orig.lowerCd, orig.upperCd, function() {
+	  									openSimilarBomModal();
+	  								});
+	  							}
+	  						}
+	  					},
 	  					"create" : {
 	  		        		"separator_before" : false,
 	  						"separator_after" : true,
@@ -908,31 +1381,75 @@
 			}
 		}).on("refresh.jstree", function() {
 			// 리프레시 완료 시
-			if (treeChkRefresh) {
-				$('#MatrBomTree').jstree(true).deselect_all();
-		 		$('#MatrBomTree').jstree(true).select_node(treeChkRefresh);
-// 				$('#MatrBomTree').jstree(true).open_all(treeChkRefresh);
-				$('#MatrBomTree').jstree("open_node", treeChkRefresh);
-		 		treeChkRefresh = '';
-				return false;
-			} else {
-				var selectedId = $('#MatrBomTree').jstree(true).get_selected()[0];
-				$('#MatrBomTree').jstree(true).deselect_all();
-				$('#MatrBomTree').jstree(true).select_node(selectedId);
+			suppressTreeSelectGuard = true;
+			try {
+				if (treeChkRefresh) {
+					$('#MatrBomTree').jstree(true).deselect_all();
+			 		$('#MatrBomTree').jstree(true).select_node(treeChkRefresh);
+// 					$('#MatrBomTree').jstree(true).open_all(treeChkRefresh);
+					$('#MatrBomTree').jstree("open_node", treeChkRefresh);
+			 		treeChkRefresh = '';
+					return false;
+				} else {
+					var selectedId = $('#MatrBomTree').jstree(true).get_selected()[0];
+					$('#MatrBomTree').jstree(true).deselect_all();
+					$('#MatrBomTree').jstree(true).select_node(selectedId);
+				}
+			} finally {
+				suppressTreeSelectGuard = false;
 			}
 		}).on("select_node.jstree", function(e, data) {
+			var nextNode = data.node;
+			var nextOrig = nextNode.original;
+
+			// 미저장 변경 내역이 있는 상태에서 다른 설계BOM 노드로 선택 변경 시 저장 여부 확인
+			if (!suppressTreeSelectGuard
+				&& nextOrig.matGubun != "자재"
+				&& !isEmpty(currentTreeNodeId)
+				&& nextNode.id !== currentTreeNodeId
+				&& hasBomMatrChanges()) {
+				var prevNodeId = currentTreeNodeId;
+				confirmUnsavedBeforeMove(
+					function () {
+						// 저장 성공 후 선택한 노드로 이동
+						matrGridView.initView();
+						treeChkRefresh = nextNode.id;
+						dataRefreshMatrBomTree();
+					},
+					function () {
+						// 저장하지 않고 선택한 노드로 이동
+						if (nextOrig.type != "leaf" && nextNode.parent != "#") {
+							if (nextNode.state.opened) {
+								$('#MatrBomTree').jstree(true).close_node(nextNode.id);
+							} else {
+								$('#MatrBomTree').jstree(true).open_node(nextNode.id);
+							}
+						}
+						bomData = nextOrig;
+						currentTreeNodeId = nextNode.id;
+						matrGridView.setData(nextOrig.lowerCd, nextOrig.upperCd);
+					},
+					function () {
+						// 취소 또는 저장 실패 시 기존 트리 선택 원복 (우측 그리드 작업 유지)
+						revertTreeSelection(prevNodeId);
+					}
+				);
+				return;
+			}
+
 			// 노드 선택 시 발생 이벤트
-			if(data.node.original.type != "leaf" && data.node.parent != "#"){
-				if (data.node.state.opened) {
-					$('#MatrBomTree').jstree(true).close_node(data.node.id);
+			if(nextOrig.type != "leaf" && nextNode.parent != "#"){
+				if (nextNode.state.opened) {
+					$('#MatrBomTree').jstree(true).close_node(nextNode.id);
 				} else {
-					$('#MatrBomTree').jstree(true).open_node(data.node.id);
+					$('#MatrBomTree').jstree(true).open_node(nextNode.id);
 				}
 			}
 			// BOM정보 set
-			bomData = data.node.original;
+			bomData = nextOrig;
 			if (bomData.matGubun != "자재") {
-				matrGridView.setData(data.node.original.lowerCd, data.node.original.upperCd);
+				currentTreeNodeId = nextNode.id;
+				matrGridView.setData(nextOrig.lowerCd, nextOrig.upperCd);
 			};
         }).on('open_node.jstree', function(e, data) {
 			// 노드 열릴 때
@@ -1147,12 +1664,14 @@
 	    					modalStack.close();
 	    					var _bomData = bomData;
 	    					setTimeout(function() {
-	    						matrGridView.setData(_bomData.lowerCd, _bomData.upperCd);
-	    						openMatListSearchMulti();
+	    						matrGridView.setData(_bomData.lowerCd, _bomData.upperCd, function() {
+	    							openMatListSearchMulti('TREE');
+	    						});
 	    					}, 300);
 	    				} else {
-	    					matrGridView.setData(bomData.lowerCd, bomData.upperCd);
-	    					openMatListSearchMulti();
+	    					matrGridView.setData(bomData.lowerCd, bomData.upperCd, function() {
+	    						openMatListSearchMulti('TREE');
+	    					});
 	    				}
 	    			};
         	    }
@@ -1478,42 +1997,158 @@
 		return MatrBomTree;
 	}
 
-	// 등록
-	function insertBomMatr() {
-		if (inputValidation($('.popup_area [required]'))) {
-			var formData = makeFormData();
-			setFormLock(".popup_area");
-			filePostAjax("/user/sm/sm01/insertBom", formData, function(data) {
-				if (data.resultCode == 200) {
-					//grid 초기화
-					matrGridView.initView();
-					dataRefreshMatrBomTree(); //왼쪽 트리 그리기
-					// modalStack.close();
-				} else {
-					alert(data.resultMessage);
+	// 변경 내역 존재 여부 확인 (자재 I/U/D 또는 첨부파일 변경)
+	function hasBomMatrChanges() {
+		var list = (matrGridView && matrGridView.target && matrGridView.target.list) ? matrGridView.target.list : [];
+		for (var i = 0; i < list.length; i++) {
+			var r = list[i];
+			if (r && r.matrYn === "자재" && (r.dtaChk === "I" || r.dtaChk === "U" || r.dtaChk === "D")) {
+				return true;
+			}
+		}
+		var tempArr = treeModule.getFileArr() || [];
+		for (var j = 0; j < tempArr.length; j++) {
+			if (tempArr[j] && tempArr[j].fileKey == 0) return true;
+		}
+		var delFiles = treeModule.getDeleteFileArr() || [];
+		if (delFiles.length > 0) return true;
+		return false;
+	}
+
+	// 좌측 트리 선택 원복 (이벤트 미발생)
+	function revertTreeSelection(nodeId) {
+		var tree = $('#MatrBomTree').jstree(true);
+		if (!tree || !nodeId) return;
+		suppressTreeSelectGuard = true;
+		try {
+			tree.deselect_all(true);
+			tree.select_node(nodeId, true);
+		} finally {
+			suppressTreeSelectGuard = false;
+		}
+	}
+
+	// 미저장 변경 존재 시 이동/닫기 전 저장 여부 확인 공통 함수
+	function confirmUnsavedBeforeMove(onAfterSave, onDiscardAndMove, onStay) {
+		if (!hasBomMatrChanges()) {
+			if (typeof onDiscardAndMove === "function") onDiscardAndMove();
+			return;
+		}
+		if (confirm("저장되지 않은 변경 내역이 있습니다.\n저장 후 이동하시겠습니까?\n\n[확인] 저장 후 이동\n[취소] 저장하지 않고 이동 여부 확인")) {
+			saveBomMatr({
+				onSuccess: function () {
+					if (typeof onAfterSave === "function") onAfterSave();
+				},
+				onFail: function () {
+					if (typeof onStay === "function") onStay();
 				}
 			});
+		} else if (confirm("변경 내역을 저장하지 않고 이동하시겠습니까?\n\n[확인] 변경 취소 후 이동\n[취소] 현재 작업 유지")) {
+			if (typeof onDiscardAndMove === "function") onDiscardAndMove();
+		} else {
+			if (typeof onStay === "function") onStay();
 		}
+	}
+
+	// 팝업 닫기 (미저장 내역 존재 시 저장 여부 확인)
+	function closeBomModal() {
+		var doClose = function () {
+			if (secondModal && secondModal.activeModal) {
+				modalStack.close();
+			}
+			modalStack.last().callback();
+			modalStack.close();
+		};
+		if (!hasBomMatrChanges()) {
+			doClose();
+			return;
+		}
+		if (confirm("저장되지 않은 변경 내역이 있습니다.\n저장 후 창을 닫으시겠습니까?\n\n[확인] 저장 후 닫기\n[취소] 저장하지 않고 닫기 여부 확인")) {
+			saveBomMatr({
+				onSuccess: function () {
+					doClose();
+				}
+			});
+		} else if (confirm("변경 내역을 저장하지 않고 창을 닫으시겠습니까?")) {
+			doClose();
+		}
+	}
+
+	// 변경 내역 유무에 따라 수정/등록 버튼 색상 상태 갱신
+	function updateActionBtnState() {
+		var $btn = $('#actionBtn');
+		if (!$btn.length) return;
+		if (hasBomMatrChanges()) {
+			$btn.removeClass('btn-no-changes');
+		} else {
+			$btn.addClass('btn-no-changes');
+		}
+	}
+
+	// 저장 실패 시 현재 우측 그리드를 DB 최신 상태로 원복
+	function reloadCurrentBomGrid() {
+		if (!isEmpty(select_lowerCd)) {
+			matrGridView.setData(select_lowerCd, select_upperCd);
+		} else {
+			updateActionBtnState();
+		}
+	}
+
+	// 공통 저장 처리 (등록/수정 통합 + 후속 콜백 지원)
+	function saveBomMatr(options) {
+		var opts = options || {};
+		if (isBomSaving) return false;
+		if (!inputValidation($('.popup_area [required]'))) {
+			if (typeof opts.onFail === "function") opts.onFail();
+			return false;
+		}
+		if (!hasBomMatrChanges()) {
+			updateActionBtnState();
+			if (!opts.silentNoChanges) {
+				alert("저장할 변경 내역이 없습니다.");
+			}
+			if (typeof opts.onSuccess === "function") opts.onSuccess();
+			return true;
+		}
+		var url = (actionType == "C") ? "/user/sm/sm01/insertBom" : "/user/sm/sm01/updateBom";
+		var formData = makeFormData();
+		isBomSaving = true;
+		filePostAjax(url, formData, function(data) {
+			isBomSaving = false;
+			if (data.resultCode == 200) {
+				if (typeof opts.onSuccess === "function") {
+					opts.onSuccess(data);
+				} else {
+					//grid 초기화
+					matrGridView.initView();
+					if (!isEmpty(select_lowerCd)) {
+						treeChkRefresh = select_lowerCd;
+					}
+					dataRefreshMatrBomTree(); //왼쪽 트리 그리기
+				}
+				updateActionBtnState();
+			} else if (data.resultCode == 900) { // 백엔드 Final Pre-Check 또는 DB 트리거 예외 처리
+				var msg900 = (!isEmpty(data.resultMessage) && (data.resultMessage.indexOf("발주자료가 존재") === 0 || data.resultMessage.indexOf("사용불가") === 0))
+					? data.resultMessage
+					: "발주자료가 존재합니다. 구매BOM 수정 및 삭제가 불가능합니다.";
+				alert(msg900);
+				if (typeof opts.onFail === "function") opts.onFail(data);
+			} else {
+				alert(data.resultMessage);
+				if (typeof opts.onFail === "function") opts.onFail(data);
+			}
+		});
+		return true;
+	}
+
+	// 등록
+	function insertBomMatr() {
+		saveBomMatr();
 	}
 
 	// 수정
 	function updateBomMatr() {
-		if (inputValidation($('.popup_area [required]'))) {						// 필수 필드의 유효성 검사
-			var formData = makeFormData();										// 요청이 통과하면 formData를 생성
-			// setFormLock(".popup_area");
-	      	filePostAjax("/user/sm/sm01/updateBom", formData,function(data) {
-				if (data.resultCode == 200) {
-					//grid 초기화
-					matrGridView.initView();
-					dataRefreshMatrBomTree(); //왼쪽 트리 그리기
-					// modalStack.close();
-				} else if (data.resultCode == 900) {	// 트리거에서 처리한 에러 메세지 대신 해당 resultCode가 900으로 온 건은 아래 메세지로 처리
-					alert("발주자료가 존재합니다. 구매BOM 수정 및 삭제가 불가능합니다.")
-				} else {
-					alert(data.resultMessage);
-				}
-			});
-		}
+		saveBomMatr();
 	}
 
 	//----------------------------------------------//
@@ -1554,23 +2189,29 @@
 		//--첨부화일 처리를 위한 부분 끝
 		//---------------------------------------------------------------
 
-		//현재 자재정보 그리드정보를 matrArr에  update 한다
-		var matrGridList = matrGridView.target.list;
+		// 현재 자재정보 그리드에서 변경된 자재 행(I/U/D)만 정제하여 전송
+		var matrGridList = matrGridView.target.list || [];
 		var matrArrList = [];
 
-		if(matrGridList.length > 0){
+		if (matrGridList.length > 0) {
 			$.each(matrGridList, function (idx, elem) {
-				matrArrList.push(elem);
+				if (!elem || elem.matrYn !== "자재") return;
+				var chk = isEmpty(elem.dtaChk) ? "" : elem.dtaChk;
+				if (chk !== "I" && chk !== "U" && chk !== "D") return;
+
+				var cleanRow = {};
+				$.each(elem, function (k, v) {
+					if (k.indexOf("__") === 0 || k.indexOf("_prev") === 0) return;
+					if (v === undefined || v === null || typeof v === "function" || typeof v === "object") return;
+					cleanRow[k] = String(v);
+				});
+				cleanRow.dtaChk = chk;
+				matrArrList.push(cleanRow);
 			});
 		}
 
- 		$.each(matrArrList,function(idx, obj) {
- 			if(isEmpty(obj.dtaChk)){
- 				obj.dtaChk = "";
- 			}
- 		});
-
 		formData.append("matrArr", JSON.stringify(matrArrList));
+		formData.append("bomArr", JSON.stringify([]));
 		//세부 아이템 자료 끝
 		return formData;
 	}
@@ -1580,30 +2221,91 @@
 	}
 
 
-	//자재품번 검색 (왼쪽 BOM그리드의 선택된 ROW를 기준으로 자재 검색 실행하기)
-	//Default작업 type은 "BOM"으로 왼쪽 BOM 그리드의 선택 ROW를 기준으로 검색처리함.
-	//    작업 Type이 "MATR"은 오른쪽 자재 그리드의 최상단을 기준으로 검색함. -->(진입시점은 화면에서 엔터키를 누를때 진입함)
-	function openMatListSearchMulti(_type = 'BOM') {
-		var bomData = matrGridView.target.list[0];
-		var matrLength = matrGridView.target.list.length;
+	// 유사BOM검색 대상 노드 여부 검증 (노드명 또는 도번 끝자리가 000~999 + 선택적 추가기호 예: 001, 001R1, 005AR1)
+	function isSimilarBomEligibleNode(nodeObj) {
+		if (!nodeObj) return false;
+		if (nodeObj.matGubun === "자재" || nodeObj.matrYn === "자재") return false;
+		if (nodeObj.upperCd === "top" || nodeObj.lowerNm === $('#salesCd').val()) return false;
 
-		//설비에 자재를 바로 등록금지 2025.02.06 남장섭
-		//lowerNm이 salesCd와 같으면 자재코드는 등록할 수 없습니다.
-		if (bomData.lowerNm == $('#salesCd').val() ) {
-			alert ("Main 설비에는 자재등록 불가능합니다.\nAssy 또는 Sub-Assy에 등록 하세요!");
+		var pat = /^\d{3}(?!\d)/;
+
+		var lowerNm = $.trim(String(nodeObj.lowerNm || ""));
+		if (lowerNm && pat.test(lowerNm)) {
+			return true;
+		}
+
+		var dsgnNo = $.trim(String(nodeObj.dsgnNo || ""));
+		if (dsgnNo) {
+			var parts = dsgnNo.split("-");
+			var lastSeg = $.trim(parts[parts.length - 1] || "");
+			if (pat.test(lastSeg)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// 유사BOM검색 (선택된 설계BOM Row의 품명, 소재/Maker, 형번/규격, 크기 기준 기존 구매BOM 조회 후 자식노드 자동 추가)
+	function openSimilarBomModal() {
+		var targetBomRow = getTargetDesignBomRow();
+		if (!targetBomRow) return false;
+
+		if (!isSimilarBomEligibleNode(targetBomRow)) {
+			alert("노드명 또는 도번이 000~999 형식(예: 001, 001R1)인 경우에만 유사BOM검색을 사용할 수 있습니다.");
 			return false;
 		}
 
-		let tempSearchValue ="";
-		if (bomData) {
-			if (bomData.matrMno) { tempSearchValue = bomData.matrMno == "-" ? "" : bomData.matrMno; }  //형번 "BYGS10100-45H"
-			else if (bomData.matrMat) {tempSearchValue = (tempSearchValue != "") ? tempSearchValue : (bomData.matrMat == "-") ? "" : bomData.matrMat;}  //소재 "SMC/부경금속"
-			else if (bomData.matrSpec) {tempSearchValue = (tempSearchValue != "") ? tempSearchValue : (bomData.matrSpec == "-") ? "" : bomData.matrSpec;}  //규격
-			else if (bomData.matrNm) {tempSearchValue = (tempSearchValue != "") ? tempSearchValue : (bomData.matrNm == "-") ? "" : bomData.matrNm;}  //자재명 "손잡이"
-		}
+		var treeInst = $('#MatrBomTree').jstree(true);
+		var treeNode = treeInst ? treeInst.get_node(targetBomRow.lowerCd) : null;
+		var origNode = (treeNode && treeNode.original) ? treeNode.original : {};
 
-		//구매품이 아니면 검색 내용 clear 처리함 남장섭 240328
-		//if (bomData.lowerNm.slice(0,1) != "5") tempSearchValue ="";
+		var initMatrNm   = !isEmpty(targetBomRow.matrNm)   ? targetBomRow.matrNm   : (origNode.matrNm || "");
+		var initMatrMat  = !isEmpty(targetBomRow.matrMat)  ? targetBomRow.matrMat  : (origNode.matrMat || origNode.matrMakrNm || "");
+		var initMatrSpec = !isEmpty(targetBomRow.matrSpec) ? targetBomRow.matrSpec : (!isEmpty(targetBomRow.matrMno) ? targetBomRow.matrMno : (origNode.matrMno || origNode.matrSpec || ""));
+		var initMatrSize = !isEmpty(targetBomRow.matrSize) ? targetBomRow.matrSize : "";
+		if (initMatrNm === "-") initMatrNm = "";
+		if (initMatrMat === "-") initMatrMat = "";
+		if (initMatrSpec === "-") initMatrSpec = "";
+		if (initMatrSize === "-") initMatrSize = "";
+
+		var paramObj = {
+			"coCd"          : $('#coCd').val(),
+			"salesCd"       : $('#salesCd').val(),
+			"lowerCd"       : targetBomRow.lowerCd,
+			"matrNm"        : initMatrNm,
+			"matrMat"       : initMatrMat,
+			"matrSpec"      : initMatrSpec,
+			"matrSize"      : initMatrSize,
+			"targetBomInfo" : (targetBomRow.text || targetBomRow.lowerNm || "") + (targetBomRow.dsgnNo ? " [" + targetBomRow.dsgnNo + "]" : "")
+		};
+
+		var modalH = Math.min(780, Math.max(640, window.innerHeight - 40));
+		openSecondModal("/static/html/user/sm/sm01/SM0101P07.html", 1350, modalH, "유사 구매BOM 검색", paramObj, function (dataList) {
+			appendMatrChildRows(targetBomRow, dataList, {preserveSimilarDefaults: true});
+		});
+	}
+
+	//자재품번 검색 (우측 그리드의 선택된 설계BOM ROW를 기준으로 자재 검색 실행하기, 다단계 하위 등록 지원)
+	function openMatListSearchMulti(_type = 'BOM') {
+		var targetBomRow = getTargetDesignBomRow();
+		if (!targetBomRow) return false;
+
+		var treeInst = $('#MatrBomTree').jstree(true);
+		var treeNode = treeInst ? treeInst.get_node(targetBomRow.lowerCd) : null;
+		var origNode = (treeNode && treeNode.original) ? treeNode.original : {};
+
+		let tempSearchValue = "";
+		var refMno  = !isEmpty(targetBomRow.matrMno)  ? targetBomRow.matrMno  : (origNode.matrMno || "");
+		var refMat  = !isEmpty(targetBomRow.matrMat)  ? targetBomRow.matrMat  : (origNode.matrMat || origNode.matrMakrNm || "");
+		var refSpec = !isEmpty(targetBomRow.matrSpec) ? targetBomRow.matrSpec : (origNode.matrSpec || "");
+		var refNm   = !isEmpty(targetBomRow.matrNm)   ? targetBomRow.matrNm   : (origNode.matrNm || "");
+
+		if (refMno && refMno !== "-") { tempSearchValue = refMno; }
+		else if (refMat && refMat !== "-") { tempSearchValue = refMat; }
+		else if (refSpec && refSpec !== "-") { tempSearchValue = refSpec; }
+		else if (refNm && refNm !== "-") { tempSearchValue = refNm; }
+
 		//자재 검색시 필드내용 전체 선택으로 변경 처리함
 		var paramObj = {
 			"coCd" : $('#coCd').val(),
@@ -1611,98 +2313,85 @@
 		}
 		//width: 1200px; height: 653px; left: 471px; top: 254.5px;"
 		openSecondModal("/static/html/cmn/modal/matListSearchMulti.html", 1350, 600, "자재 검색", paramObj, function (dataList) {
-			let matrLength = matrGridView.target.list.length;
-	        $.each($.extend({}, dataList), function (idx, elem) {
-	        	var row_index = Number(idx);
-				var newRow = elem;
-
-				var vmatr_bomQty = null;
-				if($('#matr_bomQty').val() == '') {
-					vmatr_bomQty = bomData.bomQty;
-				} else {
-					vmatr_bomQty = $('#matr_bomQty').val();
-				}
-
-				var vmatr_posQty = null;
-				if($('#matr_posQty').val() == '') {
-					vmatr_posQty = bomData.bomQty;
-				} else {
-					vmatr_posQty = $('#matr_posQty').val();
-				}
-
-				newRow.dtaChk = "I";
-				newRow.matrYn = "자재";
-				newRow.coCd = bomData.coCd;
-				newRow.ordrsNo = bomData.ordrsNo;
-				newRow.salesCd = bomData.salesCd;
-				newRow.dsgnNo = bomData.dsgnNo;
-				newRow.partNo = bomData.partNo;
-				newRow.unitNo = bomData.unitNo;
-				newRow.revNo  = bomData.revNo;
-				newRow.dsgnNm = bomData.dsgnNm;
-				newRow.text = newRow.matrNm;
-
-				// newRow.upperCd = bomData.upperCd;
-				// newRow.lowerCd = bomData.lowerCd;
-				newRow.upperCd = bomData.lowerCd;
-				newRow.lowerCd = '.';
-				newRow.ordrgDiv10 = $('#matr_ordrgDiv10').val();
-				newRow.ordrgDiv20 = $('#matr_ordrgDiv20').val();
-
-				//1. 자재마스터에 등록된 관리담당자명을 발주담당자명에 저장
-				if (newRow.matrMngIdNm != undefined || newRow.matrMngIdNm != "") {
-					newRow.mngNm = newRow.matrMngIdNm;
-				}
-				//제조사가 SMC인경우 발주담당자는 성진주과장이면 구매업체는 대영유공압
-				if (newRow.matrMat) {
-					if (newRow.matrMat.indexOf('SMC') !== -1) {
-						newRow.mngNm = "김민규";
-						newRow.pchsClntNm = "대영유공압";
-					}
-				}
-				//발주담당자, 구매업체, 배송업체가 비어 있으면 대표입력내용으로 교체
-				if (newRow.pchsClntNm==undefined || newRow.pchsClntNm=="") newRow.pchsClntNm = $('#pchsClntNm_S').val();
-				if (newRow.mngNm==undefined || newRow.mngNm=="") newRow.mngNm = $('#mngNm_S').val();
-				if (newRow.dlvplcNm==undefined || newRow.dlvplcNm=="") newRow.dlvplcNm = $('#matr_dlvplcNm').val();
-				if (newRow.pchsClntNm==undefined || newRow.pchsClntNm=="") newRow.pchsClntNm = newRow.pchsClntNm1;
-				// newRow.bomQty = $('#matr_bomQty').val();
-				// newRow.posQty = $('#matr_posQty').val();
-				newRow.bomQty = vmatr_bomQty;
-				newRow.posQty = vmatr_posQty;
-				newRow.matrSeq = matrLength+(row_index+1);
-				matrGridView.target.addRow($.extend({}, newRow), "last", {focus: "END"});
-	        });
+			appendMatrChildRows(targetBomRow, dataList, {preserveSimilarDefaults: false});
 		});
 		var modalElement = $('.ax5modal').last(); // 마지막 모달페이지
         modalElement.addClass('ax5modal-custom');
         modalElement.css({ 'top': '255px',  'left': '480px' });
 	}
 
-	//자재삭제
+	//자재삭제 (B안: confirm 확인 후 즉시 DB 삭제 반영)
 	this.delRowMatr = function() {
 		if(selectGridValidationM(matrGridView.target)) return;
 
 		var selDataList = matrGridView.target.getList("selected");
+		var newTargets = [];
+		var dbTargets = [];
+		var skippedDesignCnt = 0;
+		var skippedOrderedCds = [];
 
-		//ax5Grid.deleteRow("selected"); 사용시 삭제이력 ax5Grid.getList("deleted");
-		for(var i=selDataList.length-1; i >= 0; i--) {
+		for(var i = selDataList.length - 1; i >= 0; i--) {
 			var selData = selDataList[i];
-			var matrDtaChk = selData.dtaChk;
-			if(selData.matrCd == undefined || selData.matrCd == ''){
-				//설계BOM에서 넘어온경우에는 삭제 안됨
-				// matrGridView.target.setValue(selData.__origin_index__, "dtaChk", "");
-			} else {
-				if(matrDtaChk == "I") {
-					matrGridView.target.removeRow(selData.__index);
-				} else {
-					if(matrDtaChk == "D") {
-						matrGridView.target.setValue(selData.__origin_index__, "dtaChk", "");
-					}else{
-						matrGridView.target.setValue(selData.__origin_index__, "dtaChk", "D");
-					}
-				}
-				//자재인경우만 처리
+			if(!selData || selData.matrYn !== "자재" || isEmpty(selData.matrCd)) {
+				skippedDesignCnt++;
+				continue;
 			}
+			var actualIdx = findMatrGridIndex(selData);
+			if (actualIdx < 0) continue;
+
+			var currRow = matrGridView.target.list[actualIdx];
+			if (currRow.dtaChk == "I") {
+				newTargets.push(selData);
+			} else {
+				if (pasFloatChk(currRow.balCnt) > 0) {
+					skippedOrderedCds.push(currRow.matrCd || currRow.matrNm || "");
+					continue;
+				}
+				dbTargets.push(selData);
+			}
+		}
+
+		if (skippedOrderedCds.length > 0) {
+			alert("발주자료가 존재하는 자재(" + skippedOrderedCds.join(", ") + ")는 삭제할 수 없습니다.");
+			if (newTargets.length === 0 && dbTargets.length === 0) return;
+		}
+		var totalDelCnt = newTargets.length + dbTargets.length;
+		if (totalDelCnt === 0) {
+			if (skippedDesignCnt > 0) {
+				alert("설계BOM 행은 삭제할 수 없습니다. 등록된 자재 행을 선택해 주세요.");
+			}
+			return;
+		}
+
+		if (!confirm("선택한 자재 " + totalDelCnt + "건을 즉시 삭제하시겠습니까?")) {
+			return;
+		}
+
+		// 미저장 신규 행은 즉시 제거
+		for (var n = 0; n < newTargets.length; n++) {
+			var nIdx = findMatrGridIndex(newTargets[n]);
+			if (nIdx >= 0) {
+				matrGridView.target.removeRow(nIdx);
+			}
+		}
+
+		// 기존 DB 저장 행은 삭제 마킹 후 즉시 DB 반영
+		if (dbTargets.length > 0) {
+			for (var d = 0; d < dbTargets.length; d++) {
+				var dIdx = findMatrGridIndex(dbTargets[d]);
+				if (dIdx >= 0) {
+					matrGridView.target.setValue(dIdx, "dtaChk", "D");
+				}
+			}
+			updateActionBtnState();
+			saveBomMatr({
+				silentNoChanges: true,
+				onFail: function () {
+					reloadCurrentBomGrid();
+				}
+			});
+		} else {
+			updateActionBtnState();
 		}
 	}
 
@@ -1710,21 +2399,71 @@
 	function updateBomMtrlSecondModal() {
 		if(selectGridValidation(matrGridView.target)) return;
 		var selData = matrGridView.target.getList("selected")[0];
-		if(selData.matrCd == undefined || selData.matrCd === '') return;
-		if(selData.dtaChk == "D" || selData.dtaChk == "I") return;
+		if(!selData || selData.matrYn !== "자재" || isEmpty(selData.matrCd)) {
+			alert("수정할 자재 행을 선택해 주세요.");
+			return;
+		}
+		if(selData.dtaChk == "D") {
+			alert("삭제 예정인 자재는 수정할 수 없습니다.");
+			return;
+		}
+		if(selData.dtaChk == "I") {
+			alert("신규 추가된 자재는 그리드에서 직접 수정하거나 저장 후 자재수정을 이용해 주세요.");
+			return;
+		}
+		if(pasFloatChk(selData.balCnt) > 0) {
+			alert("발주자료가 존재하는 자재는 수정할 수 없습니다.");
+			return;
+		}
 
-		var paramObj = selData;
-        var fileTrgtKey = selData.fileTrgtKey;
+		var capturedRow = $.extend({}, selData);
+		var paramObj = $.extend({}, selData);
         paramObj.actionType = "U";
         paramObj.sendLowData = JSON.stringify(selData);
         openSecondModal("/static/html/user/sm/sm01/SM0101P02.html", 1300, 550, "", paramObj, function(data) {
-        	//matrGridView.target.updateRow($.extend({}, matrGridView.target.list[selData.__index], data), selData.__index);
-        	$.each($.extend({}, data), function (key, value) {
-        		matrGridView.target.setValue(selData.__origin_index__, key, value);
+        	if (!data) return;
+        	var actualIdx = findMatrGridIndex(capturedRow);
+        	if (actualIdx < 0) return;
+
+        	var protectedKeys = {
+        		coCd: true, ordrsNo: true, salesCd: true, upperCd: true, lowerCd: true,
+        		oldUpperCd: true, oldLowerCd: true, treeUpperCd: true, treeLowerCd: true,
+        		matrSeq: true, matrYn: true, gubun: true, pgmId: true, userId: true,
+        		dtaChk: true, balCnt: true
+        	};
+        	var numericKeys = {
+        		bomQty: true, posQty: true, matrWt: true, dlvrRqmDay: true,
+        		minOrdrgQty: true, matrSaftQty: true, dsgn2dMd: true, avrg2dMd: true,
+        		dsgn3dMd: true, avrg3dMd: true, prdctnRqmMd: true, prdctnAvrgMd: true,
+        		matrUpr: true, matrAvrgUpr: true
+        	};
+
+        	$.each(data, function (key, value) {
+        		if (protectedKeys[key] || key.indexOf("__") === 0) return;
+        		var nextVal = value;
+        		if (numericKeys[key] && !isEmpty(nextVal)) {
+        			nextVal = String(nextVal).replace(/,/g, "");
+        		}
+        		matrGridView.target.setValue(actualIdx, key, nextVal);
         	});
-        	//if(isEmpty(selData.dtaChk)) {
-	        //	matrGridView.target.setValue(selData.__index, "dtaChk", "U");
-        	//}
+
+        	// 품명 변경 시 트리 표기(text) 동기화
+        	if (!isEmpty(data.matrNm)) {
+        		matrGridView.target.setValue(actualIdx, "text", capturedRow.matrCd + "(" + data.matrNm + ")");
+        	}
+        	// SM0101P02에서 후행업체(nextPrcsnNm) 변경 시 updateBomMatr의 pchsClntNm과 동기화
+        	if (!isEmpty(data.nextPrcsnNm) && data.nextPrcsnNm !== capturedRow.nextPrcsnNm) {
+        		matrGridView.target.setValue(actualIdx, "pchsClntNm", data.nextPrcsnNm);
+        	}
+        	matrGridView.target.repaint();
+        	updateActionBtnState();
+        	// B안: 자재수정 팝업 적용 시 즉시 DB 저장
+        	saveBomMatr({
+        		silentNoChanges: true,
+        		onFail: function () {
+        			reloadCurrentBomGrid();
+        		}
+        	});
 		});
 	}
 
@@ -1802,7 +2541,7 @@
 						totalElements: currList.length
 					}
 				});
-				gridHeightResize(matrGridView, 205);
+				resizeBomLayout();
 			} else if (select_lowerCd) {
 				matrGridView.setData(select_lowerCd, select_upperCd);
 			}

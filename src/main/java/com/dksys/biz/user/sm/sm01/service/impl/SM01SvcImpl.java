@@ -104,6 +104,9 @@ public class SM01SvcImpl implements SM01Svc {
 	    	/* "dtaChk" 값을 확인하여
 	    	 * "I"인 경우 sm01Mapper.insertBomMatr(dtl)을 호출하여 프로젝트 세부정보를 삽입 */
 	    	if ("I".equals(dtaChk)) {
+				if (sm01Mapper.selectUsableMatrCnt(dtl) == 0) {
+					throw new IllegalStateException("사용불가(미사용/마스터 미존재) 자재는 등록할 수 없습니다. (자재코드: " + dtl.get("matrCd") + ")");
+				}
 				int lowerCd = sm01Mapper.select_bm14_Key(paramMap);
 				dtl.put("lowerCd", Integer.toString(lowerCd));
 	    		sm01Mapper.insertBomMatr(dtl);
@@ -183,14 +186,23 @@ public class SM01SvcImpl implements SM01Svc {
 			dtl.put("pgmId", paramMap.get("pgmId"));
 			String dtaChk = dtl.get("dtaChk").toString();
 			if ("I".equals(dtaChk)) {
+				if (sm01Mapper.selectUsableMatrCnt(dtl) == 0) {
+					throw new IllegalStateException("사용불가(미사용/마스터 미존재) 자재는 등록할 수 없습니다. (자재코드: " + dtl.get("matrCd") + ")");
+				}
 				int lowerCd = sm01Mapper.select_bm14_Key(paramMap);
 				dtl.put("lowerCd", Integer.toString(lowerCd));
 				sm01Mapper.insertBomMatr(dtl);
 			} else if ("U".equals(dtaChk)) {
+				if (sm01Mapper.selectOrderedMatrCnt(dtl) > 0) {
+					throw new IllegalStateException("발주자료가 존재합니다. 구매BOM 수정 및 삭제가 불가능합니다. (자재코드: " + dtl.get("matrCd") + ")");
+				}
 				dtl.put("oldLowerCd", dtl.get("lowerCd"));
 				dtl.put("oldUpperCd", dtl.get("upperCd"));
 				sm01Mapper.updateBomMatr(dtl);
 			} else if ("D".equals(dtaChk)) {
+				if (sm01Mapper.selectOrderedMatrCnt(dtl) > 0) {
+					throw new IllegalStateException("발주자료가 존재합니다. 구매BOM 수정 및 삭제가 불가능합니다. (자재코드: " + dtl.get("matrCd") + ")");
+				}
 				sm01Mapper.deleteBomMatr(dtl);
 			}
 		}
@@ -414,6 +426,21 @@ public class SM01SvcImpl implements SM01Svc {
 			 */
 		}
 		return result;	
+	}
+
+	@Override
+	public int selectSimilarBomCount(Map<String, String> paramMap) {
+		return sm01Mapper.selectSimilarBomCount(paramMap);
+	}
+
+	@Override
+	public List<Map<String, String>> selectSimilarBomList(Map<String, String> paramMap) {
+		return sm01Mapper.selectSimilarBomList(paramMap);
+	}
+
+	@Override
+	public List<Map<String, String>> selectSimilarBomChildList(Map<String, String> paramMap) {
+		return sm01Mapper.selectSimilarBomChildList(paramMap);
 	}
 
 }

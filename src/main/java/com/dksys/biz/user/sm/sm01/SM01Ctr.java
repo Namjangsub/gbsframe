@@ -554,5 +554,24 @@ public class SM01Ctr {
     	}
     	return "jsonView";
     }
+
+    // 유사 구매BOM 조회 (상단 유사 설계BOM 마스터 목록)
+    @PostMapping("/selectSimilarBomList")
+    public String selectSimilarBomList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+    	int totalCnt = sm01Svc.selectSimilarBomCount(paramMap);
+    	PaginationInfo paginationInfo = new PaginationInfo(paramMap, totalCnt);
+    	model.addAttribute("paginationInfo", paginationInfo);
+    	List<Map<String, String>> resultList = sm01Svc.selectSimilarBomList(paramMap);
+    	model.addAttribute("resultList", resultList);
+    	return "jsonView";
+    }
+
+    // 유사 구매BOM 자식노드(구매자재) 목록 조회 (하단 상세 목록)
+    @PostMapping("/selectSimilarBomChildList")
+    public String selectSimilarBomChildList(@RequestBody Map<String, String> paramMap, ModelMap model) {
+    	List<Map<String, String>> resultList = sm01Svc.selectSimilarBomChildList(paramMap);
+    	model.addAttribute("resultList", resultList);
+    	return "jsonView";
+    }
     
 }
