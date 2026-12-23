@@ -3,6 +3,7 @@ package com.dksys.biz.user.bm.bm14.service.impl;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.HashSet;
@@ -462,12 +463,22 @@ public class BM14SvcImpl implements BM14Svc {
 			drawings.put(uploadText(row.get("dsgnNo")), row);
 			siblingCodes.put(uploadText(row.get("parentDsgnNo")) + "\t" + uploadText(row.get("lowerCd")), uploadText(row.get("dsgnNo")));
 		}
+		// 솔코 짧은 상위코드(예: 1000, 1100, 1210)를 부모 도번(예: 26073-01NVFUP-1200-1210)으로 자동 정규화
+		// (기존 전체 도번 상위코드 양식도 그대로 호환 유지)
+		Map<Integer, String> parentResolveErrors = new HashMap<>();
+		if (!applying) {
+			normalizeUploadParentCodes(rows, existing, uploadText(param.get("salesCd")), parentResolveErrors);
+		}
 		Set<String> codes = new HashSet<>();
 		Set<String> uploadedDrawings = new HashSet<>();
-		for (Map<String, String> row : rows) {
+		for (int rowIdx = 0; rowIdx < rows.size(); rowIdx++) {
+			Map<String, String> row = rows.get(rowIdx);
 			row.put("excelUseYn", "Y");
 			row.put("excelCheckResult", "검증완료");
 			try {
+			if (parentResolveErrors.containsKey(rowIdx)) {
+				throw new IllegalArgumentException(parentResolveErrors.get(rowIdx));
+			}
 			String salesCd = uploadText(row.get("salesCd"));
 			String parent = uploadText(row.get(applying ? "parentDsgnNo" : "upperCd"));
 			String lowerCd = uploadText(row.get("lowerCd"));
@@ -533,6 +544,144 @@ public class BM14SvcImpl implements BM14Svc {
 			param.put("validationRows", new Gson().toJson(rows));
 			if (applying) throw new IllegalArgumentException("적용할 수 없는 항목이 있습니다. 확인내용을 확인해 주세요.");
 		}
+	}
+
+	/**
+	 * 솔코 BOM 엑셀 양식의 짧은 상위코드(1000, 1100, 1200, 1210 등)를
+	 * ERP 프로시저(SP_BM14M01_TMP_I)가 인식하는 부모 도번(DSGN_NO)으로 자동 변환한다.
+	 * - 기존 전체 도번이 상위코드에 들어온 경우에도 그대로 유지하여 100% 하위 호환.
+	 * - 하위 어셈블리 부분 추출 시(상위코드=salesCd, 도번=salesCd-상위-하위) 기존 DB 또는 엑셀에
+	 *   중간 상위 노드가 존재하면 해당 부모 도번으로 자동 연결한다.
+	 */
+	private void normalizeUploadParentCodes(List<Map<String, String>> rows,
+			List<Map<String, String>> existing, String targetSalesCd,
+			Map<Integer, String> resolveErrors) {
+		Set<String> allDsgnNos = new HashSet<>();
+		if (!targetSalesCd.isEmpty()) {
+			allDsgnNos.add(targetSalesCd);
+		}
+		Map<String, LinkedHashSet<String>> assemblyByLower = new HashMap<>();
+		Map<String, LinkedHashSet<String>> allByLower = new HashMap<>();
+
+		// 업로드 행 우선 등록 후 기존 DB 행 병합
+		for (Map<String, String> row : rows) {
+			String dsgnNo = uploadText(row.get("dsgnNo"));
+			String lowerCd = uploadText(row.get("lowerCd"));
+			String matrYn = uploadText(row.get("matrYn"));
+			if (!dsgnNo.isEmpty()) {
+				allDsgnNos.add(dsgnNo);
+				if (!lowerCd.isEmpty()) {
+					allByLower.computeIfAbsent(lowerCd, k -> new LinkedHashSet<>()).add(dsgnNo);
+					if (!"Y".equalsIgnoreCase(matrYn)) {
+						assemblyByLower.computeIfAbsent(lowerCd, k -> new LinkedHashSet<>()).add(dsgnNo);
+					}
+				}
+			}
+		}
+		for (Map<String, String> row : existing) {
+			String dsgnNo = uploadText(row.get("dsgnNo"));
+			String lowerCd = uploadText(row.get("lowerCd"));
+			String matrYn = uploadText(row.get("matrYn"));
+			if (!dsgnNo.isEmpty()) {
+				allDsgnNos.add(dsgnNo);
+				if (!lowerCd.isEmpty()) {
+					allByLower.computeIfAbsent(lowerCd, k -> new LinkedHashSet<>()).add(dsgnNo);
+					if (!"Y".equalsIgnoreCase(matrYn)) {
+						assemblyByLower.computeIfAbsent(lowerCd, k -> new LinkedHashSet<>()).add(dsgnNo);
+					}
+				}
+			}
+		}
+
+		for (int i = 0; i < rows.size(); i++) {
+			Map<String, String> row = rows.get(i);
+			String rowSalesCd = uploadText(row.get("salesCd"));
+			String salesCd = rowSalesCd.isEmpty() ? targetSalesCd : rowSalesCd;
+			String rawUpper = uploadText(row.get("upperCd"));
+			String lowerCd = uploadText(row.get("lowerCd"));
+			String drawing = uploadText(row.get("dsgnNo"));
+
+			if (rawUpper.isEmpty() || "#".equals(rawUpper)) {
+				continue;
+			}
+
+			// 1) 상위코드가 salesCd인 경우:
+			//    도번이 "salesCd-중간상위-하위코드" 형태(예: 26078-01NVFUP-1000-1200)이고
+			//    해당 중간상위(1000)가 업로드/기존DB에 존재하면 그 부모 도번으로 연결
+			if (rawUpper.equals(salesCd)) {
+				if (!salesCd.isEmpty() && !lowerCd.isEmpty()
+						&& drawing.startsWith(salesCd + "-") && drawing.endsWith("-" + lowerCd)) {
+					int midStart = salesCd.length() + 1;
+					int midEnd = drawing.length() - lowerCd.length() - 1;
+					if (midEnd > midStart) {
+						String midParent = drawing.substring(midStart, midEnd);
+						String resolvedMid = resolveShortParent(midParent, drawing, rows, i, assemblyByLower, allByLower);
+						if (resolvedMid != null) {
+							row.put("upperCd", resolvedMid);
+						}
+					}
+				}
+				continue;
+			}
+
+			// 2) 이미 전체 도번이 상위코드에 들어온 경우 (기존 ERP 양식) -> 그대로 유지
+			if (allDsgnNos.contains(rawUpper)) {
+				continue;
+			}
+
+			// 3) 솔코 짧은 상위코드(1000, 1100, 1200, 1210 등) -> 부모 도번으로 변환
+			String resolved = resolveShortParent(rawUpper, drawing, rows, i, assemblyByLower, allByLower);
+			if (resolved != null) {
+				row.put("upperCd", resolved);
+			} else if (!salesCd.isEmpty() && allDsgnNos.contains(salesCd + "-" + rawUpper)) {
+				row.put("upperCd", salesCd + "-" + rawUpper);
+			} else {
+				LinkedHashSet<String> dup = assemblyByLower.get(rawUpper);
+				if (dup != null && dup.size() > 1) {
+					resolveErrors.put(i, "상위코드가 여러 도번과 중복되어 부모를 특정할 수 없습니다: " + rawUpper);
+				}
+			}
+		}
+	}
+
+	private String resolveShortParent(String shortUpper, String childDrawing,
+			List<Map<String, String>> rows, int currentIdx,
+			Map<String, LinkedHashSet<String>> assemblyByLower,
+			Map<String, LinkedHashSet<String>> allByLower) {
+		LinkedHashSet<String> candidates = assemblyByLower.get(shortUpper);
+		if (candidates == null || candidates.isEmpty()) {
+			candidates = allByLower.get(shortUpper);
+		}
+		if (candidates == null || candidates.isEmpty()) {
+			return null;
+		}
+		if (candidates.size() == 1) {
+			return candidates.iterator().next();
+		}
+		// 복수 후보가 있는 경우 1) 도번 접두사 일치 우선
+		String prefixMatch = null;
+		int prefixCount = 0;
+		for (String cand : candidates) {
+			if (childDrawing.startsWith(cand + "-")) {
+				prefixMatch = cand;
+				prefixCount++;
+			}
+		}
+		if (prefixCount == 1) {
+			return prefixMatch;
+		}
+		// 2) 엑셀 상에서 바로 위쪽에 등장한 동일 하위코드 어셈블리 행 우선
+		for (int j = currentIdx - 1; j >= 0; j--) {
+			Map<String, String> prev = rows.get(j);
+			if (shortUpper.equals(uploadText(prev.get("lowerCd")))
+					&& !"Y".equalsIgnoreCase(uploadText(prev.get("matrYn")))) {
+				String prevDsgn = uploadText(prev.get("dsgnNo"));
+				if (!prevDsgn.isEmpty()) {
+					return prevDsgn;
+				}
+			}
+		}
+		return null;
 	}
 
 	private String uploadText(String value) {
