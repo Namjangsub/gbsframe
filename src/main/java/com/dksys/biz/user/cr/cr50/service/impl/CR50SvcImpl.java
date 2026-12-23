@@ -7,8 +7,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +30,8 @@ import com.google.gson.reflect.TypeToken;
 @Service
 @Transactional(rollbackFor = Exception.class)
 public class CR50SvcImpl implements CR50Svc {
+
+    private static final Logger logger = LoggerFactory.getLogger(CR50SvcImpl.class);
 
     @Autowired
     CR50Mapper cr50Mapper;
@@ -421,6 +426,477 @@ public class CR50SvcImpl implements CR50Svc {
         processInformation(paramMap.get("rowApprovalListArr"), "S", QM01Mapper::insertWbsApprovalList, fileTrgtKey, coCd, ordrsNo, salesCd, pgmId, userId, verNo);
 
         return result;
+    }
+
+    @Override
+    public void validatePfuFileAuth(Map<String, String> paramMap, boolean isUpdate) throws Exception {
+        Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
+        Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+
+        HashMap<String, String> param = new HashMap<>();
+        param.put("userId", paramMap.get("userId"));
+        param.put("coCd", paramMap.get("coCd"));
+        param.put("comonCd", paramMap.get("comonCd"));
+
+        List<Map<String, String>> uploadFileList = gsonDtl.fromJson(paramMap.get("uploadFileArr"), dtlMap);
+        if (uploadFileList != null && !uploadFileList.isEmpty()) {
+            param.put("jobType", "fileUp");
+            cm15Svc.selectFileAuthCheck(param);
+        }
+
+        if (isUpdate) {
+            String[] deleteFileArr = gsonDtl.fromJson(paramMap.get("deleteFileArr"), String[].class);
+            List<String> deleteFileList = deleteFileArr != null ? Arrays.asList(deleteFileArr) : Collections.emptyList();
+            for (String fileKey : deleteFileList) {
+                Map<String, String> fileInfo = cm08Svc.selectFileInfo(fileKey);
+                if (fileInfo != null) {
+                    param.put("comonCd", fileInfo.get("comonCd"));
+                    param.put("jobType", "fileDelete");
+                    cm15Svc.selectFileAuthCheck(param);
+                }
+            }
+        }
+    }
+
+    @Override
+    public int insertPfuDataOnly(Map<String, String> paramMap) throws Exception {
+        Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
+        Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+
+        int result = cr50Mapper.insertPfu(paramMap);
+
+        String sysCreateDttm = cr50Mapper.selectSystemCreateDttm(paramMap);
+        int newSeq = 0;
+        for (int i = 1; i <= 6; i++) {
+            String key = "a0" + i + "ListRow";
+            List<Map<String, String>> aListArr = gsonDtl.fromJson(paramMap.get(key), dtlMap);
+            if (aListArr != null && !aListArr.isEmpty()) {
+                for (Map<String, String> detailMap : aListArr) {
+                    detailMap.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+                    newSeq += 1;
+                    detailMap.put("pfuSeq", Integer.toString(newSeq));
+                    detailMap.put("sortNo", Integer.toString(newSeq));
+
+                    String area = detailMap.get("partDiv");
+                    detailMap.put("partId", area + String.format("%02d", newSeq));
+
+                    detailMap.put("creatId", paramMap.get("userId"));
+                    detailMap.put("creatDttm", sysCreateDttm);
+                    detailMap.put("creatPgm", paramMap.get("pgmId"));
+                    detailMap.put("udtId", "");
+                    detailMap.put("udtDttm", "");
+                    detailMap.put("udtPgm", "");
+
+                    result += cr50Mapper.insertPfuArea(detailMap);
+                }
+            }
+        }
+
+        List<Map<String, String>> salesCdListArr = gsonDtl.fromJson(paramMap.get("salesCdListRow"), dtlMap);
+        if (salesCdListArr != null && !salesCdListArr.isEmpty()) {
+            for (Map<String, String> detailMap : salesCdListArr) {
+                detailMap.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+                detailMap.put("creatId", paramMap.get("userId"));
+                detailMap.put("creatDttm", sysCreateDttm);
+                detailMap.put("creatPgm", paramMap.get("pgmId"));
+
+                result += cr50Mapper.insertPfuSalesCd(detailMap);
+            }
+        }
+
+        return result;
+    }
+
+    @Override
+    public int updatePfuDataOnly(Map<String, String> paramMap) throws Exception {
+        Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
+        Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+
+        int result = cr50Mapper.updatePfu(paramMap);
+
+        cr50Mapper.deletePfuAreaAll(paramMap);
+        String sysCreateDttm = cr50Mapper.selectSystemCreateDttm(paramMap);
+        int newSeq = 0;
+        for (int i = 1; i <= 6; i++) {
+            String key = "a0" + i + "ListRow";
+            List<Map<String, String>> aListArr = gsonDtl.fromJson(paramMap.get(key), dtlMap);
+            if (aListArr != null && !aListArr.isEmpty()) {
+                for (Map<String, String> detailMap : aListArr) {
+                    detailMap.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+                    newSeq += 1;
+                    detailMap.put("pfuSeq", Integer.toString(newSeq));
+                    detailMap.put("sortNo", Integer.toString(newSeq));
+
+                    String area = detailMap.get("partDiv");
+                    detailMap.put("partId", area + String.format("%02d", newSeq));
+
+                    String originData = detailMap.get("originData");
+                    String checkData = detailMap.get("checkData");
+                    if ("I".equals(detailMap.get("updChk"))) {
+                        detailMap.put("creatId", paramMap.get("userId"));
+                        detailMap.put("creatDttm", sysCreateDttm);
+                        detailMap.put("creatPgm", paramMap.get("pgmId"));
+                        detailMap.put("udtId", "");
+                        detailMap.put("udtPgm", "");
+                        detailMap.put("udtDttm", "");
+                    } else if (originData != null && originData.equals(checkData)) {
+                        // unchanged
+                    } else {
+                        detailMap.put("udtId", paramMap.get("userId"));
+                        detailMap.put("udtPgm", paramMap.get("pgmId"));
+                        detailMap.put("udtDttm", sysCreateDttm);
+                    }
+
+                    result += cr50Mapper.insertPfuArea(detailMap);
+                }
+            }
+        }
+
+        cr50Mapper.deletePfuSalesCdAll(paramMap);
+        List<Map<String, String>> salesCdListArr = gsonDtl.fromJson(paramMap.get("salesCdListRow"), dtlMap);
+        if (salesCdListArr != null && !salesCdListArr.isEmpty()) {
+            for (Map<String, String> detailMap : salesCdListArr) {
+                detailMap.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+                String createId = detailMap.get("creatId");
+                if (createId == null || "".equals(createId)) {
+                    detailMap.put("creatId", paramMap.get("userId"));
+                    detailMap.put("creatDttm", sysCreateDttm);
+                    detailMap.put("creatPgm", paramMap.get("pgmId"));
+                    detailMap.put("udtId", "");
+                    detailMap.put("udtPgm", "");
+                    detailMap.put("udtDttm", "");
+                } else {
+                    detailMap.put("udtId", paramMap.get("userId"));
+                    detailMap.put("udtDttm", sysCreateDttm);
+                    detailMap.put("udtPgm", paramMap.get("pgmId"));
+                }
+
+                result += cr50Mapper.insertPfuSalesCd(detailMap);
+            }
+        }
+
+        return result;
+    }
+
+    @Override
+    public void finalizePfuPostSave(Map<String, String> paramMap, MultipartHttpServletRequest mRequest, boolean isUpdate) throws Exception {
+        Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
+        Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+
+        List<Map<String, String>> uploadFileList = gsonDtl.fromJson(paramMap.get("uploadFileArr"), dtlMap);
+        if (uploadFileList != null && !uploadFileList.isEmpty()) {
+            paramMap.put("fileTrgtTyp", paramMap.get("pgmId"));
+            paramMap.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+            cm08Svc.uploadFile(paramMap, mRequest);
+        }
+
+        if (isUpdate) {
+            String[] deleteFileArr = gsonDtl.fromJson(paramMap.get("deleteFileArr"), String[].class);
+            if (deleteFileArr != null) {
+                for (String fileKey : deleteFileArr) {
+                    cm08Svc.deleteFile(fileKey);
+                }
+            }
+        }
+
+        String ordrsNo = paramMap.get("ordrsNo");
+        String salesCd = paramMap.get("salesCd");
+        String fileTrgtKey = paramMap.get("fileTrgtKey");
+        String coCd = paramMap.get("coCd");
+        String pgmId = paramMap.get("pgmId");
+        String userId = paramMap.get("userId");
+        String verNo = isUpdate ? paramMap.get("verNo") : "1";
+
+        paramMap.put("reqNo", fileTrgtKey);
+        List<Map<String, String>> sharngChk = QM01Mapper.deleteWbsSharngListChk(paramMap);
+        if (sharngChk != null && !sharngChk.isEmpty()) {
+            QM01Mapper.deleteApprovalList(paramMap);
+        }
+
+        processInformation(paramMap.get("rowSharngListArr"), "T", QM01Mapper::insertWbsSharngList, fileTrgtKey, coCd, ordrsNo, salesCd, pgmId, userId, verNo);
+        processInformation(paramMap.get("rowApprovalListArr"), "S", QM01Mapper::insertWbsApprovalList, fileTrgtKey, coCd, ordrsNo, salesCd, pgmId, userId, verNo);
+    }
+
+    @Override
+    public void rollbackInsertedPfu(Map<String, String> paramMap) throws Exception {
+        String fileTrgtKey = paramMap.get("fileTrgtKey");
+        if (fileTrgtKey == null || fileTrgtKey.trim().isEmpty()) {
+            return;
+        }
+        Map<String, String> keyMap = new HashMap<>();
+        keyMap.put("fileTrgtKey", fileTrgtKey);
+        keyMap.put("reqNo", fileTrgtKey);
+        keyMap.put("coCd", paramMap.get("coCd"));
+
+        cr50Mapper.deletePfuNo(keyMap);
+        cr50Mapper.deletePfuAreaAll(keyMap);
+        cr50Mapper.deletePfuSalesCdAll(keyMap);
+        QM01Mapper.deleteApprovalList(keyMap);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> capturePfuSnapshot(Map<String, String> paramMap) {
+        Map<String, Object> snapshot = new HashMap<>();
+        String fileTrgtKey = paramMap.get("fileTrgtKey");
+        snapshot.put("fileTrgtKey", fileTrgtKey);
+
+        Map<String, String> queryMap = new HashMap<>();
+        queryMap.put("fileTrgtKey", fileTrgtKey);
+        queryMap.put("verNo", paramMap.get("verNo"));
+
+        Map<String, Object> rawMaster = (Map<String, Object>) (Map<?, ?>) cr50Mapper.selectPfuInfo(queryMap);
+        Map<String, String> masterFlat = new HashMap<>();
+        if (rawMaster != null) {
+            for (Map.Entry<String, Object> entry : rawMaster.entrySet()) {
+                String k = entry.getKey();
+                Object v = entry.getValue();
+                if ("resultClob".equalsIgnoreCase(k) && v instanceof List) {
+                    List<?> clobList = (List<?>) v;
+                    if (!clobList.isEmpty() && clobList.get(0) instanceof Map) {
+                        Map<?, ?> clobMap = (Map<?, ?>) clobList.get(0);
+                        for (Map.Entry<?, ?> ce : clobMap.entrySet()) {
+                            if (ce.getKey() != null) {
+                                masterFlat.put(String.valueOf(ce.getKey()), ce.getValue() == null ? "" : String.valueOf(ce.getValue()));
+                            }
+                        }
+                    }
+                } else if (v != null && !(v instanceof List) && !(v instanceof Map)) {
+                    masterFlat.put(k, String.valueOf(v));
+                }
+            }
+        }
+        snapshot.put("master", masterFlat);
+
+        Map<String, String> areaQuery = new HashMap<>();
+        areaQuery.put("fileTrgtKey", fileTrgtKey);
+        areaQuery.put("verNo", paramMap.get("verNo"));
+        List<Map<String, String>> areaList = cr50Mapper.selectPFUAreaRetriveList(areaQuery);
+        snapshot.put("areaList", areaList != null ? areaList : Collections.emptyList());
+
+        List<Map<String, String>> salesCdList = cr50Mapper.selectPfuSalesCdRawList(areaQuery);
+        snapshot.put("salesCdList", salesCdList != null ? salesCdList : Collections.emptyList());
+
+        return snapshot;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public boolean hasPfuReportContentChanged(Map<String, Object> snapshot, Map<String, String> paramMap) {
+        if (snapshot == null) {
+            return true;
+        }
+        Map<String, String> oldMaster = (Map<String, String>) snapshot.get("master");
+        if (oldMaster == null || oldMaster.isEmpty()) {
+            return true;
+        }
+
+        // 1. Master scalar fields
+        String[] scalarFields = {
+            "salesCd", "ctrtNm", "prdtDiv", "pfuPrdtDiv", "prdtTyp", "prdtCav", "prdtStep",
+            "mngId", "clntMngNm", "clntMngHp", "clntMngEmail",
+            "transOpt", "transInfo", "transVehicle", "installAddr", "useYn",
+            "fromCoCd", "fromClnt", "fromOrdrsNo", "fromSalesCd", "fromPfuNo",
+            "fromPfuVerNo", "fromPfuPrdtDiv", "fromPrdtTyp", "fromPrdtCav", "fromPrdtCd", "fromPrdtStep"
+        };
+        for (String field : scalarFields) {
+            String oldVal = normalizeStr(oldMaster.get(field));
+            String newVal = normalizeStr(paramMap.get(field));
+            if (!Objects.equals(oldVal, newVal)) {
+                logger.info("PFU content changed [master.{}]: '{}' -> '{}'", field, oldVal, newVal);
+                return true;
+            }
+        }
+
+        // 2. Date fields (DB: YYYY-MM-DD vs Form: YYYYMMDD)
+        String[] dateFields = { "ctrtDt", "prdctnDt", "acptncDt" };
+        for (String field : dateFields) {
+            String oldVal = normalizeDateStr(oldMaster.get(field));
+            String newVal = normalizeDateStr(paramMap.get(field));
+            if (!Objects.equals(oldVal, newVal)) {
+                logger.info("PFU content changed [date.{}]: '{}' -> '{}'", field, oldVal, newVal);
+                return true;
+            }
+        }
+
+        // 3. Numeric/comma fields
+        String[] numFields = { "gateWidth", "gateHeight" };
+        for (String field : numFields) {
+            String oldVal = normalizeNumStr(oldMaster.get(field));
+            String newVal = normalizeNumStr(paramMap.get(field));
+            if (!Objects.equals(oldVal, newVal)) {
+                logger.info("PFU content changed [num.{}]: '{}' -> '{}'", field, oldVal, newVal);
+                return true;
+            }
+        }
+
+        // 4. CLOB fields (normalize line endings)
+        String[] clobFields = { "ctrtRmk", "custReq", "spareList", "pfuEtc" };
+        for (String field : clobFields) {
+            String oldVal = normalizeClobStr(oldMaster.get(field));
+            String newVal = normalizeClobStr(paramMap.get(field));
+            if (!Objects.equals(oldVal, newVal)) {
+                logger.info("PFU content changed [clob.{}]", field);
+                return true;
+            }
+        }
+
+        // 5. SalesCd list (TB_CR50D02)
+        Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
+        Type dtlMap = new TypeToken<ArrayList<Map<String, String>>>() {}.getType();
+
+        List<Map<String, String>> oldSalesList = (List<Map<String, String>>) snapshot.get("salesCdList");
+        List<Map<String, String>> newSalesList = gsonDtl.fromJson(paramMap.get("salesCdListRow"), dtlMap);
+        List<String> oldSalesNorm = normalizeSalesCdList(oldSalesList);
+        List<String> newSalesNorm = normalizeSalesCdList(newSalesList);
+        if (!Objects.equals(oldSalesNorm, newSalesNorm)) {
+            logger.info("PFU content changed [salesCdList]: {} -> {}", oldSalesNorm.size(), newSalesNorm.size());
+            return true;
+        }
+
+        // 6. Area list (TB_CR50D01) - compare only when a01..a06 params are submitted
+        boolean hasAreaParam = false;
+        List<Map<String, String>> incomingAreas = new ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            String key = "a0" + i + "ListRow";
+            if (paramMap.containsKey(key) && paramMap.get(key) != null) {
+                hasAreaParam = true;
+                List<Map<String, String>> partList = gsonDtl.fromJson(paramMap.get(key), dtlMap);
+                if (partList != null) {
+                    incomingAreas.addAll(partList);
+                }
+            }
+        }
+        if (hasAreaParam) {
+            List<Map<String, String>> oldAreaList = (List<Map<String, String>>) snapshot.get("areaList");
+            List<String> oldAreaNorm = normalizeAreaList(oldAreaList);
+            List<String> newAreaNorm = normalizeAreaList(incomingAreas);
+            if (!Objects.equals(oldAreaNorm, newAreaNorm)) {
+                logger.info("PFU content changed [areaList]: {} -> {}", oldAreaNorm.size(), newAreaNorm.size());
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public void restorePfuSnapshot(Map<String, Object> snapshot) throws Exception {
+        if (snapshot == null) {
+            return;
+        }
+        String fileTrgtKey = (String) snapshot.get("fileTrgtKey");
+        if (fileTrgtKey == null || fileTrgtKey.trim().isEmpty()) {
+            return;
+        }
+
+        Map<String, String> oldMaster = (Map<String, String>) snapshot.get("master");
+        if (oldMaster != null && !oldMaster.isEmpty()) {
+            Map<String, String> restoreMaster = new HashMap<>(oldMaster);
+            restoreMaster.put("fileTrgtKey", fileTrgtKey);
+            cr50Mapper.restorePfuMaster(restoreMaster);
+        }
+
+        Map<String, String> keyMap = new HashMap<>();
+        keyMap.put("fileTrgtKey", fileTrgtKey);
+
+        cr50Mapper.deletePfuAreaAll(keyMap);
+        List<Map<String, String>> oldAreaList = (List<Map<String, String>>) snapshot.get("areaList");
+        if (oldAreaList != null) {
+            for (Map<String, String> row : oldAreaList) {
+                Map<String, String> safeRow = toSafeStringMap(row);
+                safeRow.put("fileTrgtKey", fileTrgtKey);
+                cr50Mapper.insertPfuArea(safeRow);
+            }
+        }
+
+        cr50Mapper.deletePfuSalesCdAll(keyMap);
+        List<Map<String, String>> oldSalesList = (List<Map<String, String>>) snapshot.get("salesCdList");
+        if (oldSalesList != null) {
+            for (Map<String, String> row : oldSalesList) {
+                Map<String, String> safeRow = toSafeStringMap(row);
+                safeRow.put("fileTrgtKey", fileTrgtKey);
+                cr50Mapper.insertPfuSalesCd(safeRow);
+            }
+        }
+    }
+
+    private String normalizeStr(Object val) {
+        if (val == null) return "";
+        return String.valueOf(val).trim();
+    }
+
+    private String normalizeDateStr(Object val) {
+        return normalizeStr(val).replace("-", "");
+    }
+
+    private String normalizeNumStr(Object val) {
+        return normalizeStr(val).replace(",", "");
+    }
+
+    private String normalizeClobStr(Object val) {
+        if (val == null) return "";
+        return String.valueOf(val).replace("\r\n", "\n").replace("\r", "\n").trim();
+    }
+
+    private List<String> normalizeSalesCdList(List<Map<String, String>> list) {
+        List<String> out = new ArrayList<>();
+        if (list == null) return out;
+        for (Map<String, String> row : list) {
+            if (row == null) continue;
+            String joined = String.join("|",
+                normalizeStr(row.get("ordrsCoCd")),
+                normalizeStr(row.get("ordrsNo")),
+                normalizeStr(row.get("salesCd")),
+                normalizeStr(row.get("ordrsDtlDiv10")),
+                normalizeStr(row.get("ordrsDtlDiv20")),
+                normalizeStr(row.get("ordrsDtlDiv30")),
+                normalizeStr(row.get("prdtCd")),
+                normalizeStr(row.get("itemDiv")),
+                normalizeNumStr(row.get("ordrsQty")),
+                normalizeStr(row.get("mctype")),
+                normalizeStr(row.get("eqpNm")),
+                normalizeStr(row.get("dtlRmk"))
+            );
+            out.add(joined);
+        }
+        Collections.sort(out);
+        return out;
+    }
+
+    private List<String> normalizeAreaList(List<Map<String, String>> list) {
+        List<String> out = new ArrayList<>();
+        if (list == null) return out;
+        for (Map<String, String> row : list) {
+            if (row == null) continue;
+            String joined = String.join("|",
+                normalizeStr(row.get("pfuPrdtDiv")),
+                normalizeStr(row.get("areaDiv")),
+                normalizeStr(row.get("partDiv")),
+                normalizeStr(row.get("partNm")),
+                normalizeStr(row.get("partStd")),
+                normalizeStr(row.get("partCust")),
+                normalizeStr(row.get("partConf")),
+                normalizeStr(row.get("partEtc")),
+                normalizeStr(row.get("stdChk")),
+                normalizeStr(row.get("indChk")),
+                normalizeStr(row.get("orgPartId"))
+            );
+            out.add(joined);
+        }
+        return out;
+    }
+
+    private Map<String, String> toSafeStringMap(Map<String, String> src) {
+        Map<String, String> safe = new HashMap<>();
+        if (src == null) return safe;
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) src).entrySet()) {
+            if (e.getKey() != null) {
+                safe.put(String.valueOf(e.getKey()), e.getValue() == null ? "" : String.valueOf(e.getValue()));
+            }
+        }
+        return safe;
     }
 
     @Override

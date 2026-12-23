@@ -131,131 +131,199 @@ public class CR50Ctr {
 
 
 
+    private Map<String, String> buildPfuReportParam(Map<String, String> paramMap) {
+        Map<String, String> reportParam = new HashMap<>(paramMap);
+        reportParam.put("file", "CR5001M01.jrf");
+        reportParam.put("fileTrgtTyp", "CR5001P01");
+        reportParam.put("comonCd", "FITR0202"); // 영업-PFU최종 폴더
+        reportParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+        reportParam.put("exportFileName", "PFU_" + paramMap.get("ordrsNo") + "_" + paramMap.get("fileTrgtKey") + ".pdf");
+
+        String arg = "coCd#" + paramMap.get("coCd")
+                   + "#partNo#" + "B"
+                   + "#pfuNo#" + paramMap.get("fileTrgtKey")
+                   + "#fromSalesCd#" + paramMap.get("fromSalesCd")
+                   + "#ordrsNo#" + paramMap.get("ordrsNo")
+                   + "#userId#" + paramMap.get("userId")
+                   + "#";
+        reportParam.put("arg", arg);
+        return reportParam;
+    }
+
+    private boolean hasExistingPfuPdf(Map<String, String> paramMap) {
+        String expectedName = "PFU_" + paramMap.get("ordrsNo") + "_" + paramMap.get("fileTrgtKey") + ".pdf";
+        Map<String, String> listParam = new HashMap<>();
+        listParam.put("coCd", paramMap.get("coCd"));
+        listParam.put("fileTrgtTyp", "CR5001P01");
+        listParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+        listParam.put("userId", paramMap.get("userId"));
+        List<Map<String, String>> fileList = cm08Svc.selectFileList(listParam);
+        if (fileList == null) {
+            return false;
+        }
+        for (Map<String, String> file : fileList) {
+            String fName = file.get("fileName");
+            if (expectedName.equals(fName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void cleanupOldPfuPdfFiles(Map<String, String> paramMap, int keepFileKey) {
+        String expectedName = "PFU_" + paramMap.get("ordrsNo") + "_" + paramMap.get("fileTrgtKey") + ".pdf";
+        Map<String, String> deleteParam = new HashMap<>();
+        deleteParam.put("coCd", paramMap.get("coCd"));
+        deleteParam.put("fileTrgtTyp", "CR5001P01");
+        deleteParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
+        deleteParam.put("userId", paramMap.get("userId"));
+        List<Map<String, String>> fileList = cm08Svc.selectFileList(deleteParam);
+        if (fileList == null) {
+            return;
+        }
+        for (Map<String, String> file : fileList) {
+            String fKey = String.valueOf(file.get("fileKey"));
+            String fName = file.get("fileName");
+            if (expectedName.equals(fName) && !fKey.equals(String.valueOf(keepFileKey))) {
+                cm08Svc.deleteFile(fKey);
+            }
+        }
+    }
+
     @PostMapping(value = "/insertPfu")
     public String insertPfu(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
+        boolean dataInserted = false;
+        Integer newPdfFileKey = null;
         try {
-            if (cr50Svc.insertPfu(paramMap, mRequest) != 0) {
-                model.addAttribute("resultCode", 200);
-                model.addAttribute("resultMessage", messageUtils.getMessage("insert"));
-				model.addAttribute("fileTrgtKey", paramMap.get("fileTrgtKey"));
+            // 1. 첨부파일 권한 선검증 (실패 시 DB 반영 전 중단)
+            cr50Svc.validatePfuFileAuth(paramMap, false);
 
-                // PDF 생성 및 서버 저장 트리거
-                try {
-                    Map<String, String> reportParam = new HashMap<>(paramMap);
-                    reportParam.put("file", "CR5001M01.jrf");
-                    reportParam.put("fileTrgtTyp", "CR5001P01");
-                    reportParam.put("comonCd", "FITR0202"); // 영업-PFU최종 폴더
-                    reportParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
-                    reportParam.put("exportFileName", "PFU_" + paramMap.get("ordrsNo") + "_" + paramMap.get("fileTrgtKey") + ".pdf");
-                    
-                    String arg = "coCd#" + paramMap.get("coCd") 
-                               + "#partNo#" + "B" 
-                               + "#pfuNo#" + paramMap.get("fileTrgtKey") 
-                               + "#fromSalesCd#" + paramMap.get("fromSalesCd") 
-                               + "#ordrsNo#" + paramMap.get("ordrsNo") 
-                               + "#userId#" + paramMap.get("userId") 
-                               + "#";
-                    reportParam.put("arg", arg);
-
-                    int newFileKey = cm08Svc.saveUbiReport(reportParam);
-                    
-                    // 이전 보고서 파일 삭제 (Cleanup)
-                    Map<String, String> deleteParam = new HashMap<>();
-                    deleteParam.put("coCd", paramMap.get("coCd"));
-                    deleteParam.put("fileTrgtTyp", "CR5001P01");
-                    deleteParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
-                    deleteParam.put("userId", paramMap.get("userId"));
-                    List<Map<String, String>> fileList = cm08Svc.selectFileList(deleteParam);
-                    for (Map<String, String> file : fileList) {
-                        String fKey = String.valueOf(file.get("fileKey"));
-                        String fName = file.get("fileName");
-                        if (fName.equals("PFU_" + paramMap.get("ordrsNo") + "_" + paramMap.get("fileTrgtKey") + ".pdf") && !fKey.equals(String.valueOf(newFileKey))) {
-                            cm08Svc.deleteFile(fKey);
-                        }
-                    }
-                    
-                    model.addAttribute("reportResultCode", 200);
-                    model.addAttribute("reportResultMessage", "리포트가 서버에 성공적으로 저장되었습니다.");
-                } catch (Exception re) {
-                    logger.error("PFU 데이터는 저장되었으나 리포트 생성 중 오류 발생", re);
-                    model.addAttribute("reportResultCode", 500);
-                    model.addAttribute("reportResultMessage", "리포트 생성 오류: " + re.getMessage());
-                }
-            } else {
+            // 2. PFU 본문/상세 DB 반영 (UbiReport가 별도 DB 커넥션으로 신규 데이터를 읽을 수 있도록 커밋)
+            if (cr50Svc.insertPfuDataOnly(paramMap) == 0) {
                 model.addAttribute("resultCode", 500);
                 model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
+                return "jsonView";
             }
+            dataInserted = true;
+
+            // 3. PDF 생성 및 서버 저장 (실패 시 예외 전파 -> 전체 보상 롤백)
+            Map<String, String> reportParam = buildPfuReportParam(paramMap);
+            newPdfFileKey = cm08Svc.saveUbiReport(reportParam);
+
+            // 4. 첨부파일 업로드 및 결재/공유 저장
+            cr50Svc.finalizePfuPostSave(paramMap, mRequest, false);
+
+            // 5. 중복 구버전 PDF 정리
+            cleanupOldPfuPdfFiles(paramMap, newPdfFileKey);
+
+            model.addAttribute("resultCode", 200);
+            model.addAttribute("resultMessage", messageUtils.getMessage("insert"));
+            model.addAttribute("fileTrgtKey", paramMap.get("fileTrgtKey"));
+            model.addAttribute("reportResultCode", 200);
+            model.addAttribute("reportResultMessage", "리포트가 서버에 성공적으로 저장되었습니다.");
         } catch (Exception e) {
-            model.addAttribute("resultCode", 900);
+            logger.error("insertPfu 오류 발생 - 보상 롤백 수행", e);
+            if (newPdfFileKey != null) {
+                try {
+                    cm08Svc.deleteFile(String.valueOf(newPdfFileKey));
+                } catch (Exception ex) {
+                    logger.error("insertPfu 롤백 중 생성된 PDF 삭제 실패: fileKey={}", newPdfFileKey, ex);
+                }
+            }
+            if (dataInserted) {
+                try {
+                    cr50Svc.rollbackInsertedPfu(paramMap);
+                } catch (Exception ex) {
+                    logger.error("insertPfu 보상 롤백 실패: fileTrgtKey={}", paramMap.get("fileTrgtKey"), ex);
+                }
+            }
+            model.addAttribute("resultCode", dataInserted ? 500 : 900);
+            model.addAttribute("reportResultCode", 500);
             if (e.getCause() instanceof SQLException) {
                 model.addAttribute("resultDBError", ((SQLException) e.getCause()).getSQLState());
             }
-            model.addAttribute("resultMessage", e.getMessage());
+            String errMsg = e.getMessage();
+            if (errMsg == null || errMsg.trim().isEmpty()) {
+                errMsg = e.toString();
+            }
+            model.addAttribute("resultMessage", dataInserted
+                    ? "PFU 리포트(PDF) 생성/저장 중 오류가 발생하여 등록이 취소(롤백)되었습니다.\n(" + errMsg + ")"
+                    : errMsg);
         }
         return "jsonView";
     }
 
     @PostMapping(value = "/updatePfu")
     public String updatePfu(@RequestParam Map<String, String> paramMap, MultipartHttpServletRequest mRequest, ModelMap model) throws Exception {
+        Map<String, Object> snapshot = null;
+        boolean dataUpdated = false;
+        Integer newPdfFileKey = null;
         try {
-            if (cr50Svc.updatePfu(paramMap, mRequest) != 0) {
-                model.addAttribute("resultCode", 200);
-                model.addAttribute("resultMessage", messageUtils.getMessage("update"));
+            // 1. 첨부파일 업로드/삭제 권한 선검증
+            cr50Svc.validatePfuFileAuth(paramMap, true);
 
-                // PDF 생성 및 서버 저장 트리거
-                try {
-                    Map<String, String> reportParam = new HashMap<>(paramMap);
-                    reportParam.put("file", "CR5001M01.jrf");
-                    reportParam.put("fileTrgtTyp", "CR5001P01");
-                    reportParam.put("comonCd", "FITR0202"); // 영업-PFU최종 폴더
-                    reportParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
-                    reportParam.put("exportFileName", "PFU_" + paramMap.get("ordrsNo") + "_" + paramMap.get("fileTrgtKey") + ".pdf");
-                    
-                    String arg = "coCd#" + paramMap.get("coCd") 
-                               + "#partNo#" + "B" 
-                               + "#pfuNo#" + paramMap.get("fileTrgtKey") 
-                               + "#fromSalesCd#" + paramMap.get("fromSalesCd") 
-                               + "#ordrsNo#" + paramMap.get("ordrsNo") 
-                               + "#userId#" + paramMap.get("userId") 
-                               + "#";
-                    reportParam.put("arg", arg);
+            // 2. 수정 전 스냅샷 확보 및 PFU 내용 변경 여부 판정
+            snapshot = cr50Svc.capturePfuSnapshot(paramMap);
+            boolean contentChanged = cr50Svc.hasPfuReportContentChanged(snapshot, paramMap);
+            boolean hasExistingPdf = hasExistingPfuPdf(paramMap);
+            boolean needPdfRegen = contentChanged || !hasExistingPdf;
 
-                    int newFileKey = cm08Svc.saveUbiReport(reportParam);
-                    
-                    // 이전 보고서 파일 삭제 (Cleanup)
-                    Map<String, String> deleteParam = new HashMap<>();
-                    deleteParam.put("coCd", paramMap.get("coCd") );
-                    deleteParam.put("fileTrgtTyp",  "CR5001P01");
-                    deleteParam.put("fileTrgtKey", paramMap.get("fileTrgtKey"));
-                    deleteParam.put("userId", paramMap.get("userId"));
-                    List<Map<String, String>> fileList = cm08Svc.selectFileList(deleteParam);
-                    for (Map<String, String> file : fileList) {
-                        String fKey = String.valueOf(file.get("fileKey"));
-                        String fName = file.get("fileName");
-                        if (fName != null && fName.equals("PFU_" + paramMap.get("ordrsNo") + "_" + paramMap.get("fileTrgtKey") + ".pdf") && !fKey.equals(String.valueOf(newFileKey))) {
-                            cm08Svc.deleteFile(fKey);
-                        }
-                    }
-                    
-                    model.addAttribute("reportResultCode", 200);
-                    model.addAttribute("reportResultMessage", "리포트가 서버에 성공적으로 저장되었습니다.");
-                } catch (Exception re) {
-                    logger.error("PFU 데이터는 수정되었으나 리포트 생성 중 오류 발생", re);
-                    model.addAttribute("reportResultCode", 500);
-                    model.addAttribute("reportResultMessage", "리포트 생성 오류: " + re.getMessage());
+            // 3. PFU 본문/상세 변경사항이 있을 때만 마스터/상세 갱신 (UbiReport 조회용 커밋)
+            if (contentChanged) {
+                if (cr50Svc.updatePfuDataOnly(paramMap) == 0) {
+                    model.addAttribute("resultCode", 500);
+                    model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
+                    return "jsonView";
                 }
-            } else {
-                model.addAttribute("resultCode", 500);
-                model.addAttribute("resultMessage", messageUtils.getMessage("fail"));
+                dataUpdated = true;
             }
+
+            // 4. PFU 내용이 변경되었거나 기존 PDF가 없는 경우에만 PDF 재생성 (실패 시 스냅샷 원복)
+            if (needPdfRegen) {
+                Map<String, String> reportParam = buildPfuReportParam(paramMap);
+                newPdfFileKey = cm08Svc.saveUbiReport(reportParam);
+            }
+
+            // 5. 첨부파일 업로드/삭제 및 결재/공유 저장
+            cr50Svc.finalizePfuPostSave(paramMap, mRequest, true);
+
+            // 6. 새 PDF 생성 시 이전 동일 파일명 PDF 정리
+            if (newPdfFileKey != null) {
+                cleanupOldPfuPdfFiles(paramMap, newPdfFileKey);
+            }
+
+            model.addAttribute("resultCode", 200);
+            model.addAttribute("resultMessage", messageUtils.getMessage("update"));
+            model.addAttribute("reportResultCode", 200);
+            model.addAttribute("reportSkipped", !needPdfRegen);
+            model.addAttribute("reportResultMessage", needPdfRegen
+                    ? "리포트가 서버에 성공적으로 저장되었습니다."
+                    : "PFU 내용 변경사항이 없어 기존 PDF를 유지했습니다.");
         } catch (Exception e) {
-            logger.error("updatePfu Exception: ", e);
-            model.addAttribute("resultCode", 900);
+            logger.error("updatePfu 오류 발생 - 보상 롤백 수행", e);
+            if (newPdfFileKey != null) {
+                try {
+                    cm08Svc.deleteFile(String.valueOf(newPdfFileKey));
+                } catch (Exception ex) {
+                    logger.error("updatePfu 롤백 중 생성된 PDF 삭제 실패: fileKey={}", newPdfFileKey, ex);
+                }
+            }
+            if (dataUpdated && snapshot != null) {
+                try {
+                    cr50Svc.restorePfuSnapshot(snapshot);
+                } catch (Exception ex) {
+                    logger.error("updatePfu 스냅샷 원복 실패: fileTrgtKey={}", paramMap.get("fileTrgtKey"), ex);
+                }
+            }
+            model.addAttribute("resultCode", dataUpdated ? 500 : 900);
+            model.addAttribute("reportResultCode", 500);
             String message = e.getMessage();
             if (message == null || message.trim().isEmpty()) {
                 message = e.toString();
             }
-            model.addAttribute("resultMessage", message);
+            model.addAttribute("resultMessage", dataUpdated
+                    ? "PFU 리포트(PDF) 생성/저장 중 오류가 발생하여 수정이 취소(롤백)되었습니다.\n(" + message + ")"
+                    : message);
         }
         return "jsonView";
     }

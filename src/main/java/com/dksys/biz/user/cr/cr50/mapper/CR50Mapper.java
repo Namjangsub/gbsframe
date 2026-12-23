@@ -29,6 +29,10 @@ public interface CR50Mapper {
 
     int updatePfu(Map<String, String> paramMap);
 
+    int restorePfuMaster(Map<String, String> paramMap);
+
+    List<Map<String, String>> selectPfuSalesCdRawList(Map<String, String> paramMap);
+
     int deletePfuNo(Map<String, String> paramMap);
 
 

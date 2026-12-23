@@ -25,6 +25,22 @@ public interface CR50Svc {
 
     int updatePfu(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception;
 
+    void validatePfuFileAuth(Map<String, String> paramMap, boolean isUpdate) throws Exception;
+
+    int insertPfuDataOnly(Map<String, String> paramMap) throws Exception;
+
+    int updatePfuDataOnly(Map<String, String> paramMap) throws Exception;
+
+    void finalizePfuPostSave(Map<String, String> paramMap, MultipartHttpServletRequest mRequest, boolean isUpdate) throws Exception;
+
+    void rollbackInsertedPfu(Map<String, String> paramMap) throws Exception;
+
+    Map<String, Object> capturePfuSnapshot(Map<String, String> paramMap);
+
+    boolean hasPfuReportContentChanged(Map<String, Object> snapshot, Map<String, String> paramMap);
+
+    void restorePfuSnapshot(Map<String, Object> snapshot) throws Exception;
+
     int deletePfuNo(Map<String, String> paramMap) throws Exception;
 
     int selectPfuListCount(Map<String, String> paramMap);
