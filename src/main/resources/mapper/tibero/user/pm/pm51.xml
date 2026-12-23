@@ -257,7 +257,90 @@
 				</otherwise>
 			</choose>
 		</if>
-		 ORDER BY M.TRIP_ST_DTM DESC, M.TRIP_REQ_NO DESC
+		<if test="useRptActualDate == 'Y'.toString()">
+		UNION ALL
+		SELECT
+			RP.CO_CD,
+			CAST(NULL AS VARCHAR2(20)) AS TRIP_REQ_NO,
+			NVL(RP.TRIP_DIV, 'PM51DIV10') AS TRIP_DIV,
+			FN_CM05M01_CD_TO_NM(NVL(RP.TRIP_DIV, 'PM51DIV10')) AS TRIP_DIV_NM,
+			RP.TRIP_TYPE_CDS,
+			FN_CM05M01_CD_TO_NM(RP.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
+			RP.TRIP_PLACE,
+			RP.TRIP_NATION_NM,
+			NVL(RP.EQUIP_NM, (SELECT D3.EQUIP_NM FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = RP.TRIP_RPT_NO AND ROWNUM = 1)) AS EQUIP_NM,
+			SUBSTR(RP.ACT_ST_DTM, 1, 10) AS TRIP_ST_DTM,
+			SUBSTR(RP.ACT_ED_DTM, 1, 10) AS TRIP_ED_DTM,
+			NVL(RP.ACCT_NIGHT_CNT, 0) AS NIGHT_CNT,
+			NVL(RP.ACCT_DAY_CNT, 1) AS DAY_CNT,
+			NVL(RP.SALES_CD, (SELECT D3.SALES_CD FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = RP.TRIP_RPT_NO AND ROWNUM = 1)) AS SALES_CD,
+			RP.CLNT_CD,
+			(SELECT CLNT_NM FROM TB_BM02M01 WHERE CLNT_CD = RP.CLNT_CD AND ROWNUM = 1) AS CLNT_NM,
+			RP.CLNT_PJT,
+			NVL(FN_CM05M01_CD_TO_NM(RP.CLNT_PJT), (SELECT D3.CLNT_PJT_NM FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = RP.TRIP_RPT_NO AND ROWNUM = 1)) AS CLNT_PJT_NM,
+			NVL(RP.CURR_CD, 'CURR01') AS CURR_CD,
+			FN_CM05M01_CD_TO_NM(NVL(RP.CURR_CD, 'CURR01')) AS CURR_CD_NM,
+			RP.APRV_STS_CD,
+			FN_CM05M01_CD_TO_NM(RP.APRV_STS_CD) AS APRV_STS_NM,
+			CASE
+				WHEN LENGTH(RP.PAY_DT) &gt;= 8 THEN SUBSTR(RP.PAY_DT, 1, 4) || '-' || SUBSTR(RP.PAY_DT, 5, 2) || '-' || SUBSTR(RP.PAY_DT, 7, 2)
+				ELSE RP.PAY_DT
+			END AS PAY_DT,
+			RP.PAY_ID,
+			FN_CM06M01_ID_TO_NM(RP.PAY_ID) AS PAY_NM,
+			NVL(RP.USER_ID, RP.CREAT_ID) AS USER_ID,
+			NVL(RP.USER_ID, RP.CREAT_ID) AS REQ_ID,
+			RP.CREAT_ID,
+			RP.CREAT_DTTM,
+			RP.TRIP_RPT_NO AS TRIP_RPT_NO,
+			RP.ACT_ST_DTM AS ACT_ST_DTM,
+			RP.ACT_ED_DTM AS ACT_ED_DTM,
+			'Y' AS TRIP_RPT_YN,
+			CASE WHEN TRIM(RP.PAY_DT) IS NOT NULL THEN 'Y' ELSE 'N' END AS TRIP_RPT_PAY_YN,
+			CAST(NULL AS VARCHAR2(30)) AS LATEST_AIR_REQ_NO,
+			CAST(NULL AS VARCHAR2(20)) AS AIR_STS_CD,
+			'' AS AIR_STS_NM,
+			0 AS AIR_REQ_CNT,
+			(SELECT COUNT(*) FROM TB_WB20M03 W WHERE W.TODO_NO = RP.TRIP_RPT_NO AND W.TODO_DIV2_CODE_ID = 'TODODIV2200') AS APP_TOT_CNT,
+			(SELECT COUNT(*) FROM TB_WB20M03 W WHERE W.TODO_NO = RP.TRIP_RPT_NO AND W.TODO_DIV2_CODE_ID = 'TODODIV2200' AND W.SANCTN_STTUS = 'Y') AS APP_DONE_CNT,
+			(SELECT COUNT(*) FROM TB_WB20M03 W WHERE W.TODO_NO = RP.TRIP_RPT_NO AND W.TODO_DIV2_CODE_ID = 'TODODIV2200' AND NVL(W.APPR_REJECT_YN, 'N') = 'Y') AS APP_REJECT_CNT,
+			(SELECT COUNT(*) FROM TB_WB20M03 W WHERE W.TODO_NO = RP.TRIP_RPT_NO AND W.TODO_DIV2_CODE_ID = 'TODODIV2201') AS PAY_APP_TOT_CNT,
+			(SELECT COUNT(*) FROM TB_WB20M03 W WHERE W.TODO_NO = RP.TRIP_RPT_NO AND W.TODO_DIV2_CODE_ID = 'TODODIV2201' AND W.SANCTN_STTUS = 'Y') AS PAY_APP_DONE_CNT,
+			(SELECT COUNT(*) FROM TB_WB20M03 W WHERE W.TODO_NO = RP.TRIP_RPT_NO AND W.TODO_DIV2_CODE_ID = 'TODODIV2201' AND NVL(W.APPR_REJECT_YN, 'N') = 'Y') AS PAY_APP_REJECT_CNT,
+			(SELECT LISTAGG(D.USER_NM, ', ') WITHIN GROUP (ORDER BY D.SEQ) FROM TB_PM52D02 D WHERE D.TRIP_RPT_NO = RP.TRIP_RPT_NO) AS TRAVELER_LIST,
+			SUBSTR(RP.ACT_ST_DTM, 1, 10) || '~' || SUBSTR(RP.ACT_ED_DTM, 1, 10) AS TRIP_PERIOD,
+			0 AS CHG_CNT,
+			CAST(NULL AS NUMBER) AS CUR_REV_NO,
+			CAST(NULL AS VARCHAR2(20)) AS CHG_STS_CD,
+			CAST(NULL AS VARCHAR2(500)) AS CHG_REASON
+		  FROM TB_PM52M01 RP
+		 WHERE RP.TRIP_REQ_NO IS NULL
+		<if test="srchStDt != null and srchStDt != '' and srchEdDt != null and srchEdDt != ''">
+		   AND RP.ACT_ST_DTM &lt;= REPLACE(#{srchEdDt}, '-', '') || '235959'
+		   AND RP.ACT_ED_DTM &gt;= REPLACE(#{srchStDt}, '-', '') || '000000'
+		</if>
+		<if test="tripDiv != null and tripDiv != ''">
+		   AND NVL(RP.TRIP_DIV, 'PM51DIV10') = #{tripDiv}
+		</if>
+		<if test="travelerNm != null and travelerNm != ''">
+		   AND EXISTS (SELECT 1 FROM TB_PM52D02 D WHERE D.TRIP_RPT_NO = RP.TRIP_RPT_NO AND D.USER_NM LIKE '%' || #{travelerNm} || '%')
+		</if>
+		<if test="payYn != null and payYn != ''">
+			<if test="payYn == 'Y'.toString()">
+		   AND RP.PAY_DT IS NOT NULL
+			</if>
+			<if test="payYn == 'N'.toString()">
+		   AND RP.PAY_DT IS NULL
+			</if>
+		</if>
+		<if test="salesCd != null and salesCd != ''">
+		   AND (RP.SALES_CD LIKE '%' || #{salesCd} || '%' OR EXISTS (SELECT 1 FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = RP.TRIP_RPT_NO AND D3.SALES_CD LIKE '%' || #{salesCd} || '%'))
+		</if>
+		<if test="airStsCd != null and airStsCd != '' and airStsCd != 'NONE'.toString()">
+		   AND 1 = 2
+		</if>
+		</if>
+		 ORDER BY TRIP_ST_DTM DESC, TRIP_REQ_NO DESC
 	</select>
 
 	<!-- 출장신청서 마스터 상세 -->
@@ -869,11 +952,17 @@
 		)
 	</select>
 
-	<!-- 출장복명서의 연결 신청서 Sales Code 조회 -->
+	<!-- 출장복명서의 연결 신청서(또는 단독 당일출장 복명서) Sales Code 조회 -->
 	<select id="selectTripRptSalesCd" parameterType="Map" resultType="String">
-		SELECT M.SALES_CD
+		SELECT NVL(M.SALES_CD,
+			NVL(R.SALES_CD,
+				(SELECT D.SALES_CD FROM TB_PM52D03 D
+				  WHERE D.TRIP_RPT_NO = R.TRIP_RPT_NO
+				    AND D.SEQ = (SELECT MIN(SEQ) FROM TB_PM52D03 WHERE TRIP_RPT_NO = R.TRIP_RPT_NO)
+				    AND ROWNUM = 1)
+			)) AS SALES_CD
 		FROM TB_PM52M01 R
-		INNER JOIN TB_PM51M01 M
+		LEFT OUTER JOIN TB_PM51M01 M
 			ON M.TRIP_REQ_NO = R.TRIP_REQ_NO
 		WHERE R.TRIP_RPT_NO = #{tripRptNo}
 	</select>
@@ -890,7 +979,12 @@
 		FROM TB_PM52M01 R
 		INNER JOIN TB_PM52D01 D
 			ON D.TRIP_RPT_NO = R.TRIP_RPT_NO
-		WHERE R.TRIP_REQ_NO = #{tripReqNo}
+		<where>
+			<choose>
+				<when test="tripRptNo != null and tripRptNo != ''">R.TRIP_RPT_NO = #{tripRptNo}</when>
+				<otherwise>R.TRIP_REQ_NO = #{tripReqNo}</otherwise>
+			</choose>
+		</where>
 		GROUP BY
 			D.CURR_CD
 	</select>
@@ -901,7 +995,12 @@
 		FROM TB_PM52M01 R
 		INNER JOIN TB_PM52D02 T
 			ON T.TRIP_RPT_NO = R.TRIP_RPT_NO
-		WHERE R.TRIP_REQ_NO = #{tripReqNo}
+		<where>
+			<choose>
+				<when test="tripRptNo != null and tripRptNo != ''">R.TRIP_RPT_NO = #{tripRptNo}</when>
+				<otherwise>R.TRIP_REQ_NO = #{tripReqNo}</otherwise>
+			</choose>
+		</where>
 	</select>
 
 	<!-- 지급완료 처리용: 복명서 출장자별 경비(일비/숙박비) 합계 -->
@@ -912,7 +1011,12 @@
 		FROM TB_PM52M01 R
 		INNER JOIN TB_PM52D02 T
 			ON T.TRIP_RPT_NO = R.TRIP_RPT_NO
-		WHERE R.TRIP_REQ_NO = #{tripReqNo}
+		<where>
+			<choose>
+				<when test="tripRptNo != null and tripRptNo != ''">R.TRIP_RPT_NO = #{tripRptNo}</when>
+				<otherwise>R.TRIP_REQ_NO = #{tripReqNo}</otherwise>
+			</choose>
+		</where>
 	</select>
 
 	<!-- 출장복명서 신청인 및 신청인 팀장 결재선 -->
@@ -933,16 +1037,17 @@
 				'I' AS FLAG,
 				1 AS SORT_ORD
 			FROM TB_PM52M01 P
-			INNER JOIN TB_PM51M01 R ON R.TRIP_REQ_NO = P.TRIP_REQ_NO
+			LEFT OUTER JOIN TB_PM51M01 R ON R.TRIP_REQ_NO = P.TRIP_REQ_NO
 			INNER JOIN TB_CM06M01 M
-				ON M.ID = R.USER_ID
+				ON M.ID = NVL(R.USER_ID, NVL(P.USER_ID, P.CREAT_ID))
 			LEFT JOIN TB_CM04M01 D
 				ON D.DEPT_ID = M.DEPT_ID
 			LEFT JOIN TB_CM07M01 L
 				ON L.LEVEL_CD = M.LEVEL_CD
 			WHERE P.TRIP_RPT_NO = #{tripRptNo, jdbcType=VARCHAR}
 			UNION ALL
-			-- 출장자 본인이 팀장(타인의 APPDIV02 결재자)인 경우 본인을 팀장 결재선에 추가
+			-- 신청인이 팀장(TEAM01)이 아닌 경우 직속 팀장(TB_CM06M01.MNG_ID) 1명만 신청부서 결재선에 추가
+			-- (TB_BM13M01 APPDIV02 전체 조회 시 부사장 등 관리부서 결재자까지 중복 유입되는 문제 방지)
 			SELECT DISTINCT
 				M.ID AS USR_NM,
 				M.ID AS TODO_ID,
@@ -957,16 +1062,18 @@
 				'I' AS FLAG,
 				1 AS SORT_ORD
 			FROM TB_PM52M01 P
-			INNER JOIN TB_PM51M01 R ON R.TRIP_REQ_NO = P.TRIP_REQ_NO
-			INNER JOIN TB_BM13M01 B
-				ON B.ID = R.USER_ID AND B.APP_DIV = 'APPDIV02'
+			LEFT OUTER JOIN TB_PM51M01 R ON R.TRIP_REQ_NO = P.TRIP_REQ_NO
+			INNER JOIN TB_CM06M01 U
+				ON U.ID = NVL(R.USER_ID, NVL(P.USER_ID, P.CREAT_ID))
 			INNER JOIN TB_CM06M01 M
-				ON M.ID = B.APP_ID
+				ON M.ID = U.MNG_ID
 			LEFT JOIN TB_CM04M01 D
 				ON D.DEPT_ID = M.DEPT_ID
 			LEFT JOIN TB_CM07M01 L
 				ON L.LEVEL_CD = M.LEVEL_CD
 			WHERE P.TRIP_RPT_NO = #{tripRptNo, jdbcType=VARCHAR}
+			  AND NVL(U.TEAM_MANAGER, 'N') &lt;&gt; 'TEAM01'
+			  AND M.ID &lt;&gt; U.ID
 			UNION ALL
 			SELECT
 				M.ID AS USR_NM,
@@ -1001,7 +1108,8 @@
 			AND M.ACT_ED_DTM &gt;= REPLACE(#{srchStDt}, '-', '') || '000000'
 		</if>
 		<if test="tripDiv != null and tripDiv != ''">
-			AND EXISTS (SELECT 1 FROM TB_PM51M01 R WHERE R.TRIP_REQ_NO = M.TRIP_REQ_NO AND R.TRIP_DIV = #{tripDiv})
+			AND (EXISTS (SELECT 1 FROM TB_PM51M01 R WHERE R.TRIP_REQ_NO = M.TRIP_REQ_NO AND R.TRIP_DIV = #{tripDiv})
+				 OR (M.TRIP_REQ_NO IS NULL AND NVL(M.TRIP_DIV, 'PM51DIV10') = #{tripDiv}))
 		</if>
 		<if test="payYn != null and payYn != ''">
 			<if test="payYn == 'Y'.toString()">
@@ -1019,6 +1127,7 @@
 			M.CO_CD,
 			M.TRIP_RPT_NO,
 			M.TRIP_REQ_NO,
+			NVL(M.DAY_TRIP_YN, CASE WHEN M.TRIP_REQ_NO IS NULL THEN 'Y' ELSE 'N' END) AS DAY_TRIP_YN,
 			M.ACT_ST_DTM,
 			M.ACT_ED_DTM,
 			SUBSTR(M.ACT_ST_DTM, 1, 10) || '~' || SUBSTR(M.ACT_ED_DTM, 1, 10) AS ACT_PERIOD,
@@ -1039,19 +1148,21 @@
 			FN_CM06M01_ID_TO_NM(M.PAY_ID) AS PAY_NM,
 			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_RPT_NO AND TODO_DIV2_CODE_ID = 'TODODIV2201') AS PAY_APP_TOT_CNT,
 			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_RPT_NO AND TODO_DIV2_CODE_ID = 'TODODIV2201' AND SANCTN_STTUS = 'Y') AS PAY_APP_DONE_CNT,
-			R.TRIP_DIV,
-			FN_CM05M01_CD_TO_NM(R.TRIP_DIV) AS TRIP_DIV_NM,
-			R.TRIP_TYPE_CDS,
-			FN_CM05M01_CD_TO_NM(R.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
-			R.TRIP_PLACE,
-			R.EQUIP_NM,
-			R.SALES_CD,
-			R.CLNT_CD,
-			(SELECT CLNT_NM FROM TB_BM02M01 WHERE CLNT_CD = R.CLNT_CD) AS CLNT_NM,
-			R.CLNT_PJT,
-			FN_CM05M01_CD_TO_NM(R.CLNT_PJT) AS CLNT_PJT_NM,
-			R.CURR_CD,
-			FN_CM05M01_CD_TO_NM(R.CURR_CD) AS CURR_CD_NM,
+			NVL(R.TRIP_DIV, NVL(M.TRIP_DIV, 'PM51DIV10')) AS TRIP_DIV,
+			FN_CM05M01_CD_TO_NM(NVL(R.TRIP_DIV, NVL(M.TRIP_DIV, 'PM51DIV10'))) AS TRIP_DIV_NM,
+			NVL(R.TRIP_TYPE_CDS, M.TRIP_TYPE_CDS) AS TRIP_TYPE_CDS,
+			FN_CM05M01_CD_TO_NM(NVL(R.TRIP_TYPE_CDS, M.TRIP_TYPE_CDS)) AS TRIP_TYPE_CDS_NM,
+			NVL(R.TRIP_PLACE, M.TRIP_PLACE) AS TRIP_PLACE,
+			NVL(R.EQUIP_NM, NVL(M.EQUIP_NM, (SELECT D3.EQUIP_NM FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = M.TRIP_RPT_NO AND ROWNUM = 1))) AS EQUIP_NM,
+			NVL(R.SALES_CD, NVL(M.SALES_CD, (SELECT D3.SALES_CD FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = M.TRIP_RPT_NO AND ROWNUM = 1))) AS SALES_CD,
+			NVL(R.CLNT_CD, M.CLNT_CD) AS CLNT_CD,
+			NVL((SELECT CLNT_NM FROM TB_BM02M01 WHERE CLNT_CD = NVL(R.CLNT_CD, M.CLNT_CD) AND ROWNUM = 1),
+				(SELECT D3.CLNT_NM FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = M.TRIP_RPT_NO AND ROWNUM = 1)) AS CLNT_NM,
+			NVL(R.CLNT_PJT, M.CLNT_PJT) AS CLNT_PJT,
+			NVL(FN_CM05M01_CD_TO_NM(NVL(R.CLNT_PJT, M.CLNT_PJT)),
+				(SELECT D3.CLNT_PJT_NM FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = M.TRIP_RPT_NO AND ROWNUM = 1)) AS CLNT_PJT_NM,
+			NVL(R.CURR_CD, NVL(M.CURR_CD, 'CURR01')) AS CURR_CD,
+			FN_CM05M01_CD_TO_NM(NVL(R.CURR_CD, NVL(M.CURR_CD, 'CURR01'))) AS CURR_CD_NM,
 			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_RPT_NO AND TODO_DIV2_CODE_ID = 'TODODIV2200') AS APP_TOT_CNT,
 			(SELECT COUNT(*) FROM TB_WB20M03 WHERE TODO_NO = M.TRIP_RPT_NO AND TODO_DIV2_CODE_ID = 'TODODIV2200' AND SANCTN_STTUS = 'Y') AS APP_DONE_CNT,
 			/* 삭제 가능 판정용: 신청자 본인 결재(순번 1 또는 신청자 ID) 제외, 반려 문서는 0 (PM5102P01 hasCompletedRptApproval 과 동일 기준) */
@@ -1060,21 +1171,21 @@
 			    AND W.TODO_DIV2_CODE_ID = 'TODODIV2200'
 			    AND W.SANCTN_STTUS = 'Y'
 			    AND W.SANCTN_SN &gt; 1
-			    AND LOWER(TRIM(W.TODO_ID)) &lt;&gt; LOWER(TRIM(R.USER_ID))
+			    AND LOWER(TRIM(W.TODO_ID)) &lt;&gt; LOWER(TRIM(NVL(R.USER_ID, NVL(M.USER_ID, M.CREAT_ID))))
 			    AND NOT EXISTS (SELECT 1 FROM TB_WB20M03 RJ
 			                     WHERE RJ.TODO_NO = M.TRIP_RPT_NO
 			                       AND RJ.TODO_DIV2_CODE_ID = 'TODODIV2200'
 			                       AND NVL(RJ.APPR_REJECT_YN, 'N') = 'Y')) AS APP_OTHER_DONE_CNT,
 			(SELECT LISTAGG(D.USER_NM, ', ') WITHIN GROUP (ORDER BY D.SEQ) FROM TB_PM52D02 D WHERE D.TRIP_RPT_NO = M.TRIP_RPT_NO) AS TRAVELER_LIST
 		FROM TB_PM52M01 M
-		INNER JOIN TB_PM51M01 R ON M.TRIP_REQ_NO = R.TRIP_REQ_NO
+		LEFT OUTER JOIN TB_PM51M01 R ON M.TRIP_REQ_NO = R.TRIP_REQ_NO
 		WHERE 1 = 1
 		<if test="srchStDt != null and srchStDt != '' and srchEdDt != null and srchEdDt != ''">
 			AND M.ACT_ST_DTM &lt;= REPLACE(#{srchEdDt}, '-', '') || '235959'
 			AND M.ACT_ED_DTM &gt;= REPLACE(#{srchStDt}, '-', '') || '000000'
 		</if>
 		<if test="tripDiv != null and tripDiv != ''">
-			AND R.TRIP_DIV = #{tripDiv}
+			AND NVL(R.TRIP_DIV, NVL(M.TRIP_DIV, 'PM51DIV10')) = #{tripDiv}
 		</if>
 		<if test="payYn != null and payYn != ''">
 			<if test="payYn == 'Y'.toString()">
@@ -1088,7 +1199,8 @@
 			AND M.TRIP_REQ_NO = #{tripReqNo}
 		</if>
 		<if test="salesCd != null and salesCd != ''">
-			AND R.SALES_CD LIKE '%' || #{salesCd} || '%'
+			AND (NVL(R.SALES_CD, M.SALES_CD) LIKE '%' || #{salesCd} || '%'
+				 OR EXISTS (SELECT 1 FROM TB_PM52D03 D3 WHERE D3.TRIP_RPT_NO = M.TRIP_RPT_NO AND D3.SALES_CD LIKE '%' || #{salesCd} || '%'))
 		</if>
 		<if test="travelerNm != null and travelerNm != ''">
 			AND EXISTS (
@@ -1134,6 +1246,25 @@
 			TRIP_RPT_NO,
 			CO_CD,
 			TRIP_REQ_NO,
+			NVL(DAY_TRIP_YN, CASE WHEN TRIP_REQ_NO IS NULL THEN 'Y' ELSE 'N' END) AS DAY_TRIP_YN,
+			USER_ID,
+			FN_CM06M01_ID_TO_NM(USER_ID) AS USER_NM,
+			TRIP_DIV,
+			FN_CM05M01_CD_TO_NM(TRIP_DIV) AS TRIP_DIV_NM,
+			TRIP_TYPE_CDS,
+			FN_CM05M01_CD_TO_NM(TRIP_TYPE_CDS) AS TRIP_TYPE_CDS_NM,
+			TRIP_NATION_NM,
+			TRIP_PLACE,
+			SALES_CD,
+			CLNT_CD,
+			(SELECT CLNT_NM FROM TB_BM02M01 WHERE CLNT_CD = TB_PM52M01.CLNT_CD AND ROWNUM = 1) AS CLNT_NM,
+			CLNT_PJT,
+			FN_CM05M01_CD_TO_NM(CLNT_PJT) AS CLNT_PJT_NM,
+			EQUIP_NM,
+			PM_ID,
+			FN_CM06M01_ID_TO_NM(PM_ID) AS PM_NM,
+			CURR_CD,
+			FN_CM05M01_CD_TO_NM(CURR_CD) AS CURR_CD_NM,
 			ACT_ST_DTM,
 			ACT_ED_DTM,
 			TRIP_PURPOSE,
@@ -1406,14 +1537,20 @@
 			SELECT 'BR' || TO_CHAR(SYSDATE, 'YYYYMMDD') || '-' || LPAD(MOD(TB_PM52M01_SQ01.NEXTVAL, 10000), 4, '0') FROM DUAL
 		</selectKey>
 		INSERT INTO TB_PM52M01 (
-			TRIP_RPT_NO, CO_CD, TRIP_REQ_NO, ACT_ST_DTM, ACT_ED_DTM, TRIP_PURPOSE, TRIP_RESULT,
+			TRIP_RPT_NO, CO_CD, TRIP_REQ_NO,
+			DAY_TRIP_YN, USER_ID, TRIP_DIV, TRIP_TYPE_CDS, TRIP_NATION_NM, TRIP_PLACE,
+			SALES_CD, CLNT_CD, CLNT_PJT, EQUIP_NM, PM_ID, CURR_CD,
+			ACT_ST_DTM, ACT_ED_DTM, TRIP_PURPOSE, TRIP_RESULT,
 			SELF_EVAL_CD, DEPT_EVAL_CD, FINAL_EVAL_CD, SPECIAL_NOTE, EXTEND_RSN, MINUTES_MISS_RSN,
 			ADV_RCV_AMT_KRW, ADV_RCV_AMT_USD, ADV_RCV_AMT_USD2, SETTLE_AMT_KRW, SETTLE_AMT_USD, SETTLE_AMT_USD2,
 			SPRT_EVAL_CD, APRV_EVAL_CD, CTRT_APPROVAL_NO, CTRT_NO,
 			APRV_STS_CD, FILE_TRGT_KEY,
 			CREAT_ID, CREAT_PGM, CREAT_DTTM
 		) VALUES (
-			#{tripRptNo}, #{coCd}, #{tripReqNo}, #{actStDtm}, #{actEdDtm}, #{tripPurpose}, #{tripResult},
+			#{tripRptNo}, #{coCd}, NULLIF(TRIM(#{tripReqNo, jdbcType=VARCHAR}), ''),
+			NVL(#{dayTripYn, jdbcType=VARCHAR}, 'N'), #{reqId, jdbcType=VARCHAR}, #{tripDiv, jdbcType=VARCHAR}, #{tripTypeCds, jdbcType=VARCHAR}, #{tripNationNm, jdbcType=VARCHAR}, #{tripPlace, jdbcType=VARCHAR},
+			#{salesCd, jdbcType=VARCHAR}, #{clntCd, jdbcType=VARCHAR}, #{clntPjt, jdbcType=VARCHAR}, #{equipNm, jdbcType=VARCHAR}, #{pmId, jdbcType=VARCHAR}, #{currCd, jdbcType=VARCHAR},
+			#{actStDtm}, #{actEdDtm}, #{tripPurpose}, #{tripResult},
 			#{selfEvalCd}, #{deptEvalCd}, #{finalEvalCd}, #{specialNote}, #{extendRsn}, #{minutesMissRsn},
 			#{advRcvAmtKrw}, #{advRcvAmtUsd}, #{advRcvAmtUsd2, jdbcType=NUMERIC}, #{settleAmtKrw}, #{settleAmtUsd}, #{settleAmtUsd2, jdbcType=NUMERIC},
 			#{sprtEvalCd}, #{aprvEvalCd}, #{ctrtApprovalNo, jdbcType=VARCHAR}, #{ctrtNo, jdbcType=VARCHAR},
@@ -1455,13 +1592,16 @@
 		AND D.TRIP_ED_DTM &gt;= REPLACE(#{tripStDate}, '-', '') || '000000'
 		UNION ALL
 		SELECT '출장복명서' AS DOC_TYPE, R.TRIP_RPT_NO AS DOC_NO, D2.TRIP_ST_DTM, D2.TRIP_ED_DTM,
-		       M2.TRIP_PLACE, FN_CM05M01_CD_TO_NM(M2.TRIP_TYPE_CDS) AS TRIP_TYPE_NM
+		       NVL(M2.TRIP_PLACE, R.TRIP_PLACE) AS TRIP_PLACE, FN_CM05M01_CD_TO_NM(NVL(M2.TRIP_TYPE_CDS, R.TRIP_TYPE_CDS)) AS TRIP_TYPE_NM
 		FROM TB_PM52D02 D2
 		INNER JOIN TB_PM52M01 R ON R.TRIP_RPT_NO = D2.TRIP_RPT_NO
 		LEFT JOIN TB_PM51M01 M2 ON M2.TRIP_REQ_NO = R.TRIP_REQ_NO
 		WHERE D2.USER_ID = #{userId}
 		<if test="tripReqNo != null and tripReqNo != ''">
-			AND R.TRIP_REQ_NO != #{tripReqNo}
+			AND NVL(R.TRIP_REQ_NO, '-') != #{tripReqNo}
+		</if>
+		<if test="tripRptNo != null and tripRptNo != ''">
+			AND R.TRIP_RPT_NO != #{tripRptNo}
 		</if>
 		AND D2.TRIP_ST_DTM &lt;= REPLACE(#{tripEdDate}, '-', '') || '235959'
 		AND D2.TRIP_ED_DTM &gt;= REPLACE(#{tripStDate}, '-', '') || '000000'
@@ -1484,7 +1624,10 @@
 		INNER JOIN TB_PM52M01 R ON R.TRIP_RPT_NO = D2.TRIP_RPT_NO
 		WHERE D2.USER_ID = #{userId, jdbcType=VARCHAR}
 		<if test="tripReqNo != null and tripReqNo != ''">
-			AND R.TRIP_REQ_NO != #{tripReqNo, jdbcType=VARCHAR}
+			AND NVL(R.TRIP_REQ_NO, '-') != #{tripReqNo, jdbcType=VARCHAR}
+		</if>
+		<if test="tripRptNo != null and tripRptNo != ''">
+			AND R.TRIP_RPT_NO != #{tripRptNo, jdbcType=VARCHAR}
 		</if>
 		AND D2.TRIP_ST_DTM &lt;= REPLACE(#{monthEdDt, jdbcType=VARCHAR}, '-', '') || '235959'
 		AND D2.TRIP_ED_DTM &gt;= REPLACE(#{monthStDt, jdbcType=VARCHAR}, '-', '') || '000000'
@@ -1515,6 +1658,19 @@
 	<update id="updateTripRptM01" parameterType="Map">
 		UPDATE TB_PM52M01
 		SET
+			<if test="dayTripYn == 'Y'.toString()">
+				USER_ID = NVL(#{reqId, jdbcType=VARCHAR}, USER_ID),
+				TRIP_DIV = NVL(#{tripDiv, jdbcType=VARCHAR}, 'PM51DIV10'),
+				TRIP_TYPE_CDS = #{tripTypeCds, jdbcType=VARCHAR},
+				TRIP_NATION_NM = #{tripNationNm, jdbcType=VARCHAR},
+				TRIP_PLACE = #{tripPlace, jdbcType=VARCHAR},
+				SALES_CD = #{salesCd, jdbcType=VARCHAR},
+				CLNT_CD = #{clntCd, jdbcType=VARCHAR},
+				CLNT_PJT = #{clntPjt, jdbcType=VARCHAR},
+				EQUIP_NM = #{equipNm, jdbcType=VARCHAR},
+				PM_ID = #{pmId, jdbcType=VARCHAR},
+				CURR_CD = NVL(#{currCd, jdbcType=VARCHAR}, 'CURR01'),
+			</if>
 			ACT_ST_DTM = #{actStDtm},
 			ACT_ED_DTM = #{actEdDtm},
 			TRIP_PURPOSE = #{tripPurpose},
@@ -1626,6 +1782,13 @@
 			<if test="actStDtm != null and actStDtm != '' and actEdDtm != null and actEdDtm != ''">
 				ACT_ST_DTM = #{actStDtm, jdbcType=VARCHAR},
 				ACT_ED_DTM = #{actEdDtm, jdbcType=VARCHAR},
+			</if>
+			<if test="dayTripYn == 'Y'.toString()">
+				<if test="salesCd != null and salesCd != ''">SALES_CD = #{salesCd, jdbcType=VARCHAR},</if>
+				<if test="clntCd != null and clntCd != ''">CLNT_CD = #{clntCd, jdbcType=VARCHAR},</if>
+				<if test="clntPjt != null and clntPjt != ''">CLNT_PJT = #{clntPjt, jdbcType=VARCHAR},</if>
+				<if test="equipNm != null and equipNm != ''">EQUIP_NM = #{equipNm, jdbcType=VARCHAR},</if>
+				<if test="pmId != null and pmId != ''">PM_ID = #{pmId, jdbcType=VARCHAR},</if>
 			</if>
 			ADV_RCV_AMT_KRW = #{advRcvAmtKrw, jdbcType=NUMERIC},
 			ADV_RCV_AMT_USD = #{advRcvAmtUsd, jdbcType=NUMERIC},

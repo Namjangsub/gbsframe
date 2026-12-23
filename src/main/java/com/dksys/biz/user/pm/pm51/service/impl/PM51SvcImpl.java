@@ -1371,13 +1371,21 @@ public class PM51SvcImpl implements PM51Svc {
 		Map<String, String> m02 = pm51Mapper.selectTripRptM01(paramMap);
 		List<Map<String, String>> d03 = pm51Mapper.selectTripRptD01(paramMap);
 		List<Map<String, String>> d02 = pm51Mapper.selectTripRptD02(paramMap);
-		if (m02 != null) {
-			paramMap.put("tripReqNo", m02.get("tripReqNo"));
+		String tripReqNo = (m02 != null) ? m02.get("tripReqNo") : null;
+		Map<String, String> m01 = null;
+		List<Map<String, String>> d01 = new ArrayList<>();
+		List<Map<String, String>> reqExpItems = new ArrayList<>();
+		List<Map<String, String>> reqProjectList = new ArrayList<>();
+		if (hasText(tripReqNo)) {
+			paramMap.put("tripReqNo", tripReqNo);
+			m01 = pm51Mapper.selectTripReqM01(paramMap);
+			d01 = pm51Mapper.selectTripReqD01(paramMap);
+			reqExpItems = pm51Mapper.selectTripReqD02(paramMap);
+			reqProjectList = pm51Mapper.selectTripReqD03(paramMap);
+		} else if (m02 != null) {
+			// 당일출장 단독 복명서(TRIP_REQ_NO 없음): m02 기본정보를 m01 호환 구조로 구성
+			m01 = buildStandaloneReqCompatMap(m02);
 		}
-		Map<String, String> m01 = pm51Mapper.selectTripReqM01(paramMap);
-		List<Map<String, String>> d01 = pm51Mapper.selectTripReqD01(paramMap);
-		List<Map<String, String>> reqExpItems = pm51Mapper.selectTripReqD02(paramMap);
-		List<Map<String, String>> reqProjectList = pm51Mapper.selectTripReqD03(paramMap);
 		List<Map<String, String>> rptProjectList = pm51Mapper.selectTripRptD03(paramMap);
 		List<Map<String, String>> rptCardList = pm51Mapper.selectTripRptD04(paramMap);
 		List<Map<String, String>> rptDailyList = pm51Mapper.selectTripRptD05(paramMap);
@@ -1417,6 +1425,106 @@ public class PM51SvcImpl implements PM51Svc {
 		return result;
 	}
 
+	private Map<String, String> buildStandaloneReqCompatMap(Map<String, String> m02) {
+		Map<String, String> compat = new HashMap<>();
+		if (m02 == null) return compat;
+		String applicantId = hasText(m02.get("userId")) ? m02.get("userId") : m02.get("creatId");
+		compat.put("coCd", m02.get("coCd"));
+		compat.put("tripReqNo", "");
+		compat.put("dayTripYn", "Y");
+		compat.put("tripDiv", hasText(m02.get("tripDiv")) ? m02.get("tripDiv") : "PM51DIV10");
+		compat.put("tripDivNm", hasText(m02.get("tripDivNm")) ? m02.get("tripDivNm") : "국내");
+		compat.put("tripTypeCds", m02.get("tripTypeCds"));
+		compat.put("tripTypeCdsNm", m02.get("tripTypeCdsNm"));
+		compat.put("tripNationNm", hasText(m02.get("tripNationNm")) ? m02.get("tripNationNm") : "");
+		compat.put("tripPlace", m02.get("tripPlace"));
+		compat.put("salesCd", m02.get("salesCd"));
+		compat.put("clntCd", m02.get("clntCd"));
+		compat.put("clntNm", m02.get("clntNm"));
+		compat.put("clntPjt", m02.get("clntPjt"));
+		compat.put("clntPjtNm", m02.get("clntPjtNm"));
+		compat.put("equipNm", m02.get("equipNm"));
+		compat.put("pmId", m02.get("pmId"));
+		compat.put("pmNm", m02.get("pmNm"));
+		compat.put("currCd", hasText(m02.get("currCd")) ? m02.get("currCd") : "CURR01");
+		compat.put("currCdNm", hasText(m02.get("currCdNm")) ? m02.get("currCdNm") : "원화");
+		compat.put("userId", applicantId);
+		compat.put("reqId", applicantId);
+		compat.put("userNm", m02.get("userNm"));
+		compat.put("reqDt", m02.get("rptDt"));
+		compat.put("tripStDtm", m02.get("actStDtm"));
+		compat.put("tripEdDtm", m02.get("actEdDtm"));
+		compat.put("nightCnt", "0");
+		compat.put("dayCnt", "1");
+		compat.put("ctrtApprovalNo", m02.get("ctrtApprovalNo"));
+		compat.put("ctrtNo", m02.get("ctrtNo"));
+		return compat;
+	}
+
+	private void normalizeDayTripRptParam(Map<String, String> paramMap, Gson gsonDtl, Type dtlMap) {
+		paramMap.put("dayTripYn", "Y");
+		paramMap.put("tripReqNo", null);
+		paramMap.put("tripDiv", "PM51DIV10"); // 당일출장 국내 고정
+		paramMap.put("tripNationNm", "");
+		if (!hasText(paramMap.get("currCd"))) {
+			paramMap.put("currCd", "CURR01");
+		}
+		if (!hasText(paramMap.get("reqId")) && hasText(paramMap.get("userId"))) {
+			paramMap.put("reqId", paramMap.get("userId"));
+		}
+
+		// 실제 출장기간 동일 일자 검증 (0박 1일)
+		String stDigits = paramMap.get("actStDtm") != null ? paramMap.get("actStDtm").replaceAll("[^0-9]", "") : "";
+		String edDigits = paramMap.get("actEdDtm") != null ? paramMap.get("actEdDtm").replaceAll("[^0-9]", "") : "";
+		if (stDigits.length() >= 8 && edDigits.length() >= 8 && !stDigits.substring(0, 8).equals(edDigits.substring(0, 8))) {
+			throw new RuntimeException("당일출장 복명서는 출발일자와 도착일자가 동일해야 합니다. (숙박 출장은 출장신청서를 등록해 주세요.)");
+		}
+
+		// 프로젝트 1건 이상 및 당일 일자 검증 + 첫 행 기준 대표정보 백필
+		List<Map<String, String>> projectList = gsonDtl.fromJson(paramMap.get("rptProjectArr"), dtlMap);
+		if (projectList == null || projectList.isEmpty()) {
+			throw new RuntimeException("당일출장 복명서는 프로젝트를 1건 이상 등록해야 합니다.");
+		}
+		String commonDay = stDigits.length() >= 8 ? stDigits.substring(0, 8) : null;
+		for (Map<String, String> p : projectList) {
+			String pSt = p.get("stDt") != null ? p.get("stDt").replaceAll("[^0-9]", "") : "";
+			String pEd = p.get("edDt") != null ? p.get("edDt").replaceAll("[^0-9]", "") : "";
+			if (pSt.length() >= 8 && pEd.length() >= 8 && !pSt.substring(0, 8).equals(pEd.substring(0, 8))) {
+				throw new RuntimeException("당일출장 프로젝트의 시작일과 종료일은 동일해야 합니다.");
+			}
+			if (pSt.length() >= 8) {
+				String d = pSt.substring(0, 8);
+				if (commonDay == null) {
+					commonDay = d;
+				} else if (!commonDay.equals(d)) {
+					throw new RuntimeException("당일출장의 모든 프로젝트와 출장자 일정은 동일한 날짜여야 합니다.");
+				}
+			}
+			if (!hasText(p.get("tripCondCd"))) {
+				throw new RuntimeException("당일출장 프로젝트의 출장조건을 선택해 주세요.");
+			}
+		}
+		Map<String, String> firstProject = projectList.get(0);
+		if (!hasText(paramMap.get("salesCd")) && hasText(firstProject.get("salesCd"))) {
+			paramMap.put("salesCd", firstProject.get("salesCd"));
+		}
+		if (!hasText(paramMap.get("clntCd")) && hasText(firstProject.get("clntCd"))) {
+			paramMap.put("clntCd", firstProject.get("clntCd"));
+		}
+		if (!hasText(paramMap.get("clntPjt")) && hasText(firstProject.get("clntPjt"))) {
+			paramMap.put("clntPjt", firstProject.get("clntPjt"));
+		}
+		if (!hasText(paramMap.get("equipNm")) && hasText(firstProject.get("equipNm"))) {
+			paramMap.put("equipNm", firstProject.get("equipNm"));
+		}
+		if (!hasText(paramMap.get("pmId")) && hasText(firstProject.get("pmId"))) {
+			paramMap.put("pmId", firstProject.get("pmId"));
+		}
+		if (!hasText(paramMap.get("tripPlace")) && hasText(firstProject.get("clntNm"))) {
+			paramMap.put("tripPlace", firstProject.get("clntNm"));
+		}
+	}
+
 	@Override
 	public int insertTripRpt(Map<String, String> paramMap, MultipartHttpServletRequest mRequest) throws Exception {
 		Gson gsonDtl = new GsonBuilder().disableHtmlEscaping().create();
@@ -1428,11 +1536,13 @@ public class PM51SvcImpl implements PM51Svc {
 			if (reqMap != null && "APRVSTS00".equals(reqMap.get("aprvStsCd"))) {
 				throw new RuntimeException("임시저장 상태의 출장신청서는 출장복명서를 작성할 수 없습니다. 먼저 출장신청서를 확정(저장+결재요청)해 주세요.");
 			}
-		}
-
-		int existCnt = pm51Mapper.selectTripRptExists(paramMap);
-		if (existCnt > 0) {
-			throw new RuntimeException("이미 복명서가 존재합니다");
+			int existCnt = pm51Mapper.selectTripRptExists(paramMap);
+			if (existCnt > 0) {
+				throw new RuntimeException("이미 복명서가 존재합니다");
+			}
+		} else {
+			// 당일출장 단독 복명서 정규화 및 검증
+			normalizeDayTripRptParam(paramMap, gsonDtl, dtlMap);
 		}
 
 		// 마감 검증: actStDtm, actEdDtm (14자리 YYYYMMDDHHMMSS)
@@ -1603,6 +1713,10 @@ public class PM51SvcImpl implements PM51Svc {
 		String actEdDtm = paramMap.get("actEdDtm");
 		if ((actStDtm != null && !actStDtm.isEmpty()) || (actEdDtm != null && !actEdDtm.isEmpty())) {
 			pm30Svc.assertNotClosed(actStDtm, actEdDtm);
+		}
+
+		if ("Y".equals(paramMap.get("dayTripYn")) || (orgRptMap != null && ("Y".equals(orgRptMap.get("dayTripYn")) || !hasText(orgRptMap.get("tripReqNo"))))) {
+			normalizeDayTripRptParam(paramMap, gsonDtl, dtlMap);
 		}
 
 		int result = pm51Mapper.updateTripRptM01(paramMap);
@@ -1778,18 +1892,23 @@ public class PM51SvcImpl implements PM51Svc {
 			throw new RuntimeException("출장복명서 정보를 찾을 수 없습니다.");
 		}
 
-		Map<String, String> reqParam = new HashMap<>();
-		reqParam.put("tripReqNo", m02.get("tripReqNo"));
-		Map<String, String> m01 = pm51Mapper.selectTripReqM01(reqParam);
-		if (m01 == null) {
-			throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
+		Map<String, String> m01 = null;
+		if (hasText(m02.get("tripReqNo"))) {
+			Map<String, String> reqParam = new HashMap<>();
+			reqParam.put("tripReqNo", m02.get("tripReqNo"));
+			m01 = pm51Mapper.selectTripReqM01(reqParam);
+			if (m01 == null) {
+				throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
+			}
 		}
 		// 관리부서 결재까지 최종 완료된 출장복명서는 수정 불가
 		if (hasCompletedApproval(paramMap, true)) {
 			throw new RuntimeException("최종 결재 완료된 출장복명서는 수정할 수 없습니다.");
 		}
 
-		String applicantId = m01.get("userId");
+		String applicantId = (m01 != null && hasText(m01.get("userId")))
+				? m01.get("userId")
+				: (hasText(m02.get("userId")) ? m02.get("userId") : m02.get("creatId"));
 		String callerId = paramMap.get("userId");
 
 		Map<String, String> userInfoParam = new HashMap<>();
@@ -2404,12 +2523,20 @@ public class PM51SvcImpl implements PM51Svc {
 				Map<String, String> rptParam = new HashMap<>();
 				rptParam.put("tripRptNo", paramMap.get("tripRptNo"));
 				Map<String, String> rptM01 = pm51Mapper.selectTripRptM01(rptParam);
-				if (rptM01 != null && hasText(rptM01.get("tripReqNo"))) {
-					Map<String, String> reqParam = new HashMap<>();
-					reqParam.put("tripReqNo", rptM01.get("tripReqNo"));
-					Map<String, String> reqM01 = pm51Mapper.selectTripReqM01(reqParam);
-					if (reqM01 != null && hasText(reqM01.get("userId"))) {
-						return reqM01.get("userId").trim();
+				if (rptM01 != null) {
+					if (hasText(rptM01.get("tripReqNo"))) {
+						Map<String, String> reqParam = new HashMap<>();
+						reqParam.put("tripReqNo", rptM01.get("tripReqNo"));
+						Map<String, String> reqM01 = pm51Mapper.selectTripReqM01(reqParam);
+						if (reqM01 != null && hasText(reqM01.get("userId"))) {
+							return reqM01.get("userId").trim();
+						}
+					}
+					if (hasText(rptM01.get("userId"))) {
+						return rptM01.get("userId").trim();
+					}
+					if (hasText(rptM01.get("creatId"))) {
+						return rptM01.get("creatId").trim();
 					}
 				}
 			}
@@ -3403,11 +3530,13 @@ public class PM51SvcImpl implements PM51Svc {
 			throw new RuntimeException("출장복명서 정보를 찾을 수 없습니다.");
 		}
 
-		Map<String, String> reqParam = new HashMap<>();
-		reqParam.put("tripReqNo", m02.get("tripReqNo"));
-		Map<String, String> m01 = pm51Mapper.selectTripReqM01(reqParam);
-		if (m01 == null) {
-			throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
+		if (hasText(m02.get("tripReqNo"))) {
+			Map<String, String> reqParam = new HashMap<>();
+			reqParam.put("tripReqNo", m02.get("tripReqNo"));
+			Map<String, String> m01 = pm51Mapper.selectTripReqM01(reqParam);
+			if (m01 == null) {
+				throw new RuntimeException("출장신청서 정보를 찾을 수 없습니다.");
+			}
 		}
 		if (hasText(m02.get("payDt"))) {
 			throw new RuntimeException("이미 지급완료 처리된 출장복명서는 수정할 수 없습니다.");
@@ -3448,6 +3577,24 @@ public class PM51SvcImpl implements PM51Svc {
 						travelerMap.put("tripRptNo", tripRptNo);
 						travelerMap.put("coCd", (String) paramMap.get("coCd"));
 						pm51Mapper.insertTripRptD02(travelerMap);
+					}
+				}
+			}
+		}
+
+		// 프로젝트 상세 (TB_PM52D03) 저장 (자금집행담당자 수정 지원, 전송된 경우)
+		if (paramMap.containsKey("rptProjectArr")) {
+			String rptProjectArrStr = (String) paramMap.get("rptProjectArr");
+			if (hasText(rptProjectArrStr)) {
+				List<Map<String, String>> rptProjectArr = gsonDtl.fromJson(rptProjectArrStr, dtlMap);
+				if (rptProjectArr != null && !rptProjectArr.isEmpty()) {
+					pm51Mapper.deleteTripRptD03(delParam);
+					for (Map<String, String> projectMap : rptProjectArr) {
+						projectMap.put("tripRptNo", tripRptNo);
+						if (!hasText(projectMap.get("coCd"))) {
+							projectMap.put("coCd", (String) paramMap.get("coCd"));
+						}
+						pm51Mapper.insertTripRptD03(projectMap);
 					}
 				}
 			}
