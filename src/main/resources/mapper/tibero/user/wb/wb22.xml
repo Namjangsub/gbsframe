@@ -1565,616 +1565,712 @@
 	</update>
 
 	<select id="selectWbsSjListCount" parameterType="Map" resultType="int">
-			WITH SUBJ AS --과제정보
-				(
-				SELECT X.FILE_TRGT_KEY
-						, X.CO_CD                                                       AS CO_CD              --회사코드
-						, X.SALES_CD                                                    AS SALES_CD           --SALES Code
-						, X.SJ_NO                                                       AS SJ_NO              --과제번호
-						, X.SJ_NM                                                       AS SJ_NM              --과제명
-						, X.VER_NO                                                      AS VER_NO             --버젼
-						, X.MKER_DIV                                                    AS MKER_DIV           --제작처구분
-						, (SELECT FN_CM05M01_CD_TO_NM(X.MKER_DIV) FROM DUAL)           AS MKER_DIV_NM        --제작처구분명
-						, X.MKER_CD                                                     AS MKER_CD            --제작처코드
-						, BM.CLNT_NM                                                    AS MKER_NM            --제작처명
-						, X.SMRIZE_ID                                                   AS SMRIZE_ID          --총괄PM ID
-						, (SELECT FN_CM06M01_ID_TO_NM(X.SMRIZE_ID) FROM DUAL)          AS SMRIZE_NM          --총괄PM명
-						, TO_CHAR(X.BEGIN_DT, 'YYYY-MM-DD')                             AS BEGIN_DT           --시작일
-						, TO_CHAR(X.DE_DT, 'YYYY-MM-DD')                                AS DE_DT              --출고일
-						, TO_CHAR(X.ACPTNC_DT, 'YYYY-MM-DD')                            AS ACPTNC_DT          --완료검수일
-						, TO_CHAR(X.REQRE_DAYCNT)                                       AS REQRE_DAYCNT       --소요일수
-						, X.CLOSE_YN                                                    AS CLOSE_YN           --확정유무
-						, X.DSGN_DIF_CODE_ID                                            AS DSGN_DIF_CODE_ID   --설계난이도
-						, (SELECT FN_CM05M01_CD_TO_NM(X.DSGN_DIF_CODE_ID) FROM DUAL)   AS DSGN_DIF_CODE_NM   --설계난이도
-						, X.DSGN_PLAN_HOUR                                              AS DSGN_PLAN_HOUR     --설계계획공수
-						, X.PRDCTN_DIF_CODE_ID                                          AS PRDCTN_DIF_CODE_ID --생산난이도
-						, (SELECT FN_CM05M01_CD_TO_NM(X.PRDCTN_DIF_CODE_ID) FROM DUAL) AS PRDCTN_DIF_CODE_NM --생산난이도
-						, X.PRDCTN_PLAN_HOUR                                            AS PRDCTN_PLAN_HOUR   --생산계획공수
-						, X.SJ_RMK                                                      AS SJ_RMK             --비고
-						, X.END_YN                                                      AS END_YN             --마감여부
-					FROM TB_WB21M01 X
-						LEFT OUTER JOIN TB_BM02M01 AS BM ON X.MKER_CD = BM.CLNT_CD --거래처정보
-					WHERE X.CO_CD = #{coCd}
-					AND TO_NUMBER(X.VER_NO) = (
-							    SELECT MAX(TO_NUMBER(XS.VER_NO))
-							     FROM TB_WB21M01 XS WHERE XS.CO_CD = X.CO_CD AND XS.SALES_CD = X.SALES_CD )
-					<if test="salesCd == null or salesCd.equals('')">
-						AND X.BEGIN_DT BETWEEN #{beginDt} AND #{deDt}
-					</if>
-					<if test="salesCd != null and !salesCd.equals('')">
-						AND X.SALES_CD LIKE '%${salesCd}%'
-					</if>
-					<if test="sjNm != null and !sjNm.equals('')">
-						AND X.SJ_NM LIKE '%${sjNm}%'
-					</if>
-					AND X.CLOSE_YN = 'Y'
-				)
-			, sales AS ( 
-					SELECT CO_CD, SALES_CD, SJ_NO
-					FROM SUBJ
-					GROUP BY CO_CD, SALES_CD, SJ_NO
-			)
-			, SJD AS --수주상세
-				(
-				SELECT M.CO_CD                                              AS CO_CD        --회사코드
-						, (SELECT FN_CM05M01_CD_TO_NM(M.CO_CD) FROM DUAL)     AS CO_NM        --회사명
-						, M.ORDRS_NO                                           AS ORDRS_NO     --수주번호
-						, X.SALES_CD                                           AS SALES_CD     --SALES Code
-						, M.ORDRS_CLNT_CD                                      AS CLNT_CD      --고객코드
-						, C.CLNT_NM                                            AS CLNT_NM      --고객명
-						, M.CLNT_PJT                                           AS CLNT_PJT     --고객사프로젝트
-						, (SELECT FN_CM05M01_CD_TO_NM(M.CLNT_PJT) FROM DUAL)  AS CLNT_PJT_NM  --고객사프로젝트명
-						, X.PRDT_CD
-						, (SELECT T.PRDT_NM FROM TB_BM01M01 T WHERE T.PRDT_CD = X.PRDT_CD) AS PRDT_NM
-					FROM TB_CR02M01  M --수주마스터
-						INNER JOIN TB_CR02D02 AS X ON X.CO_CD = M.CO_CD AND X.ORDRS_NO = M.ORDRS_NO--수주상세
-						INNER JOIN TB_BM02M01 AS C ON M.ORDRS_CLNT_CD = C.CLNT_CD --거래처정보
-						JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = X.CO_CD AND SS.SALES_CD = X.SALES_CD
-					WHERE 1=1
-					AND M.CO_CD = #{coCd}
-					AND X.SALES_CD IS NOT NULL --비용제외
-				)
-			, PLAN AS --WBS 계획정보
-			(
-				SELECT W.CO_CD                   AS CO_CD        --회사코드
-					, W.SALES_CD                AS SALES_CD     --SALSES_CD
-					, W.CLOSE_YN                AS CLOSE_YN     --확정여부
-					, W.VER_NO                    AS PLAN_VER_NO  --버전
-					, COUNT(W.WBS_PLAN_CODE_ID) AS PLAN_CODE_CNT--계획LVL1 수
-					, 'N' AS HIST_YN -- hist인지 아닌지
-				FROM TB_WB22M01 W --WBS계획
-				JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = W.CO_CD AND SS.SALES_CD = W.SALES_CD
-				WHERE W.CO_CD = #{coCd}
-				AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
-				GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN, W.VER_NO
+		/* selectWbsSjListCount */
+		WITH SUBJ AS (
+			SELECT X.CO_CD
+				 , X.SALES_CD
+				 , X.END_YN
+			  FROM (
+					SELECT X.CO_CD
+						 , X.SALES_CD
+						 , X.SJ_NM
+						 , X.BEGIN_DT
+						 , X.CLOSE_YN
+						 , X.END_YN
+						 , TO_NUMBER(X.VER_NO)                                              AS VER_NUM
+						 , MAX(TO_NUMBER(X.VER_NO)) OVER (PARTITION BY X.CO_CD, X.SALES_CD) AS MAX_VER_NUM
+					  FROM TB_WB21M01 X
+					 WHERE X.CO_CD = #{coCd}
+					   <if test="salesCd != null and !salesCd.equals('')">
+					   AND X.SALES_CD LIKE '%' || #{salesCd} || '%'
+					   </if>
+				   ) X
+			 WHERE X.VER_NUM = X.MAX_VER_NUM
+			   AND X.CLOSE_YN = 'Y'
+			   <if test="salesCd == null or salesCd.equals('')">
+			   AND X.BEGIN_DT BETWEEN TO_DATE(REPLACE(#{beginDt}, '-', ''), 'YYYYMMDD')
+								  AND TO_DATE(REPLACE(#{deDt}, '-', ''), 'YYYYMMDD')
+			   </if>
+			   <if test="sjNm != null and !sjNm.equals('')">
+			   AND X.SJ_NM LIKE '%' || #{sjNm} || '%'
+			   </if>
+			   <if test="endYn != null and !endYn.equals('')">
+			   AND X.END_YN = #{endYn}
+			   </if>
+		)
+		, BASE AS (
+			SELECT /*+ MATERIALIZE */
+				   X.CO_CD
+				 , X.SALES_CD
+			  FROM SUBJ X
+				   INNER JOIN TB_CR02D02 D
+						   ON D.CO_CD    = X.CO_CD
+						  AND D.SALES_CD = X.SALES_CD
+				   INNER JOIN TB_CR02M01 M
+						   ON M.CO_CD    = D.CO_CD
+						  AND M.ORDRS_NO = D.ORDRS_NO
+				   INNER JOIN TB_BM02M01 C
+						   ON C.CLNT_CD  = M.ORDRS_CLNT_CD
+			 WHERE M.CO_CD = #{coCd}
+			   AND D.SALES_CD IS NOT NULL
+			   <if test="clntPjt != null and !clntPjt.equals('')">
+			   AND M.CLNT_PJT = #{clntPjt}
+			   </if>
+			   <if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
+			   AND C.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
+			   </if>
+		)
+		, BASE_KEYS AS (
+			SELECT DISTINCT CO_CD, SALES_CD
+			  FROM BASE
+		)
+		, PLAN AS (
+			SELECT W.CO_CD
+				 , W.SALES_CD
+				 , W.CLOSE_YN
+			  FROM TB_WB22M01 W
+				   INNER JOIN BASE_KEYS K
+						   ON K.CO_CD    = W.CO_CD
+						  AND K.SALES_CD = W.SALES_CD
+			 WHERE W.CO_CD = #{coCd}
+			   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+			 GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN
 			<if test='histYn == "Y"'>
 			UNION ALL
-			SELECT W.CO_CD                   AS CO_CD        --회사코드
-					, W.SALES_CD                AS SALES_CD     --SALSES_CD
-					, W.CLOSE_YN                AS CLOSE_YN     --확정여부
-					, W.VER_NO                  AS PLAN_VER_NO  --버전
-					, COUNT(W.WBS_PLAN_CODE_ID) AS PLAN_CODE_CNT--계획LVL1 수
-					, 'Y' AS HIST_YN -- hist인지 아닌지
-				FROM TB_WB22M01_HIST W--WBS계획이력
-				JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = W.CO_CD AND SS.SALES_CD = W.SALES_CD
-				WHERE W.CO_CD = #{coCd}
-				AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
-				GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN, W.VER_NO
+			SELECT W.CO_CD
+				 , W.SALES_CD
+				 , W.CLOSE_YN
+			  FROM TB_WB22M01_HIST W
+				   INNER JOIN BASE_KEYS K
+						   ON K.CO_CD    = W.CO_CD
+						  AND K.SALES_CD = W.SALES_CD
+			 WHERE W.CO_CD = #{coCd}
+			   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+			 GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN, W.VER_NO, W.VER_UP_REASON
 			</if>
-			)
-			<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-			, FILTER_SALES AS (
-				SELECT 
-					  S.CO_CD
-					, S.SALES_CD
-					, CASE WHEN NVL(FP_AGG.PLAN_CNT, 0) > 0 THEN 'Y' ELSE 'N'
-					  END AS PLAN_YN
-					, CASE WHEN NVL(FP_AGG.TOTAL_CNT, 0) > 0 AND FP_AGG.TOTAL_CNT = NVL(FR_AGG.COMPLETE_CNT, 0) THEN 'Y' ELSE 'N'
-					  END AS COMPLETE_YN
-				FROM sales S
-				INNER JOIN (
-					SELECT CO_CD, SALES_CD FROM (
-						SELECT CO_CD, SALES_CD FROM TB_WB22M01 WHERE WBS_PLAN_CODE_KIND = 'WBSCODE' AND WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR} AND WBS_PLAN_MNG_ID IS NOT NULL AND WBS_PLANS_DT IS NOT NULL AND WBS_PLANE_DT IS NOT NULL
+		)
+		<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+		, FILTER_SALES AS (
+			SELECT S.CO_CD
+				 , S.SALES_CD
+				 , CASE WHEN NVL(FP_AGG.PLAN_CNT, 0) &gt; 0 THEN 'Y' ELSE 'N' END AS PLAN_YN
+				 , CASE WHEN NVL(FP_AGG.TOTAL_CNT, 0) &gt; 0 AND FP_AGG.TOTAL_CNT = NVL(FR_AGG.COMPLETE_CNT, 0) THEN 'Y' ELSE 'N' END AS COMPLETE_YN
+			  FROM BASE_KEYS S
+				   INNER JOIN (
+						SELECT CO_CD, SALES_CD
+						  FROM (
+								SELECT W.CO_CD, W.SALES_CD
+								  FROM TB_WB22M01 W
+									   INNER JOIN BASE_KEYS K ON K.CO_CD = W.CO_CD AND K.SALES_CD = W.SALES_CD
+								 WHERE W.CO_CD = #{coCd}
+								   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+								   AND W.WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR}
+								   AND W.WBS_PLAN_MNG_ID IS NOT NULL
+								   AND W.WBS_PLANS_DT IS NOT NULL
+								   AND W.WBS_PLANE_DT IS NOT NULL
+								<if test='histYn == "Y"'>
+								UNION
+								SELECT W.CO_CD, W.SALES_CD
+								  FROM TB_WB22M01_HIST W
+									   INNER JOIN BASE_KEYS K ON K.CO_CD = W.CO_CD AND K.SALES_CD = W.SALES_CD
+								 WHERE W.CO_CD = #{coCd}
+								   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+								   AND W.WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR}
+								   AND W.WBS_PLAN_MNG_ID IS NOT NULL
+								   AND W.WBS_PLANS_DT IS NOT NULL
+								   AND W.WBS_PLANE_DT IS NOT NULL
+								</if>
+							   )
+						 GROUP BY CO_CD, SALES_CD
+				   ) SC_AGG ON S.CO_CD = SC_AGG.CO_CD AND S.SALES_CD = SC_AGG.SALES_CD
+				   LEFT OUTER JOIN (
+						SELECT FP.CO_CD
+							 , FP.SALES_CD
+							 , COUNT(*) AS TOTAL_CNT
+							 , SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
+										 AND FP.WBS_PLANS_DT IS NOT NULL
+										 AND FP.WBS_PLANE_DT IS NOT NULL
+										THEN 1 ELSE 0 END) AS PLAN_CNT
+						  FROM TB_WB22M01 FP
+							   INNER JOIN BASE_KEYS K ON K.CO_CD = FP.CO_CD AND K.SALES_CD = FP.SALES_CD
+						 WHERE FP.CO_CD = #{coCd}
+						   AND FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
+						 GROUP BY FP.CO_CD, FP.SALES_CD
 						<if test='histYn == "Y"'>
-						UNION
-						SELECT CO_CD, SALES_CD FROM TB_WB22M01_HIST WHERE WBS_PLAN_CODE_KIND = 'WBSCODE' AND WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR} AND WBS_PLAN_MNG_ID IS NOT NULL AND WBS_PLANS_DT IS NOT NULL AND WBS_PLANE_DT IS NOT NULL
+						UNION ALL
+						SELECT FP.CO_CD
+							 , FP.SALES_CD
+							 , COUNT(*) AS TOTAL_CNT
+							 , SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
+										 AND FP.WBS_PLANS_DT IS NOT NULL
+										 AND FP.WBS_PLANE_DT IS NOT NULL
+										THEN 1 ELSE 0 END) AS PLAN_CNT
+						  FROM TB_WB22M01_HIST FP
+							   INNER JOIN BASE_KEYS K ON K.CO_CD = FP.CO_CD AND K.SALES_CD = FP.SALES_CD
+						 WHERE FP.CO_CD = #{coCd}
+						   AND FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
+						 GROUP BY FP.CO_CD, FP.SALES_CD
 						</if>
-					)
-					GROUP BY CO_CD, SALES_CD
-				) SC_AGG ON S.CO_CD = SC_AGG.CO_CD AND S.SALES_CD = SC_AGG.SALES_CD
-				LEFT OUTER JOIN (
-									SELECT FP.CO_CD, FP.SALES_CD
-										, COUNT(*) AS TOTAL_CNT
-										, SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
-													AND FP.WBS_PLANS_DT IS NOT NULL
-													AND FP.WBS_PLANE_DT IS NOT NULL
-												THEN 1 ELSE 0 END) AS PLAN_CNT
-									FROM TB_WB22M01 FP
-									WHERE FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
-									GROUP BY FP.CO_CD, FP.SALES_CD
-									<if test='histYn == "Y"'>
-									UNION ALL
-									SELECT FP.CO_CD, FP.SALES_CD
-										, COUNT(*) AS TOTAL_CNT
-										, SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
-													AND FP.WBS_PLANS_DT IS NOT NULL
-													AND FP.WBS_PLANE_DT IS NOT NULL
-												THEN 1 ELSE 0 END) AS PLAN_CNT
-									FROM TB_WB22M01_HIST FP
-									WHERE FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
-									GROUP BY FP.CO_CD, FP.SALES_CD
-									</if>
-								) FP_AGG ON S.CO_CD = FP_AGG.CO_CD AND S.SALES_CD = FP_AGG.SALES_CD
-				LEFT OUTER JOIN (
-									SELECT FR.CO_CD, FR.SALES_CD
-										, COUNT(*) AS COMPLETE_CNT
-									FROM TB_WB23M01 FR
-									WHERE FR.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
-									AND FR.CLOSE_YN = 'Y'
-									GROUP BY FR.CO_CD, FR.SALES_CD
-								) FR_AGG ON S.CO_CD = FR_AGG.CO_CD AND S.SALES_CD = FR_AGG.SALES_CD
-			)
-			</if>
-			SELECT COUNT(*) FROM (
-					SELECT ROWNUM AS RN, T.* FROM (
-							SELECT T.*
-							FROM (
-									SELECT X.CO_CD                            AS CO_CD       --회사코드
-										, CR.ORDRS_NO                        AS ORDRS_NO    --수주번호
-										, CR.CLNT_CD                         AS CLNT_CD     --고객코드
-										, CR.CLNT_NM                         AS CLNT_NM     --고객명
-										, CR.CLNT_PJT                        AS CLNT_PJT    --고객사프로젝트
-										, CR.CLNT_PJT_NM                     AS CLNT_PJT_NM --고객사프로젝트명
-										, X.SJ_NO                            AS SJ_NO             --과제번호
-										, X.SJ_NM                            AS SJ_NM             --과제명
-										, X.VER_NO                           AS VER_NO            --과제버젼
-										, X.CLOSE_YN                         AS SJ_CLOSE_YN       --과제확정유무
-										, X.SALES_CD                         AS SALES_CD          --SALES Code
-										, X.MKER_DIV                         AS MKER_DIV          --제작처구분
-										, X.MKER_DIV_NM                      AS MKER_DIV_NM       --제작처구분명
-										, X.MKER_CD                          AS MKER_CD           --제작처코드
-										, X.MKER_NM                          AS MKER_NM           --제작처명
-										, X.SMRIZE_ID                        AS SMRIZE_ID         --총괄PM ID
-										, X.SMRIZE_NM                        AS SMRIZE_NM         --총괄PM명
-										, X.BEGIN_DT                         AS BEGIN_DT          --시작일
-										, X.DE_DT                            AS DE_DT             --출고일
-										, X.ACPTNC_DT                        AS ACPTNC_DT         --완료검수일
-										, X.REQRE_DAYCNT                     AS REQRE_DAYCNT      --소요일수
-										, X.DSGN_DIF_CODE_ID                 AS DSGN_DIF_CODE_ID  --설계난이도
-										, X.DSGN_DIF_CODE_NM                 AS DSGN_DIF_CODE_NM  --설계난이도
-										, X.DSGN_PLAN_HOUR                   AS DSGN_PLAN_HOUR    --설계계획공수
-										, X.PRDCTN_DIF_CODE_ID               AS PRDCTN_DIF_CODE_ID--생산난이도
-										, X.PRDCTN_DIF_CODE_NM               AS PRDCTN_DIF_CODE_NM--생산난이도
-										, X.PRDCTN_PLAN_HOUR                 AS PRDCTN_PLAN_HOUR  --생산계획공수
-										, X.SJ_RMK                           AS SJ_RMK            --비고
-										, X.FILE_TRGT_KEY                    AS FILE_TRGT_KEY     --FILE_TRGT_KEY
-										, PLN.CLOSE_YN                       AS PLAN_CLOSE_YN     --계획확정여부
-										, NVL(PLN.HIST_YN,'N')               AS HIST_YN           --이력여부
-										<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-										, FLT.PLAN_YN              AS FILTER_PLAN_YN
-										, FLT.COMPLETE_YN          AS FILTER_COMPLETE_YN
-										</if>
-										, X.END_YN							 AS END_YN
-									FROM SUBJ X
-										INNER JOIN SJD AS CR ON X.CO_CD = CR.CO_CD AND X.SALES_CD = CR.SALES_CD
-										LEFT OUTER JOIN PLAN AS PLN ON X.CO_CD = PLN.CO_CD AND X.SALES_CD = PLN.SALES_CD
-										<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-										LEFT OUTER JOIN FILTER_SALES AS FLT ON X.CO_CD = FLT.CO_CD AND X.SALES_CD = FLT.SALES_CD
-										</if>
-									WHERE 1=1
-								) T
-							WHERE 1=1
-							<if test="sjNm != null and !sjNm.equals('')">
-							AND T.SJ_NM LIKE '%${sjNm}%'
-							</if>
-							<if test="closeYn != null and !closeYn.equals('')">
-							AND NVL(T.PLAN_CLOSE_YN, 'N') = #{closeYn}
-							</if>
-							<if test="clntPjt != null and !clntPjt.equals('')">
-							AND T.CLNT_PJT = #{clntPjt}
-							</if>
-							<if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
-							AND T.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
-							</if>
-							<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-							<choose>
-								<when test='completePlanCheck == "completeY"'>
-							AND T.FILTER_COMPLETE_YN = 'Y'
-								</when>
-								<when test='completePlanCheck == "completeN"'>
-							AND T.FILTER_COMPLETE_YN = 'N'
-								</when>
-								<when test='completePlanCheck == "planY"'>
-							AND T.FILTER_PLAN_YN = 'Y'
-								</when>
-								<when test='completePlanCheck == "planN"'>
-							AND T.FILTER_PLAN_YN = 'N'
-								</when>
-							</choose>
-							</if>
-							<if test="endYn != null and !endYn.equals('')">
-							AND T.END_YN = #{endYn}
-							</if>
-
-							) T ) T
+				   ) FP_AGG ON S.CO_CD = FP_AGG.CO_CD AND S.SALES_CD = FP_AGG.SALES_CD
+				   LEFT OUTER JOIN (
+						SELECT FR.CO_CD
+							 , FR.SALES_CD
+							 , COUNT(*) AS COMPLETE_CNT
+						  FROM TB_WB23M01 FR
+							   INNER JOIN BASE_KEYS K ON K.CO_CD = FR.CO_CD AND K.SALES_CD = FR.SALES_CD
+						 WHERE FR.CO_CD = #{coCd}
+						   AND FR.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
+						   AND FR.CLOSE_YN = 'Y'
+						 GROUP BY FR.CO_CD, FR.SALES_CD
+				   ) FR_AGG ON S.CO_CD = FR_AGG.CO_CD AND S.SALES_CD = FR_AGG.SALES_CD
+		)
+		</if>
+		SELECT COUNT(*)
+		  FROM BASE B
+			   LEFT OUTER JOIN PLAN PLN ON B.CO_CD = PLN.CO_CD AND B.SALES_CD = PLN.SALES_CD
+			   <if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+			   LEFT OUTER JOIN FILTER_SALES FLT ON B.CO_CD = FLT.CO_CD AND B.SALES_CD = FLT.SALES_CD
+			   </if>
+		 WHERE 1 = 1
+		   <if test="closeYn != null and !closeYn.equals('')">
+		   AND NVL(PLN.CLOSE_YN, 'N') = #{closeYn}
+		   </if>
+		   <if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+		   <choose>
+			   <when test='completePlanCheck == "completeY"'>
+		   AND FLT.COMPLETE_YN = 'Y'
+			   </when>
+			   <when test='completePlanCheck == "completeN"'>
+		   AND FLT.COMPLETE_YN = 'N'
+			   </when>
+			   <when test='completePlanCheck == "planY"'>
+		   AND FLT.PLAN_YN = 'Y'
+			   </when>
+			   <when test='completePlanCheck == "planN"'>
+		   AND FLT.PLAN_YN = 'N'
+			   </when>
+		   </choose>
+		   </if>
 	</select>
 
 	<select id="selectWbsSjList" parameterType="Map" resultType="camelMap">
 		/* selectWbsSjList */
-			WITH SUBJ AS --과제정보
-				(
-				SELECT X.FILE_TRGT_KEY
-						, X.CO_CD                                                       AS CO_CD              --회사코드
-						, X.SALES_CD                                                    AS SALES_CD           --SALES Code
-						, X.SJ_NO                                                       AS SJ_NO              --과제번호
-						, X.SJ_NM                                                       AS SJ_NM              --과제명
-						, X.VER_NO                                                      AS VER_NO             --버젼
-						, X.MKER_DIV                                                    AS MKER_DIV           --제작처구분
-						, (SELECT FN_CM05M01_CD_TO_NM(X.MKER_DIV) FROM DUAL)           AS MKER_DIV_NM        --제작처구분명
-						, X.MKER_CD                                                     AS MKER_CD            --제작처코드
-						, BM.CLNT_NM                                                    AS MKER_NM            --제작처명
-						, X.SMRIZE_ID                                                   AS SMRIZE_ID          --총괄PM ID
-						, (SELECT FN_CM06M01_ID_TO_NM(X.SMRIZE_ID) FROM DUAL)          AS SMRIZE_NM          --총괄PM명
-						, TO_CHAR(X.BEGIN_DT, 'YYYY-MM-DD')                             AS BEGIN_DT           --시작일
-						, TO_CHAR(X.DE_DT, 'YYYY-MM-DD')                                AS DE_DT              --출고일
-						, TO_CHAR(X.ACPTNC_DT, 'YYYY-MM-DD')                            AS ACPTNC_DT          --완료검수일
-						, TO_CHAR(X.REQRE_DAYCNT)                                       AS REQRE_DAYCNT       --소요일수
-						, X.CLOSE_YN                                                    AS CLOSE_YN           --확정유무
-						, X.DSGN_DIF_CODE_ID                                            AS DSGN_DIF_CODE_ID   --설계난이도
-						, (SELECT FN_CM05M01_CD_TO_NM(X.DSGN_DIF_CODE_ID) FROM DUAL)   AS DSGN_DIF_CODE_NM   --설계난이도
-						, X.DSGN_PLAN_HOUR                                              AS DSGN_PLAN_HOUR     --설계계획공수
-						, X.PRDCTN_DIF_CODE_ID                                          AS PRDCTN_DIF_CODE_ID --생산난이도
-						, (SELECT FN_CM05M01_CD_TO_NM(X.PRDCTN_DIF_CODE_ID) FROM DUAL) AS PRDCTN_DIF_CODE_NM --생산난이도
-						, X.PRDCTN_PLAN_HOUR                                            AS PRDCTN_PLAN_HOUR   --생산계획공수
-						, X.SJ_RMK                                                      AS SJ_RMK             --비고
-						, X.END_YN                                                      AS END_YN             --마감여부
-					FROM TB_WB21M01 X
-						LEFT OUTER JOIN TB_BM02M01 AS BM ON X.MKER_CD = BM.CLNT_CD --거래처정보
-					WHERE X.CO_CD = #{coCd}
-					AND TO_NUMBER(X.VER_NO) = (
-												SELECT MAX(TO_NUMBER(XS.VER_NO))
-												FROM TB_WB21M01 XS WHERE XS.CO_CD = X.CO_CD AND XS.SALES_CD = X.SALES_CD )
-					<if test="salesCd == null or salesCd.equals('')">
-						AND X.BEGIN_DT BETWEEN #{beginDt} AND #{deDt}
-					</if>
-					<if test="salesCd != null and !salesCd.equals('')">
-						AND X.SALES_CD LIKE '%${salesCd}%'
-					</if>
-					<if test="sjNm != null and !sjNm.equals('')">
-					AND X.SJ_NM LIKE '%'|| #{sjNm} ||'%'
-					</if>
-					AND X.CLOSE_YN = 'Y'
-				)
-			, sales AS ( 
-					SELECT CO_CD, SALES_CD, SJ_NO
-					FROM SUBJ
-					GROUP BY CO_CD, SALES_CD, SJ_NO
-			)
-			, ISS_CNT AS --WBS 문제/이슈 건수 집계
-			(
-				SELECT ISU.CO_CD
-					, ISU.SALES_CD
-					, COUNT(DISTINCT ISU.ISS_NO) AS ISSUE_TOT_CNT
-					, COUNT(DISTINCT CASE WHEN DECODE(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST) IN ('ISSSTS03', 'REQST03')
-										  THEN NULL
-										  ELSE ISU.ISS_NO
-									 END) AS ISSUE_UNCOMP_CNT
-				FROM TB_WB24M02 ISU
-				JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = ISU.CO_CD AND SS.SALES_CD = ISU.SALES_CD
-				LEFT OUTER JOIN TB_QM01M01 QM ON QM.REQ_NO = ISU.REQ_NO
-				WHERE ISU.CO_CD = #{coCd}
-				GROUP BY ISU.CO_CD, ISU.SALES_CD
-			)
-			, SCD AS --일정계획
-				(
-					SELECT *
-					FROM (
-							SELECT  S.CO_CD              --회사코드
-								, '1.일정계획'               AS GUBUN
-								, S.SALES_CD           --SALES Code
-								, S.PLAN_CD_NM         --계획 LVL1 명
-								, S.PLANS_DT           --계획종료일
-								, S.PLANE_DT  --계획종료일
-								, S.PLANS_DT || '/' || S.PLANE_DT  AS PLANE_DT_SE
-								, S.PLAN_VER_NO		--계획버전
-							FROM
-									(
-										SELECT 	W.CO_CD
-												, W.SALES_CD                                                 AS SALES_CD           --SALES Code
-												, W.WBS_PLAN_CODE_ID   --계획 LVL1 Code
-												, (SELECT FN_CM05M01_CD_TO_NM(W.WBS_PLAN_CODE_ID) FROM DUAL) AS PLAN_CD_NM        --계획 LVL1 명
-												, TO_CHAR(W.WBS_PLANS_DT, 'YYYY-MM-DD') 					   AS PLANS_DT           --계획시작일
-												, TO_CHAR(W.WBS_PLANE_DT, 'YYYY-MM-DD') 					   AS PLANE_DT           --계획종료일
-												, W.VER_NO												  AS PLAN_VER_NO		--계획버전번호
-												, W.VER_UP_REASON												AS VER_UP_REASON  -- Ver.Up사유
-											FROM TB_WB22M01 AS W
-											JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = W.CO_CD AND SS.SALES_CD = W.SALES_CD
-											WHERE 1=1
-											AND W.CO_CD = #{coCd}
-											AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
-														
-										<if test='histYn == "Y"'>
-										UNION ALL
-										SELECT   	W.CO_CD
-													, W.SALES_CD                                                 AS SALES_CD           --SALES Code
-												, W.WBS_PLAN_CODE_ID   --계획 LVL1 Code
-												, (SELECT FN_CM05M01_CD_TO_NM(W.WBS_PLAN_CODE_ID) FROM DUAL) AS PLAN_CD_NM        --계획 LVL1 명
-												, TO_CHAR(W.WBS_PLANS_DT, 'YYYY-MM-DD') 					   AS PLANS_DT           --계획시작일
-												, TO_CHAR(W.WBS_PLANE_DT, 'YYYY-MM-DD') 					   AS PLANE_DT           --계획종료일
-												, W.VER_NO												  AS PLAN_VER_NO		--계획버전번호
-												, W.VER_UP_REASON												AS VER_UP_REASON  -- Ver.Up사유
-											FROM TB_WB22M01_HIST W
-											JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = W.CO_CD AND SS.SALES_CD = W.SALES_CD
-											WHERE 1=1
-											AND W.CO_CD = #{coCd}
-											AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
-										</if>
-									) S
-							WHERE 1=1
-						)
-				PIVOT ( MAX(PLANS_DT) AS S, MAX(PLANE_DT) AS E, MAX(PLANE_DT_SE)
-					FOR PLAN_CD_NM
-					IN (	 '수주확정' 		AS WBSCODE01,	'목표원가/PFU배포' 		AS WBSCODE02
-							,'설계완료' 		AS WBSCODE03,	'모델링완료' 			AS WBSCODE17
-							,'구매완료' 		AS WBSCODE04,	'제품(샘플)공급완료' 	AS WBSCODE18
-							,'기계조립완료' 	AS WBSCODE05,	'전기완료' 			AS WBSCODE06
-							,'자체시운전완료' 	AS WBSCODE07,	'외부제작검수' 			AS WBSCODE16
-							,'고객검수' 		AS WBSCODE09,	'포장' 				AS WBSCODE10
-							,'출고' 			AS WBSCODE11,	'도착' 				AS WBSCODE12
-							,'설치시운전(출발일)' AS WBSCODE13,	'설치시운전(복귀일)' 	AS WBSCODE14
-							,'조건작업완료'		AS WBSCODE08) )
-				)
-			, SJD AS --수주상세
-				(
-				SELECT M.CO_CD                                              AS CO_CD        --회사코드
-						, (SELECT FN_CM05M01_CD_TO_NM(M.CO_CD) FROM DUAL)     AS CO_NM        --회사명
-						, M.ORDRS_NO                                           AS ORDRS_NO     --수주번호
-						, X.SALES_CD                                           AS SALES_CD     --SALES Code
-						, M.ORDRS_CLNT_CD                                      AS CLNT_CD      --고객코드
-						, C.CLNT_NM                                            AS CLNT_NM      --고객명
-						, M.CLNT_PJT                                           AS CLNT_PJT     --고객사프로젝트
-						, (SELECT FN_CM05M01_CD_TO_NM(M.CLNT_PJT) FROM DUAL)  AS CLNT_PJT_NM  --고객사프로젝트명
-						, X.PRDT_CD
-						, (SELECT T.PRDT_NM FROM TB_BM01M01 T WHERE T.PRDT_CD = X.PRDT_CD) AS PRDT_NM
-						, X.ORDRS_QTY	--수주수량
-						, M.ORDRS_DIV
-					FROM TB_CR02M01  M --수주마스터
-						INNER JOIN TB_CR02D02 AS X ON X.CO_CD = M.CO_CD AND X.ORDRS_NO = M.ORDRS_NO--수주상세
-						INNER JOIN TB_BM02M01 AS C ON M.ORDRS_CLNT_CD = C.CLNT_CD --거래처정보
-						JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = X.CO_CD AND SS.SALES_CD = X.SALES_CD
-					WHERE 1=1
-					AND M.CO_CD = #{coCd}
-					AND X.SALES_CD IS NOT NULL --비용제외
-				)
-			, PLAN AS --WBS 계획정보
-			(
-				SELECT W.CO_CD                  AS CO_CD        --회사코드
-					, W.SALES_CD                AS SALES_CD     --SALSES_CD
-					, W.CLOSE_YN                AS CLOSE_YN     --확정여부
-					, MAX(W.VER_NO)             AS PLAN_VER_NO  --버전
-					, MAX(W.VER_UP_REASON)		AS VER_UP_REASON
-					, COUNT(W.WBS_PLAN_CODE_ID) AS PLAN_CODE_CNT--계획LVL1 수
-					, 'N' AS HIST_YN -- hist인지 아닌지
-				FROM TB_WB22M01 W--WBS계획
-				JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = W.CO_CD AND SS.SALES_CD = W.SALES_CD
-				WHERE W.CO_CD = #{coCd}
-				AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
-				GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN
+		WITH SUBJ AS (
+			SELECT X.FILE_TRGT_KEY
+				 , X.CO_CD
+				 , X.SALES_CD
+				 , X.SJ_NO
+				 , X.SJ_NM
+				 , X.VER_NO
+				 , X.MKER_DIV
+				 , X.MKER_CD
+				 , X.SMRIZE_ID
+				 , TO_CHAR(X.BEGIN_DT, 'YYYY-MM-DD')  AS BEGIN_DT
+				 , TO_CHAR(X.DE_DT, 'YYYY-MM-DD')     AS DE_DT
+				 , TO_CHAR(X.ACPTNC_DT, 'YYYY-MM-DD') AS ACPTNC_DT
+				 , TO_CHAR(X.REQRE_DAYCNT)            AS REQRE_DAYCNT
+				 , X.CLOSE_YN                         AS SJ_CLOSE_YN
+				 , X.DSGN_DIF_CODE_ID
+				 , X.DSGN_PLAN_HOUR
+				 , X.PRDCTN_DIF_CODE_ID
+				 , X.PRDCTN_PLAN_HOUR
+				 , X.SJ_RMK
+				 , X.END_YN
+			  FROM (
+					SELECT X.FILE_TRGT_KEY
+						 , X.CO_CD
+						 , X.SALES_CD
+						 , X.SJ_NO
+						 , X.SJ_NM
+						 , X.VER_NO
+						 , X.MKER_DIV
+						 , X.MKER_CD
+						 , X.SMRIZE_ID
+						 , X.BEGIN_DT
+						 , X.DE_DT
+						 , X.ACPTNC_DT
+						 , X.REQRE_DAYCNT
+						 , X.CLOSE_YN
+						 , X.DSGN_DIF_CODE_ID
+						 , X.DSGN_PLAN_HOUR
+						 , X.PRDCTN_DIF_CODE_ID
+						 , X.PRDCTN_PLAN_HOUR
+						 , X.SJ_RMK
+						 , X.END_YN
+						 , TO_NUMBER(X.VER_NO)                                              AS VER_NUM
+						 , MAX(TO_NUMBER(X.VER_NO)) OVER (PARTITION BY X.CO_CD, X.SALES_CD) AS MAX_VER_NUM
+					  FROM TB_WB21M01 X
+					 WHERE X.CO_CD = #{coCd}
+					   <if test="salesCd != null and !salesCd.equals('')">
+					   AND X.SALES_CD LIKE '%' || #{salesCd} || '%'
+					   </if>
+				   ) X
+			 WHERE X.VER_NUM = X.MAX_VER_NUM
+			   AND X.CLOSE_YN = 'Y'
+			   <if test="salesCd == null or salesCd.equals('')">
+			   AND X.BEGIN_DT BETWEEN TO_DATE(REPLACE(#{beginDt}, '-', ''), 'YYYYMMDD')
+								  AND TO_DATE(REPLACE(#{deDt}, '-', ''), 'YYYYMMDD')
+			   </if>
+			   <if test="sjNm != null and !sjNm.equals('')">
+			   AND X.SJ_NM LIKE '%' || #{sjNm} || '%'
+			   </if>
+			   <if test="endYn != null and !endYn.equals('')">
+			   AND X.END_YN = #{endYn}
+			   </if>
+		)
+		, BASE AS (
+			SELECT /*+ MATERIALIZE */
+				   X.FILE_TRGT_KEY
+				 , X.CO_CD
+				 , X.SALES_CD
+				 , X.SJ_NO
+				 , X.SJ_NM
+				 , X.VER_NO
+				 , X.MKER_DIV
+				 , X.MKER_CD
+				 , X.SMRIZE_ID
+				 , X.BEGIN_DT
+				 , X.DE_DT
+				 , X.ACPTNC_DT
+				 , X.REQRE_DAYCNT
+				 , X.SJ_CLOSE_YN
+				 , X.DSGN_DIF_CODE_ID
+				 , X.DSGN_PLAN_HOUR
+				 , X.PRDCTN_DIF_CODE_ID
+				 , X.PRDCTN_PLAN_HOUR
+				 , X.SJ_RMK
+				 , X.END_YN
+				 , M.ORDRS_NO
+				 , M.ORDRS_CLNT_CD AS CLNT_CD
+				 , C.CLNT_NM
+				 , M.CLNT_PJT
+				 , D.ORDRS_QTY
+				 , M.ORDRS_DIV
+			  FROM SUBJ X
+				   INNER JOIN TB_CR02D02 D
+						   ON D.CO_CD    = X.CO_CD
+						  AND D.SALES_CD = X.SALES_CD
+				   INNER JOIN TB_CR02M01 M
+						   ON M.CO_CD    = D.CO_CD
+						  AND M.ORDRS_NO = D.ORDRS_NO
+				   INNER JOIN TB_BM02M01 C
+						   ON C.CLNT_CD  = M.ORDRS_CLNT_CD
+			 WHERE M.CO_CD = #{coCd}
+			   AND D.SALES_CD IS NOT NULL
+			   <if test="clntPjt != null and !clntPjt.equals('')">
+			   AND M.CLNT_PJT = #{clntPjt}
+			   </if>
+			   <if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
+			   AND C.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
+			   </if>
+		)
+		, BASE_KEYS AS (
+			SELECT DISTINCT CO_CD, SALES_CD
+			  FROM BASE
+		)
+		, PLAN AS (
+			SELECT W.CO_CD
+				 , W.SALES_CD
+				 , W.CLOSE_YN
+				 , MAX(W.VER_NO)        AS PLAN_VER_NO
+				 , MAX(W.VER_UP_REASON) AS VER_UP_REASON
+				 , 'N'                  AS HIST_YN
+			  FROM TB_WB22M01 W
+				   INNER JOIN BASE_KEYS K
+						   ON K.CO_CD    = W.CO_CD
+						  AND K.SALES_CD = W.SALES_CD
+			 WHERE W.CO_CD = #{coCd}
+			   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+			 GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN
 			<if test='histYn == "Y"'>
 			UNION ALL
-			SELECT W.CO_CD                      AS CO_CD        --회사코드
-					, W.SALES_CD                AS SALES_CD     --SALSES_CD
-					, W.CLOSE_YN                AS CLOSE_YN     --확정여부
-					, MAX(W.VER_NO)             AS PLAN_VER_NO  --버전
-					, MAX(W.VER_UP_REASON)		AS VER_UP_REASON
-					, COUNT(W.WBS_PLAN_CODE_ID) AS PLAN_CODE_CNT--계획LVL1 수
-					, 'Y' AS HIST_YN -- hist인지 아닌지
-				FROM TB_WB22M01_HIST W--WBS계획이력
-				JOIN sales SS ON SS.CO_CD = #{coCd} AND SS.CO_CD = W.CO_CD AND SS.SALES_CD = W.SALES_CD
-				WHERE W.CO_CD = #{coCd}
-				AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
-				GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN, W.VER_NO, W.VER_UP_REASON
+			SELECT W.CO_CD
+				 , W.SALES_CD
+				 , W.CLOSE_YN
+				 , MAX(W.VER_NO)        AS PLAN_VER_NO
+				 , MAX(W.VER_UP_REASON) AS VER_UP_REASON
+				 , 'Y'                  AS HIST_YN
+			  FROM TB_WB22M01_HIST W
+				   INNER JOIN BASE_KEYS K
+						   ON K.CO_CD    = W.CO_CD
+						  AND K.SALES_CD = W.SALES_CD
+			 WHERE W.CO_CD = #{coCd}
+			   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+			 GROUP BY W.CO_CD, W.SALES_CD, W.CLOSE_YN, W.VER_NO, W.VER_UP_REASON
 			</if>
-			)
-			<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-			, FILTER_SALES AS (
-				SELECT 
-					  S.CO_CD
-					, S.SALES_CD
-					, CASE WHEN NVL(FP_AGG.PLAN_CNT, 0) > 0 THEN 'Y' ELSE 'N'
-					  END AS PLAN_YN
-					, CASE WHEN NVL(FP_AGG.TOTAL_CNT, 0) > 0 AND FP_AGG.TOTAL_CNT = NVL(FR_AGG.COMPLETE_CNT, 0) THEN 'Y' ELSE 'N'
-					  END AS COMPLETE_YN
-				FROM sales S
-				INNER JOIN (
-					SELECT CO_CD, SALES_CD FROM (
-						SELECT CO_CD, SALES_CD FROM TB_WB22M01 WHERE WBS_PLAN_CODE_KIND = 'WBSCODE' AND WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR} AND WBS_PLAN_MNG_ID IS NOT NULL AND WBS_PLANS_DT IS NOT NULL AND WBS_PLANE_DT IS NOT NULL
+		)
+		<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+		, FILTER_SALES AS (
+			SELECT S.CO_CD
+				 , S.SALES_CD
+				 , CASE WHEN NVL(FP_AGG.PLAN_CNT, 0) &gt; 0 THEN 'Y' ELSE 'N' END AS PLAN_YN
+				 , CASE WHEN NVL(FP_AGG.TOTAL_CNT, 0) &gt; 0 AND FP_AGG.TOTAL_CNT = NVL(FR_AGG.COMPLETE_CNT, 0) THEN 'Y' ELSE 'N' END AS COMPLETE_YN
+			  FROM BASE_KEYS S
+				   INNER JOIN (
+						SELECT CO_CD, SALES_CD
+						  FROM (
+								SELECT W.CO_CD, W.SALES_CD
+								  FROM TB_WB22M01 W
+									   INNER JOIN BASE_KEYS K ON K.CO_CD = W.CO_CD AND K.SALES_CD = W.SALES_CD
+								 WHERE W.CO_CD = #{coCd}
+								   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+								   AND W.WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR}
+								   AND W.WBS_PLAN_MNG_ID IS NOT NULL
+								   AND W.WBS_PLANS_DT IS NOT NULL
+								   AND W.WBS_PLANE_DT IS NOT NULL
+								<if test='histYn == "Y"'>
+								UNION
+								SELECT W.CO_CD, W.SALES_CD
+								  FROM TB_WB22M01_HIST W
+									   INNER JOIN BASE_KEYS K ON K.CO_CD = W.CO_CD AND K.SALES_CD = W.SALES_CD
+								 WHERE W.CO_CD = #{coCd}
+								   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+								   AND W.WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR}
+								   AND W.WBS_PLAN_MNG_ID IS NOT NULL
+								   AND W.WBS_PLANS_DT IS NOT NULL
+								   AND W.WBS_PLANE_DT IS NOT NULL
+								</if>
+							   )
+						 GROUP BY CO_CD, SALES_CD
+				   ) SC_AGG ON S.CO_CD = SC_AGG.CO_CD AND S.SALES_CD = SC_AGG.SALES_CD
+				   LEFT OUTER JOIN (
+						SELECT FP.CO_CD
+							 , FP.SALES_CD
+							 , COUNT(*) AS TOTAL_CNT
+							 , SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
+										 AND FP.WBS_PLANS_DT IS NOT NULL
+										 AND FP.WBS_PLANE_DT IS NOT NULL
+										THEN 1 ELSE 0 END) AS PLAN_CNT
+						  FROM TB_WB22M01 FP
+							   INNER JOIN BASE_KEYS K ON K.CO_CD = FP.CO_CD AND K.SALES_CD = FP.SALES_CD
+						 WHERE FP.CO_CD = #{coCd}
+						   AND FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
+						 GROUP BY FP.CO_CD, FP.SALES_CD
 						<if test='histYn == "Y"'>
-						UNION
-						SELECT CO_CD, SALES_CD FROM TB_WB22M01_HIST WHERE WBS_PLAN_CODE_KIND = 'WBSCODE' AND WBS_PLAN_CODE_ID = #{wbsPlanCodeId, jdbcType=VARCHAR} AND WBS_PLAN_MNG_ID IS NOT NULL AND WBS_PLANS_DT IS NOT NULL AND WBS_PLANE_DT IS NOT NULL
+						UNION ALL
+						SELECT FP.CO_CD
+							 , FP.SALES_CD
+							 , COUNT(*) AS TOTAL_CNT
+							 , SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
+										 AND FP.WBS_PLANS_DT IS NOT NULL
+										 AND FP.WBS_PLANE_DT IS NOT NULL
+										THEN 1 ELSE 0 END) AS PLAN_CNT
+						  FROM TB_WB22M01_HIST FP
+							   INNER JOIN BASE_KEYS K ON K.CO_CD = FP.CO_CD AND K.SALES_CD = FP.SALES_CD
+						 WHERE FP.CO_CD = #{coCd}
+						   AND FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
+						 GROUP BY FP.CO_CD, FP.SALES_CD
 						</if>
-					)
-					GROUP BY CO_CD, SALES_CD
-				) SC_AGG ON S.CO_CD = SC_AGG.CO_CD AND S.SALES_CD = SC_AGG.SALES_CD
-				LEFT OUTER JOIN (
-									SELECT FP.CO_CD, FP.SALES_CD
-										, COUNT(*) AS TOTAL_CNT
-										, SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
-													AND FP.WBS_PLANS_DT IS NOT NULL
-													AND FP.WBS_PLANE_DT IS NOT NULL
-												THEN 1 ELSE 0 END) AS PLAN_CNT
-									FROM TB_WB22M01 FP
-									WHERE FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
-									GROUP BY FP.CO_CD, FP.SALES_CD
-									<if test='histYn == "Y"'>
-									UNION ALL
-									SELECT FP.CO_CD, FP.SALES_CD
-										, COUNT(*) AS TOTAL_CNT
-										, SUM(CASE WHEN FP.WBS_PLAN_MNG_ID IS NOT NULL
-													AND FP.WBS_PLANS_DT IS NOT NULL
-													AND FP.WBS_PLANE_DT IS NOT NULL
-												THEN 1 ELSE 0 END) AS PLAN_CNT
-									FROM TB_WB22M01_HIST FP
-									WHERE FP.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
-									GROUP BY FP.CO_CD, FP.SALES_CD
-									</if>
-								) FP_AGG ON S.CO_CD = FP_AGG.CO_CD AND S.SALES_CD = FP_AGG.SALES_CD
-				LEFT OUTER JOIN (
-									SELECT FR.CO_CD, FR.SALES_CD
-										, COUNT(*) AS COMPLETE_CNT
-									FROM TB_WB23M01 FR
-									WHERE FR.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
-									AND FR.CLOSE_YN = 'Y'
-									GROUP BY FR.CO_CD, FR.SALES_CD
-								) FR_AGG ON S.CO_CD = FR_AGG.CO_CD AND S.SALES_CD = FR_AGG.SALES_CD
-			)
-			</if>
-			SELECT * FROM (
-					SELECT ROWNUM AS RN, T.* FROM (
-							SELECT T.*
-							FROM (
-									SELECT X.CO_CD                            AS CO_CD       --회사코드
-										, CR.ORDRS_NO                        AS ORDRS_NO    --수주번호
-										, CR.CLNT_CD                         AS CLNT_CD     --고객코드
-										, CR.CLNT_NM                         AS CLNT_NM     --고객명
-										, CR.CLNT_PJT                        AS CLNT_PJT    --고객사프로젝트
-										, CR.CLNT_PJT_NM                     AS CLNT_PJT_NM --고객사프로젝트명
-										, CR.ORDRS_DIV                       AS SJ_NO       --수주구분
-										, (SELECT T.CODE_NM FROM TB_CM05M01 T WHERE T.CODE_ID = CR.ORDRS_DIV) AS ORDRS_DIV_NM
-										, X.SJ_NO                            AS SJ_NO             --과제번호
-										, X.SJ_NM                            AS SJ_NM             --과제명
-										, X.VER_NO                           AS VER_NO            --과제버젼
-										, X.CLOSE_YN                         AS SJ_CLOSE_YN       --과제확정유무
-										, X.SALES_CD                         AS SALES_CD          --SALES Code
-										, X.MKER_DIV                         AS MKER_DIV          --제작처구분
-										, X.MKER_DIV_NM                      AS MKER_DIV_NM       --제작처구분명
-										, X.MKER_CD                          AS MKER_CD           --제작처코드
-										, X.MKER_NM                          AS MKER_NM           --제작처명
-										, X.SMRIZE_ID                        AS SMRIZE_ID         --총괄PM ID
-										, X.SMRIZE_NM                        AS SMRIZE_NM         --총괄PM명
-										, X.BEGIN_DT                         AS BEGIN_DT          --시작일
-										, X.DE_DT                            AS DE_DT             --출고일
-										, X.ACPTNC_DT                        AS ACPTNC_DT         --완료검수일
-										, X.REQRE_DAYCNT                     AS REQRE_DAYCNT      --소요일수
-										, X.DSGN_DIF_CODE_ID                 AS DSGN_DIF_CODE_ID  --설계난이도
-										, X.DSGN_DIF_CODE_NM                 AS DSGN_DIF_CODE_NM  --설계난이도
-										, X.DSGN_PLAN_HOUR                   AS DSGN_PLAN_HOUR    --설계계획공수
-										, X.PRDCTN_DIF_CODE_ID               AS PRDCTN_DIF_CODE_ID--생산난이도
-										, X.PRDCTN_DIF_CODE_NM               AS PRDCTN_DIF_CODE_NM--생산난이도
-										, X.PRDCTN_PLAN_HOUR                 AS PRDCTN_PLAN_HOUR  --생산계획공수
-										, X.SJ_RMK                           AS SJ_RMK            --비고
-										, X.FILE_TRGT_KEY                    AS FILE_TRGT_KEY     --FILE_TRGT_KEY
-										, (SELECT COUNT(*) FROM TB_CM08M01 F WHERE F.FILE_TRGT_KEY = X.FILE_TRGT_KEY AND F.FILE_TRGT_TYP = 'WB2201P07_BF' AND F.USE_YN = 'Y') AS SHIP_PHOTO_BF_CNT --출고전사진 등록건수
-										, (SELECT COUNT(*) FROM TB_CM08M01 F WHERE F.FILE_TRGT_KEY = X.FILE_TRGT_KEY AND F.FILE_TRGT_TYP = 'WB2201P07_AF' AND F.USE_YN = 'Y') AS SHIP_PHOTO_AF_CNT --출고후사진 등록건수
-										, PLN.CLOSE_YN                       AS PLAN_CLOSE_YN     --계획확정여부
-										, PLN.PLAN_VER_NO                    AS PLAN_VER_NO       --계획버전
-										, PLN.VER_UP_REASON					 AS VER_UP_REASON     --계획버전업사유
-										, NVL(PLN.HIST_YN,'N')                   AS HIST_YN --이력여부
-										, CR.ORDRS_QTY					--수주수량
---										, SCD.INSERT_UPDATE_ID				 			AS INSERT_UPDATE_ID		-- 등록/수정 담당자Id
---										, FN_CM06M01_ID_TO_NM(SCD.INSERT_UPDATE_ID) 	AS INSERT_UPDATE_NM		-- 등록/수정 담당자명
---										, SCD.INSERT_UPDATE_DTTM						AS INSERT_UPDATE_DTTM	-- 등록/수정 일자
-										, SCD.WBSCODE01_E
-										, SCD.WBSCODE01
-										, SCD.WBSCODE02_S
-										, SCD.WBSCODE02_E
-										, SCD.WBSCODE02
-										, SCD.WBSCODE03_S
-										, SCD.WBSCODE03_E
-										, SCD.WBSCODE03
-										, SCD.WBSCODE17_S
-										, SCD.WBSCODE17_E
-										, SCD.WBSCODE17
-										, SCD.WBSCODE04_S
-										, SCD.WBSCODE04_E
-										, SCD.WBSCODE04
-										, SCD.WBSCODE05_S
-										, SCD.WBSCODE05_E
-										, SCD.WBSCODE05
-										, SCD.WBSCODE06_S
-										, SCD.WBSCODE06_E
-										, SCD.WBSCODE06
-										, SCD.WBSCODE07_S
-										, SCD.WBSCODE07_E
-										, SCD.WBSCODE07
-										, SCD.WBSCODE08_S
-										, SCD.WBSCODE08_E
-										, SCD.WBSCODE08
-										, SCD.WBSCODE16_S
-										, SCD.WBSCODE16_E
-										, SCD.WBSCODE16
-										, SCD.WBSCODE09_S
-										, SCD.WBSCODE09_E
-										, SCD.WBSCODE09
-										, SCD.WBSCODE10_S
-										, SCD.WBSCODE10_E
-										, SCD.WBSCODE10
-										, SCD.WBSCODE11_S
-										, SCD.WBSCODE11_E
-										, SCD.WBSCODE11
-										, SCD.WBSCODE12_S
-										, SCD.WBSCODE12_E
-										, SCD.WBSCODE12
-										, SCD.WBSCODE13_S
-										, SCD.WBSCODE13_E
-										, SCD.WBSCODE13
-										, SCD.WBSCODE14_S
-										, SCD.WBSCODE14_E
-										, SCD.WBSCODE14
-										<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-										, FLT.PLAN_YN              AS FILTER_PLAN_YN
-										, FLT.COMPLETE_YN          AS FILTER_COMPLETE_YN
-										</if>
-										, X.END_YN                 AS END_YN
-										, NVL(ISS.ISSUE_TOT_CNT, 0)    AS ISSUE_TOT_CNT
-										, NVL(ISS.ISSUE_UNCOMP_CNT, 0) AS ISSUE_UNCOMP_CNT
-									FROM SUBJ X
-										INNER JOIN SJD AS CR ON X.CO_CD = CR.CO_CD AND X.SALES_CD = CR.SALES_CD
-										LEFT OUTER JOIN PLAN AS PLN ON X.CO_CD = PLN.CO_CD AND X.SALES_CD = PLN.SALES_CD
-										<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-										LEFT OUTER JOIN FILTER_SALES AS FLT ON X.CO_CD = FLT.CO_CD AND X.SALES_CD = FLT.SALES_CD
-										</if>
-										LEFT OUTER JOIN SCD  ON X.CO_CD = SCD.CO_CD AND X.SALES_CD = SCD.SALES_CD AND PLN.PLAN_VER_NO = SCD.PLAN_VER_NO
-										LEFT OUTER JOIN ISS_CNT AS ISS ON X.CO_CD = ISS.CO_CD AND X.SALES_CD = ISS.SALES_CD
-									WHERE 1=1
-								) T
-							WHERE 1=1
-							<if test="sjNm != null and !sjNm.equals('')">
-							AND T.SJ_NM LIKE '%'|| #{sjNm} ||'%'
-							</if>
-							<if test="closeYn != null and !closeYn.equals('')">
-							AND NVL(T.PLAN_CLOSE_YN, 'N') = #{closeYn}
-							</if>
-							<if test="clntPjt != null and !clntPjt.equals('')">
-							AND T.CLNT_PJT = #{clntPjt}
-							</if>
-							<if test="ordrsClntNm != null and !ordrsClntNm.equals('')">
-							AND T.CLNT_NM LIKE '%' || #{ordrsClntNm} || '%'
-							</if>
-							<if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
-							<choose>
-								<when test='completePlanCheck == "completeY"'>
-							AND T.FILTER_COMPLETE_YN = 'Y'
-								</when>
-								<when test='completePlanCheck == "completeN"'>
-							AND T.FILTER_COMPLETE_YN = 'N'
-								</when>
-								<when test='completePlanCheck == "planY"'>
-							AND T.FILTER_PLAN_YN = 'Y'
-								</when>
-								<when test='completePlanCheck == "planN"'>
-							AND T.FILTER_PLAN_YN = 'N'
-								</when>
-							</choose>
-							</if>
-							<if test="endYn != null and !endYn.equals('')">
-							AND T.END_YN = #{endYn}
-							</if>
-
-							ORDER BY CLNT_NM, ORDRS_NO, SALES_CD, TO_NUMBER(PLAN_VER_NO) DESC
-							) T ) T
-
-				WHERE RN BETWEEN #{firstIndex} AND #{lastIndex}
+				   ) FP_AGG ON S.CO_CD = FP_AGG.CO_CD AND S.SALES_CD = FP_AGG.SALES_CD
+				   LEFT OUTER JOIN (
+						SELECT FR.CO_CD
+							 , FR.SALES_CD
+							 , COUNT(*) AS COMPLETE_CNT
+						  FROM TB_WB23M01 FR
+							   INNER JOIN BASE_KEYS K ON K.CO_CD = FR.CO_CD AND K.SALES_CD = FR.SALES_CD
+						 WHERE FR.CO_CD = #{coCd}
+						   AND FR.WBS_PLAN_CODE_KIND = #{wbsPlanCodeId, jdbcType=VARCHAR}
+						   AND FR.CLOSE_YN = 'Y'
+						 GROUP BY FR.CO_CD, FR.SALES_CD
+				   ) FR_AGG ON S.CO_CD = FR_AGG.CO_CD AND S.SALES_CD = FR_AGG.SALES_CD
+		)
+		</if>
+		, PAGED AS (
+			SELECT /*+ MATERIALIZE */ P.*
+			  FROM (
+					SELECT ROWNUM AS RN
+						 , T.*
+					  FROM (
+							SELECT B.FILE_TRGT_KEY
+								 , B.CO_CD
+								 , B.ORDRS_NO
+								 , B.CLNT_CD
+								 , B.CLNT_NM
+								 , B.CLNT_PJT
+								 , B.ORDRS_DIV
+								 , B.ORDRS_QTY
+								 , B.SJ_NO
+								 , B.SJ_NM
+								 , B.VER_NO
+								 , B.SJ_CLOSE_YN
+								 , B.SALES_CD
+								 , B.MKER_DIV
+								 , B.MKER_CD
+								 , B.SMRIZE_ID
+								 , B.BEGIN_DT
+								 , B.DE_DT
+								 , B.ACPTNC_DT
+								 , B.REQRE_DAYCNT
+								 , B.DSGN_DIF_CODE_ID
+								 , B.DSGN_PLAN_HOUR
+								 , B.PRDCTN_DIF_CODE_ID
+								 , B.PRDCTN_PLAN_HOUR
+								 , B.SJ_RMK
+								 , B.END_YN
+								 , PLN.CLOSE_YN         AS PLAN_CLOSE_YN
+								 , PLN.PLAN_VER_NO      AS PLAN_VER_NO
+								 , PLN.VER_UP_REASON    AS VER_UP_REASON
+								 , NVL(PLN.HIST_YN,'N') AS HIST_YN
+								 <if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+								 , FLT.PLAN_YN          AS FILTER_PLAN_YN
+								 , FLT.COMPLETE_YN      AS FILTER_COMPLETE_YN
+								 </if>
+							  FROM BASE B
+								   LEFT OUTER JOIN PLAN PLN ON B.CO_CD = PLN.CO_CD AND B.SALES_CD = PLN.SALES_CD
+								   <if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+								   LEFT OUTER JOIN FILTER_SALES FLT ON B.CO_CD = FLT.CO_CD AND B.SALES_CD = FLT.SALES_CD
+								   </if>
+							 WHERE 1 = 1
+							   <if test="closeYn != null and !closeYn.equals('')">
+							   AND NVL(PLN.CLOSE_YN, 'N') = #{closeYn}
+							   </if>
+							   <if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+							   <choose>
+								   <when test='completePlanCheck == "completeY"'>
+							   AND FLT.COMPLETE_YN = 'Y'
+								   </when>
+								   <when test='completePlanCheck == "completeN"'>
+							   AND FLT.COMPLETE_YN = 'N'
+								   </when>
+								   <when test='completePlanCheck == "planY"'>
+							   AND FLT.PLAN_YN = 'Y'
+								   </when>
+								   <when test='completePlanCheck == "planN"'>
+							   AND FLT.PLAN_YN = 'N'
+								   </when>
+							   </choose>
+							   </if>
+							 ORDER BY B.CLNT_NM, B.ORDRS_NO, B.SALES_CD, TO_NUMBER(PLN.PLAN_VER_NO) DESC
+						   ) T
+					 WHERE ROWNUM &lt;= TO_NUMBER(#{lastIndex})
+				   ) P
+			 WHERE P.RN &gt;= TO_NUMBER(#{firstIndex})
+		)
+		, PAGED_KEYS AS (
+			SELECT DISTINCT CO_CD, SALES_CD
+			  FROM PAGED
+		)
+		, PAGED_PLAN_KEYS AS (
+			SELECT DISTINCT CO_CD, SALES_CD, PLAN_VER_NO
+			  FROM PAGED
+			 WHERE PLAN_VER_NO IS NOT NULL
+		)
+		, PAGED_TRGT_KEYS AS (
+			SELECT DISTINCT FILE_TRGT_KEY
+			  FROM PAGED
+			 WHERE FILE_TRGT_KEY IS NOT NULL
+		)
+		, SCD AS (
+			SELECT S.CO_CD
+				 , S.SALES_CD
+				 , S.PLAN_VER_NO
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE01' THEN S.PLANE_DT    END) AS WBSCODE01_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE01' THEN S.PLANE_DT_SE END) AS WBSCODE01
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE02' THEN S.PLANS_DT    END) AS WBSCODE02_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE02' THEN S.PLANE_DT    END) AS WBSCODE02_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE02' THEN S.PLANE_DT_SE END) AS WBSCODE02
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE03' THEN S.PLANS_DT    END) AS WBSCODE03_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE03' THEN S.PLANE_DT    END) AS WBSCODE03_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE03' THEN S.PLANE_DT_SE END) AS WBSCODE03
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE17' THEN S.PLANS_DT    END) AS WBSCODE17_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE17' THEN S.PLANE_DT    END) AS WBSCODE17_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE17' THEN S.PLANE_DT_SE END) AS WBSCODE17
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE04' THEN S.PLANS_DT    END) AS WBSCODE04_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE04' THEN S.PLANE_DT    END) AS WBSCODE04_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE04' THEN S.PLANE_DT_SE END) AS WBSCODE04
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE05' THEN S.PLANS_DT    END) AS WBSCODE05_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE05' THEN S.PLANE_DT    END) AS WBSCODE05_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE05' THEN S.PLANE_DT_SE END) AS WBSCODE05
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE06' THEN S.PLANS_DT    END) AS WBSCODE06_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE06' THEN S.PLANE_DT    END) AS WBSCODE06_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE06' THEN S.PLANE_DT_SE END) AS WBSCODE06
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE07' THEN S.PLANS_DT    END) AS WBSCODE07_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE07' THEN S.PLANE_DT    END) AS WBSCODE07_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE07' THEN S.PLANE_DT_SE END) AS WBSCODE07
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE08' THEN S.PLANS_DT    END) AS WBSCODE08_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE08' THEN S.PLANE_DT    END) AS WBSCODE08_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE08' THEN S.PLANE_DT_SE END) AS WBSCODE08
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE16' THEN S.PLANS_DT    END) AS WBSCODE16_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE16' THEN S.PLANE_DT    END) AS WBSCODE16_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE16' THEN S.PLANE_DT_SE END) AS WBSCODE16
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE09' THEN S.PLANS_DT    END) AS WBSCODE09_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE09' THEN S.PLANE_DT    END) AS WBSCODE09_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE09' THEN S.PLANE_DT_SE END) AS WBSCODE09
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE10' THEN S.PLANS_DT    END) AS WBSCODE10_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE10' THEN S.PLANE_DT    END) AS WBSCODE10_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE10' THEN S.PLANE_DT_SE END) AS WBSCODE10
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE11' THEN S.PLANS_DT    END) AS WBSCODE11_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE11' THEN S.PLANE_DT    END) AS WBSCODE11_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE11' THEN S.PLANE_DT_SE END) AS WBSCODE11
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE12' THEN S.PLANS_DT    END) AS WBSCODE12_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE12' THEN S.PLANE_DT    END) AS WBSCODE12_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE12' THEN S.PLANE_DT_SE END) AS WBSCODE12
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE13' THEN S.PLANS_DT    END) AS WBSCODE13_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE13' THEN S.PLANE_DT    END) AS WBSCODE13_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE13' THEN S.PLANE_DT_SE END) AS WBSCODE13
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE14' THEN S.PLANS_DT    END) AS WBSCODE14_S
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE14' THEN S.PLANE_DT    END) AS WBSCODE14_E
+				 , MAX(CASE WHEN S.WBS_PLAN_CODE_ID = 'WBSCODE14' THEN S.PLANE_DT_SE END) AS WBSCODE14
+			  FROM (
+					SELECT W.CO_CD
+						 , W.SALES_CD
+						 , W.VER_NO                                                                 AS PLAN_VER_NO
+						 , W.WBS_PLAN_CODE_ID
+						 , TO_CHAR(W.WBS_PLANS_DT, 'YYYY-MM-DD')                                    AS PLANS_DT
+						 , TO_CHAR(W.WBS_PLANE_DT, 'YYYY-MM-DD')                                    AS PLANE_DT
+						 , TO_CHAR(W.WBS_PLANS_DT, 'YYYY-MM-DD') || '/' || TO_CHAR(W.WBS_PLANE_DT, 'YYYY-MM-DD') AS PLANE_DT_SE
+					  FROM TB_WB22M01 W
+						   INNER JOIN PAGED_PLAN_KEYS K
+								   ON K.CO_CD       = W.CO_CD
+								  AND K.SALES_CD    = W.SALES_CD
+								  AND K.PLAN_VER_NO = W.VER_NO
+					 WHERE W.CO_CD = #{coCd}
+					   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+					<if test='histYn == "Y"'>
+					UNION ALL
+					SELECT W.CO_CD
+						 , W.SALES_CD
+						 , W.VER_NO                                                                 AS PLAN_VER_NO
+						 , W.WBS_PLAN_CODE_ID
+						 , TO_CHAR(W.WBS_PLANS_DT, 'YYYY-MM-DD')                                    AS PLANS_DT
+						 , TO_CHAR(W.WBS_PLANE_DT, 'YYYY-MM-DD')                                    AS PLANE_DT
+						 , TO_CHAR(W.WBS_PLANS_DT, 'YYYY-MM-DD') || '/' || TO_CHAR(W.WBS_PLANE_DT, 'YYYY-MM-DD') AS PLANE_DT_SE
+					  FROM TB_WB22M01_HIST W
+						   INNER JOIN PAGED_PLAN_KEYS K
+								   ON K.CO_CD       = W.CO_CD
+								  AND K.SALES_CD    = W.SALES_CD
+								  AND K.PLAN_VER_NO = W.VER_NO
+					 WHERE W.CO_CD = #{coCd}
+					   AND W.WBS_PLAN_CODE_KIND = 'WBSCODE'
+					</if>
+				   ) S
+			 GROUP BY S.CO_CD, S.SALES_CD, S.PLAN_VER_NO
+		)
+		, ISS_CNT AS (
+			SELECT ISU.CO_CD
+				 , ISU.SALES_CD
+				 , COUNT(DISTINCT ISU.ISS_NO) AS ISSUE_TOT_CNT
+				 , COUNT(DISTINCT CASE WHEN DECODE(ISU.REQ_NO, '', ISU.ISS_STS, QM.REQ_ST) IN ('ISSSTS03', 'REQST03')
+									   THEN NULL
+									   ELSE ISU.ISS_NO
+								  END) AS ISSUE_UNCOMP_CNT
+			  FROM TB_WB24M02 ISU
+				   INNER JOIN PAGED_KEYS K
+						   ON K.CO_CD    = ISU.CO_CD
+						  AND K.SALES_CD = ISU.SALES_CD
+				   LEFT OUTER JOIN TB_QM01M01 QM ON QM.REQ_NO = ISU.REQ_NO
+			 WHERE ISU.CO_CD = #{coCd}
+			 GROUP BY ISU.CO_CD, ISU.SALES_CD
+		)
+		, SHIP_PHOTO AS (
+			SELECT K.FILE_TRGT_KEY
+				 , COUNT(CASE WHEN F.FILE_TRGT_TYP = 'WB2201P07_BF' THEN 1 END) AS SHIP_PHOTO_BF_CNT
+				 , COUNT(CASE WHEN F.FILE_TRGT_TYP = 'WB2201P07_AF' THEN 1 END) AS SHIP_PHOTO_AF_CNT
+			  FROM PAGED_TRGT_KEYS K
+				   INNER JOIN TB_CM08M01 F
+						   ON F.FILE_TRGT_KEY = TO_CHAR(K.FILE_TRGT_KEY)
+			 WHERE F.FILE_TRGT_TYP IN ('WB2201P07_BF', 'WB2201P07_AF')
+			   AND F.USE_YN = 'Y'
+			 GROUP BY K.FILE_TRGT_KEY
+		)
+		SELECT P.RN
+			 , P.CO_CD                                                                     AS CO_CD
+			 , P.ORDRS_NO                                                                  AS ORDRS_NO
+			 , P.CLNT_CD                                                                   AS CLNT_CD
+			 , P.CLNT_NM                                                                   AS CLNT_NM
+			 , P.CLNT_PJT                                                                  AS CLNT_PJT
+			 , (SELECT FN_CM05M01_CD_TO_NM(P.CLNT_PJT) FROM DUAL)                          AS CLNT_PJT_NM
+			 , (SELECT T.CODE_NM FROM TB_CM05M01 T WHERE T.CODE_ID = P.ORDRS_DIV)          AS ORDRS_DIV_NM
+			 , P.SJ_NO                                                                     AS SJ_NO
+			 , P.SJ_NM                                                                     AS SJ_NM
+			 , P.VER_NO                                                                    AS VER_NO
+			 , P.SJ_CLOSE_YN                                                               AS SJ_CLOSE_YN
+			 , P.SALES_CD                                                                  AS SALES_CD
+			 , P.MKER_DIV                                                                  AS MKER_DIV
+			 , (SELECT FN_CM05M01_CD_TO_NM(P.MKER_DIV) FROM DUAL)                          AS MKER_DIV_NM
+			 , P.MKER_CD                                                                   AS MKER_CD
+			 , BM.CLNT_NM                                                                  AS MKER_NM
+			 , P.SMRIZE_ID                                                                 AS SMRIZE_ID
+			 , (SELECT FN_CM06M01_ID_TO_NM(P.SMRIZE_ID) FROM DUAL)                         AS SMRIZE_NM
+			 , P.BEGIN_DT                                                                  AS BEGIN_DT
+			 , P.DE_DT                                                                     AS DE_DT
+			 , P.ACPTNC_DT                                                                 AS ACPTNC_DT
+			 , P.REQRE_DAYCNT                                                              AS REQRE_DAYCNT
+			 , P.DSGN_DIF_CODE_ID                                                          AS DSGN_DIF_CODE_ID
+			 , (SELECT FN_CM05M01_CD_TO_NM(P.DSGN_DIF_CODE_ID) FROM DUAL)                  AS DSGN_DIF_CODE_NM
+			 , P.DSGN_PLAN_HOUR                                                            AS DSGN_PLAN_HOUR
+			 , P.PRDCTN_DIF_CODE_ID                                                        AS PRDCTN_DIF_CODE_ID
+			 , (SELECT FN_CM05M01_CD_TO_NM(P.PRDCTN_DIF_CODE_ID) FROM DUAL)                AS PRDCTN_DIF_CODE_NM
+			 , P.PRDCTN_PLAN_HOUR                                                          AS PRDCTN_PLAN_HOUR
+			 , P.SJ_RMK                                                                    AS SJ_RMK
+			 , P.FILE_TRGT_KEY                                                             AS FILE_TRGT_KEY
+			 , NVL(SP.SHIP_PHOTO_BF_CNT, 0)                                                AS SHIP_PHOTO_BF_CNT
+			 , NVL(SP.SHIP_PHOTO_AF_CNT, 0)                                                AS SHIP_PHOTO_AF_CNT
+			 , P.PLAN_CLOSE_YN                                                             AS PLAN_CLOSE_YN
+			 , P.PLAN_VER_NO                                                               AS PLAN_VER_NO
+			 , P.VER_UP_REASON                                                             AS VER_UP_REASON
+			 , P.HIST_YN                                                                   AS HIST_YN
+			 , P.ORDRS_QTY                                                                 AS ORDRS_QTY
+			 , SCD.WBSCODE01_E
+			 , SCD.WBSCODE01
+			 , SCD.WBSCODE02_S
+			 , SCD.WBSCODE02_E
+			 , SCD.WBSCODE02
+			 , SCD.WBSCODE03_S
+			 , SCD.WBSCODE03_E
+			 , SCD.WBSCODE03
+			 , SCD.WBSCODE17_S
+			 , SCD.WBSCODE17_E
+			 , SCD.WBSCODE17
+			 , SCD.WBSCODE04_S
+			 , SCD.WBSCODE04_E
+			 , SCD.WBSCODE04
+			 , SCD.WBSCODE05_S
+			 , SCD.WBSCODE05_E
+			 , SCD.WBSCODE05
+			 , SCD.WBSCODE06_S
+			 , SCD.WBSCODE06_E
+			 , SCD.WBSCODE06
+			 , SCD.WBSCODE07_S
+			 , SCD.WBSCODE07_E
+			 , SCD.WBSCODE07
+			 , SCD.WBSCODE08_S
+			 , SCD.WBSCODE08_E
+			 , SCD.WBSCODE08
+			 , SCD.WBSCODE16_S
+			 , SCD.WBSCODE16_E
+			 , SCD.WBSCODE16
+			 , SCD.WBSCODE09_S
+			 , SCD.WBSCODE09_E
+			 , SCD.WBSCODE09
+			 , SCD.WBSCODE10_S
+			 , SCD.WBSCODE10_E
+			 , SCD.WBSCODE10
+			 , SCD.WBSCODE11_S
+			 , SCD.WBSCODE11_E
+			 , SCD.WBSCODE11
+			 , SCD.WBSCODE12_S
+			 , SCD.WBSCODE12_E
+			 , SCD.WBSCODE12
+			 , SCD.WBSCODE13_S
+			 , SCD.WBSCODE13_E
+			 , SCD.WBSCODE13
+			 , SCD.WBSCODE14_S
+			 , SCD.WBSCODE14_E
+			 , SCD.WBSCODE14
+			 <if test="wbsPlanCodeId != null and !wbsPlanCodeId.equals('') and completePlanCheck != null and !completePlanCheck.equals('')">
+			 , P.FILTER_PLAN_YN                                                            AS FILTER_PLAN_YN
+			 , P.FILTER_COMPLETE_YN                                                        AS FILTER_COMPLETE_YN
+			 </if>
+			 , P.END_YN                                                                    AS END_YN
+			 , NVL(ISS.ISSUE_TOT_CNT, 0)                                                   AS ISSUE_TOT_CNT
+			 , NVL(ISS.ISSUE_UNCOMP_CNT, 0)                                                AS ISSUE_UNCOMP_CNT
+		  FROM PAGED P
+			   LEFT OUTER JOIN TB_BM02M01  BM  ON BM.CLNT_CD      = P.MKER_CD
+			   LEFT OUTER JOIN SCD         SCD ON SCD.CO_CD       = P.CO_CD AND SCD.SALES_CD = P.SALES_CD AND SCD.PLAN_VER_NO = P.PLAN_VER_NO
+			   LEFT OUTER JOIN ISS_CNT     ISS ON ISS.CO_CD       = P.CO_CD AND ISS.SALES_CD = P.SALES_CD
+			   LEFT OUTER JOIN SHIP_PHOTO  SP  ON SP.FILE_TRGT_KEY = P.FILE_TRGT_KEY
+		 ORDER BY P.RN
 	</select>
 
 	<select id="selectTodoRsltsView" parameterType="Map" resultType="camelMap">
