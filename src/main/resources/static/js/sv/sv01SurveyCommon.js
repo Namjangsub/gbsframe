@@ -1266,6 +1266,103 @@
                           renderFreqCard('Q18. RAG 우선 임베딩 사내 자료', analyticsData.qAiEmbedDocList, 'aiEmbed')) : '') +
             renderCrossCard(analyticsData.crossAnalysis);
 
+        function renderTextResponsesSection(rows) {
+            var list = $.isArray(rows) ? rows : [];
+            var sections = [];
+
+            function collectEntries(fieldKey) {
+                var out = [];
+                for (var i = 0; i < list.length; i++) {
+                    var r = list[i];
+                    var txt = $.trim(r[fieldKey] || '');
+                    if (!txt) continue;
+                    var dept = $.trim(r.respDeptNm || (r.q1Dept && r.q1Dept !== 'NO_RESP' && r.q1Dept !== 'ETC' ? r.q1Dept : ''));
+                    var name = $.trim(r.respUserNm || r.respUserId || '');
+                    var level = $.trim(r.respLevelNm || '');
+                    var who = isAnon ? '' : ((dept ? ('[' + dept + '] ') : '') + (name || '(미기록)') + (level ? (' ' + level) : ''));
+                    out.push({ who: who, text: txt });
+                }
+                return out;
+            }
+
+            // Q11은 Before/After가 모두 있을 수 있으므로 한 행에 묶어 전후 대비가 보이도록 구성
+            function collectQ11Entries() {
+                var out = [];
+                for (var i = 0; i < list.length; i++) {
+                    var r = list[i];
+                    var bef = $.trim(r.q11BeforeTxt || '');
+                    var aft = $.trim(r.q11ChangeTxt || '');
+                    if (!bef && !aft) continue;
+                    var dept = $.trim(r.respDeptNm || (r.q1Dept && r.q1Dept !== 'NO_RESP' && r.q1Dept !== 'ETC' ? r.q1Dept : ''));
+                    var name = $.trim(r.respUserNm || r.respUserId || '');
+                    var level = $.trim(r.respLevelNm || '');
+                    var who = isAnon ? '' : ((dept ? ('[' + dept + '] ') : '') + (name || '(미기록)') + (level ? (' ' + level) : ''));
+                    var parts = [];
+                    if (bef) parts.push('[사용 전] ' + bef);
+                    if (aft) parts.push('[사용 후] ' + aft);
+                    out.push({ who: who, text: parts.join('\n') });
+                }
+                return out;
+            }
+
+            var defs = [
+                { title: 'Q9-1. 대표 변화 업무', entries: collectEntries('q9MainTask') },
+                { title: 'Q11. 업무 방식·소요시간 변화 (사용 전 / 사용 후)', entries: collectQ11Entries() },
+                { title: 'Q12. 사용성·지원 부정 응답 개선 요청 의견', entries: collectEntries('q12ImproveTxt') },
+                { title: 'Q16. 추가 희망 업무·기능 (수작업/별도 도구)', entries: collectEntries('q16AddFuncTxt') }
+            ];
+            if (!isAnon) {
+                defs.push({ title: 'Q16-1. 개선 시급 메뉴/화면', entries: collectEntries('q16TargetMenu') });
+            }
+            if (includeAi) {
+                defs.push({ title: 'Q19. 추가 희망 AI 서비스', entries: collectEntries('qAiNewSvcTxt') });
+                defs.push({ title: 'Q20. AI 도입 우려·요청 사항', entries: collectEntries('qAiConcernTxt') });
+            }
+            defs.push({
+                title: includeAi ? 'Q21. 기타 자유 의견' : 'Q17. 기타 자유 의견',
+                entries: collectEntries('q17FreeTxt')
+            });
+
+            var totalTextCnt = 0;
+            for (var d = 0; d < defs.length; d++) {
+                if (defs[d].entries.length > 0) {
+                    totalTextCnt += defs[d].entries.length;
+                    sections.push(defs[d]);
+                }
+            }
+
+            if (totalTextCnt === 0) {
+                return '<div class="pr-text-empty">※ 등록된 서술형 응답 내역이 없습니다.</div>';
+            }
+
+            var html = '<div class="pr-text-wrap">' +
+                '<div class="pr-sec-banner">서술형 응답 결과 상세 <span class="pr-sec-cnt">(총 ' + totalTextCnt + '건)</span></div>';
+
+            for (var s = 0; s < sections.length; s++) {
+                var sec = sections[s];
+                html += '<div class="pr-text-card">' +
+                    '<div class="pr-card-head"><span>' + esc(sec.title) + '</span><span class="pr-sub">' + sec.entries.length + '건</span></div>' +
+                    '<table class="pr-tbl pr-text-tbl"><thead><tr>' +
+                    '<th style="width:34px;">No</th>' +
+                    (!isAnon ? '<th style="width:130px;">부서 / 응답자</th>' : '') +
+                    '<th>응답 내용</th>' +
+                    '</tr></thead><tbody>';
+                for (var k = 0; k < sec.entries.length; k++) {
+                    var e = sec.entries[k];
+                    html += '<tr>' +
+                        '<td class="c">' + (k + 1) + '</td>' +
+                        (!isAnon ? ('<td class="l pr-who">' + esc(e.who) + '</td>') : '') +
+                        '<td class="l pr-pre">' + esc(e.text) + '</td>' +
+                        '</tr>';
+                }
+                html += '</tbody></table></div>';
+            }
+            html += '</div>';
+            return html;
+        }
+
+        var textSectionHtml = renderTextResponsesSection(analyticsData.responseList);
+
         var bodyHtml =
             '<table class="p-page-wrap">' +
             '<thead><tr><td class="p-page-space"><div class="p-space-top">&nbsp;</div></td></tr></thead>' +
@@ -1289,6 +1386,7 @@
                     '<div class="pr-kpi"><div class="pr-kpi-l">전반적 만족도 (Q13)</div><div class="pr-kpi-v">' + Number(sum.q13Avg || 0).toFixed(2) + '점</div><div class="pr-kpi-s">Top-2(4~5점): ' + Number(sum.q13Top2Rate || 0).toFixed(1) + '% / SD ' + Number(sum.q13StdDev || 0).toFixed(2) + '</div></div>' +
                 '</div>' +
                 '<div class="pr-grid">' + cardsHtml + '</div>' +
+                textSectionHtml +
                 '<div class="pr-footer">' + esc(info.deptTeamNm || '전산실') + ' · ' + esc(info.surveyId || '') + ' · 출력일시 ' + esc(printedAt) + '</div>' +
             '</div>' +
             '</td></tr></tbody></table>';
@@ -1325,6 +1423,15 @@
             '.pr-bar-w { width: 100%; height: 8px; background: #edf1f7; border-radius: 2px; overflow: hidden; }' +
             '.pr-bar-f { height: 100%; background: #304a8a; }' +
             '.pr-bar-pos { background: #1a7f37; }' +
+            '.pr-text-wrap { break-before: page; page-break-before: always; margin-top: 8px; }' +
+            '.pr-sec-banner { font-size: 10.5pt; font-weight: 800; color: #1a2f5e; border-left: 4px solid #223b74; background: #eef3fa; padding: 5px 9px; margin-bottom: 8px; }' +
+            '.pr-sec-cnt { font-size: 8.5pt; font-weight: 600; color: #4a5568; }' +
+            '.pr-text-card { border: 1px solid #c5d1e3; background: #fff; padding: 6px 7px; margin-bottom: 8px; }' +
+            '.pr-text-tbl thead { display: table-header-group; }' +
+            '.pr-text-tbl tbody tr { break-inside: avoid; page-break-inside: avoid; }' +
+            '.pr-who { font-size: 7.5pt; color: #243b6b; font-weight: 600; word-break: keep-all; }' +
+            '.pr-pre { white-space: pre-wrap; word-break: break-word; line-height: 1.45; }' +
+            '.pr-text-empty { margin-top: 8px; padding: 6px 8px; font-size: 8pt; color: #666; background: #f8fafc; border: 1px dashed #c5d1e3; }' +
             '.pr-footer { margin-top: 8px; text-align: center; font-size: 7.8pt; color: #666; border-top: 1px solid #cfd8e5; padding-top: 5px; }';
 
         var fullHtml = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>' + esc(title) + '</title>' +

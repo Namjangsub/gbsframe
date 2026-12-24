@@ -56,6 +56,9 @@ public interface SV01Mapper {
     /** 설문 대상자 및 참여 여부 현황 목록 조회 */
     List<Map<String, Object>> selectSurveyTargetList(Map<String, Object> paramMap);
 
+    /** 설문 사전 지정 대상자 소속 부서 목록 조회 (필터 자동 설정용) */
+    List<Map<String, Object>> selectSurveyTargetDeptList(Map<String, Object> paramMap);
+
     /** 대상자 지정/필터용 조직도 활성 부서 목록 조회 */
     List<Map<String, Object>> selectTargetDeptList(Map<String, Object> paramMap);
 

@@ -989,9 +989,9 @@ public class SV01SvcImpl implements SV01Svc {
             q12Stats.add(buildScaleStat(k, scaleScores.get(k), scaleNaCnt.get(k)));
         }
 
-        // 필터 선택지용 부서/직무 목록
+        // 필터 선택지용 부서/직무 목록 (설문 대상자 지정 시 대상자 소속부서 우선 자동 설정)
         List<String> deptFilterOptions = surveyInfo != null
-                ? resolveDeptOptions(surveyInfo, str(paramMap.get("coCd")))
+                ? resolveTargetDeptOptions(queryParam, targetCnt, surveyInfo, str(paramMap.get("coCd")))
                 : Collections.<String>emptyList();
         List<String> jobFilterOptions = surveyInfo != null
                 ? splitLines(str(surveyInfo.get("jobOptText")))
@@ -1410,6 +1410,26 @@ public class SV01SvcImpl implements SV01Svc {
         result.put("failUsers", failUsers);
         result.put("dryRun", !kakaoSend);
         return result;
+    }
+
+    private List<String> resolveTargetDeptOptions(Map<String, Object> queryParam, int targetCnt,
+                                                  Map<String, Object> surveyInfo, String coCd) {
+        if (targetCnt > 0) {
+            List<Map<String, Object>> targetDepts = sv01Mapper.selectSurveyTargetDeptList(queryParam);
+            if (targetDepts != null && !targetDepts.isEmpty()) {
+                List<String> options = new ArrayList<>();
+                for (Map<String, Object> d : targetDepts) {
+                    String deptNm = normalizeDeptNm(str(d.get("deptNm")));
+                    if (!deptNm.isEmpty() && !options.contains(deptNm)) {
+                        options.add(deptNm);
+                    }
+                }
+                if (!options.isEmpty()) {
+                    return options;
+                }
+            }
+        }
+        return resolveDeptOptions(surveyInfo, coCd);
     }
 
     private List<String> resolveDeptOptions(Map<String, Object> surveyInfo, String coCd) {
