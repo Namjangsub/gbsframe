@@ -1998,22 +1998,8 @@
 	<!-- 매입확정 리스트  카운트 -->
 	<select id="sm14selectPurchaseListNewCount" parameterType="Map" resultType="int">
 
-		WITH IPGO_BALJU AS (
-				SELECT
-						  MR.CO_CD
-						, MR.ORDRG_NO
-						, MR.REQ_NO
-						, MR.SALES_CD
-						, MR.IN_QTY
-						, MR.BAD_QTY
-						, MR.IN_TOT_AMT
-						, MR.IN_DT
-						, COMP.PCHS_NO
-						, COMP.PCHS_DT
-						, COMP.PCHS_AMT
-						, COMP.PCHS_VAT
-						, COMP.PCHS_AMT_TOT
-						, DECODE(SUBSTR(MR.ORDRG_NO,1,3),'BAL', MR.IN_TOT_AMT - COMP.PCHS_AMT_TOT,0)  AS REMAIN_AMT --발주일경우만 잔액이 발생 함
+		WITH MR AS (
+				SELECT /*+ MATERIALIZE */ *
 				  FROM (
 						  SELECT
 									IPGO.CO_CD, IPGO.ORDRG_NO, IPGO.REQ_NO, IPGO.SALES_CD
@@ -2147,7 +2133,25 @@
 							AND E.SALES_CD LIKE '%'|| #{salesCd} || '%'
 						</if>
 							GROUP BY E.CO_CD, E.RET_NO, '', E.SALES_CD
-					) MR
+				  )
+		)
+		, IPGO_BALJU AS (
+				SELECT /*+ MATERIALIZE */
+						  MR.CO_CD
+						, MR.ORDRG_NO
+						, MR.REQ_NO
+						, MR.SALES_CD
+						, MR.IN_QTY
+						, MR.BAD_QTY
+						, MR.IN_TOT_AMT
+						, MR.IN_DT
+						, COMP.PCHS_NO
+						, COMP.PCHS_DT
+						, COMP.PCHS_AMT
+						, COMP.PCHS_VAT
+						, COMP.PCHS_AMT_TOT
+						, DECODE(SUBSTR(MR.ORDRG_NO,1,3),'BAL', MR.IN_TOT_AMT - COMP.PCHS_AMT_TOT,0)  AS REMAIN_AMT --발주일경우만 잔액이 발생 함
+				  FROM MR
 							LEFT OUTER JOIN (
 												SELECT    CO_CD
 														, ORDRG_NO
@@ -2167,6 +2171,7 @@
 										            AND M.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
 													</if>
 												</if>
+												   AND EXISTS (SELECT 1 FROM MR WHERE MR.CO_CD = M.CO_CD AND MR.ORDRG_NO = M.ORDRG_NO)
 												 GROUP BY CO_CD, ORDRG_NO, PCHS_NO	--, PCHS_DT
 							) COMP ON MR.CO_CD = COMP.CO_CD AND MR.ORDRG_NO = COMP.ORDRG_NO
 		)
@@ -2205,6 +2210,7 @@
 														, MIN(A.DSGN_NO)    AS DSGN_NO
 													FROM TB_SM02D01 A
 						                         WHERE 1=1
+						                           AND EXISTS (SELECT 1 FROM IPGO_BALJU IB WHERE IB.CO_CD = A.CO_CD AND IB.ORDRG_NO = A.ORDRG_NO)
 						                         	GROUP BY A.CO_CD
 						                                     , A.ORDRG_NO
 						                                     , A.SALES_CD
@@ -2260,8 +2266,7 @@
 												     , RET_NO
 												     , CO_CD
 												  FROM TB_SM06D01  RD
---												 WHERE RD.CO_CD = E.CO_CD
---												   AND RD.RET_NO = E.RET_NO
+												 WHERE EXISTS (SELECT 1 FROM IPGO_BALJU IB WHERE IB.CO_CD = RD.CO_CD AND IB.ORDRG_NO = RD.RET_NO)
 												 GROUP BY RET_NO, CO_CD
 												) R  ON R.CO_CD = E.CO_CD AND R.RET_NO = E.RET_NO
 									LEFT OUTER JOIN TB_CR02D02  SJD  ON SJD.SALES_CD  = E.SALES_CD
@@ -2273,11 +2278,8 @@
 						  		LEFT OUTER JOIN IPGO_BALJU ON IPGO_BALJU.CO_CD = A.CO_CD AND IPGO_BALJU.ORDRG_NO = A.ORDRG_NO
 						  WHERE 1=1
 						<!-- 확정여부 -->
-<!-- 						<if test="cmpletYn != null and !cmpletYn.equals('')"> -->
-<!-- 							AND NVL(A.CMPLET_YN, 'N') = #{cmpletYn}	/* 체크항목 CHKBOX 표시를 안하기 위해서 '' 처리후 USER_CHK_V 로 검색 */ -->
-<!-- 						</if>		 -->		 -->
 						<if test="cmpletYn != null and !cmpletYn.equals('')">
-							AND ('Y' = #{cmpletYn} AND REMAIN_AMT = 0) OR ('N' = #{cmpletYn} AND REMAIN_AMT != 0)
+							AND (('Y' = #{cmpletYn} AND REMAIN_AMT = 0) OR ('N' = #{cmpletYn} AND REMAIN_AMT != 0))
 						</if>
 						<!-- 매입구분 -->
 						<if test="pchsGb != null and !pchsGb.equals('')">
@@ -2305,29 +2307,8 @@
 
 		<!-- 매입확정 리스트  구매비용 포함-->
 	<select id="sm14selectPurchaseListNew" parameterType="Map" resultType="camelMap">
-		WITH IPGO_BALJU AS (
-				SELECT
-						  MR.CO_CD
-						, MR.ORDRG_NO
-						, MR.REQ_NO
-						, MR.SALES_CD
-						, MR.IN_QTY
-						, MR.BAD_QTY
-						, MR.IN_TOT_AMT
-						, MR.IN_DT
-						, MR.IN_NO
-						, COMP.PCHS_NO
-						, COMP.PCHS_DT
-						, COMP.PCHS_AMT
-						, COMP.PCHS_VAT
-						, COMP.PCHS_AMT_TOT
-						, COMP.PAY_DIV
-						, ( SELECT FN_CM05M01_CD_TO_NM(COMP.PAY_DIV) FROM DUAL ) PAY_DIV_NM
---						, DECODE(SUBSTR(MR.ORDRG_NO,1,3),'BAL', MR.IN_TOT_AMT - NVL(COMP.PCHS_AMT_TOT,0),0)  AS REMAIN_AMT --발주일경우만 잔액이 발생 함
-						, NVL(MR_TOT.IN_TOT_AMT,0) - NVL(TOT_ORDRG.PCHS_AMT_TOT,0)  AS REMAIN_AMT
-						, TOT.PCHS_DT 			AS TOT_PCHS_DT
-						, TOT.PCHS_NO_AMT_TOT   AS TOT_PCHS_NO_AMT_TOT
-						, COMP.PCHS_RMK
+		WITH MR AS (
+				SELECT /*+ MATERIALIZE */ *
 				  FROM (
 						  SELECT
 									IPGO.CO_CD, IPGO.ORDRG_NO, IPGO.REQ_NO, IPGO.SALES_CD
@@ -2464,7 +2445,32 @@
 							AND E.SALES_CD LIKE '%'|| #{salesCd} || '%'
 						</if>
 							GROUP BY E.CO_CD, E.RET_NO, '', E.SALES_CD
-					) MR
+				  )
+		)
+		, IPGO_BALJU AS (
+				SELECT /*+ MATERIALIZE */
+						  MR.CO_CD
+						, MR.ORDRG_NO
+						, MR.REQ_NO
+						, MR.SALES_CD
+						, MR.IN_QTY
+						, MR.BAD_QTY
+						, MR.IN_TOT_AMT
+						, MR.IN_DT
+						, MR.IN_NO
+						, COMP.PCHS_NO
+						, COMP.PCHS_DT
+						, COMP.PCHS_AMT
+						, COMP.PCHS_VAT
+						, COMP.PCHS_AMT_TOT
+						, COMP.PAY_DIV
+						, ( SELECT FN_CM05M01_CD_TO_NM(COMP.PAY_DIV) FROM DUAL ) PAY_DIV_NM
+--						, DECODE(SUBSTR(MR.ORDRG_NO,1,3),'BAL', MR.IN_TOT_AMT - NVL(COMP.PCHS_AMT_TOT,0),0)  AS REMAIN_AMT --발주일경우만 잔액이 발생 함
+						, NVL(MR_TOT.IN_TOT_AMT,0) - NVL(TOT_ORDRG.PCHS_AMT_TOT,0)  AS REMAIN_AMT
+						, TOT.PCHS_DT 			AS TOT_PCHS_DT
+						, TOT.PCHS_NO_AMT_TOT   AS TOT_PCHS_NO_AMT_TOT
+						, COMP.PCHS_RMK
+				  FROM MR
 							LEFT OUTER JOIN (
 												SELECT
 														  IPGO.CO_CD
@@ -2477,24 +2483,11 @@
 														, TO_CHAR(MAX(IN_DT), 'YYYY-MM-DD')	AS IN_DT
 														, MAX(IPGO.IN_NO)					AS IN_NO
 												  FROM TB_SM03D01 IPGO
-															LEFT OUTER JOIN TB_SM02M01 M ON(IPGO.ORDRG_NO = M.ORDRG_NO)		/* 발주마스터 */
-															LEFT OUTER JOIN TB_BM02M01 AS C ON M.PCHS_CLNT_CD = C.CLNT_CD   --거래처마스터
 												 WHERE 1 = 1
-												<!-- 회사코드 -->
 												<if test="coCd != null and !coCd.equals('')">
 													AND IPGO.CO_CD = #{coCd}
 												</if>
-												<!-- 구매처 -->
-												<if test="pchsClntCd != null and !pchsClntCd.equals('')">
-													AND M.PCHS_CLNT_CD = #{pchsClntCd}
-												</if>
-												<if test="pchsClntNm != null and !pchsClntNm.equals('')">
-													AND C.CLNT_NM LIKE '%'||#{pchsClntNm}||'%'
-												</if>
-
-												<if test="salesCd != null and !salesCd.equals('')">
-													AND IPGO.SALES_CD LIKE '%'|| #{salesCd} || '%'
-												</if>
+												   AND EXISTS (SELECT 1 FROM MR WHERE MR.CO_CD = IPGO.CO_CD AND MR.ORDRG_NO = IPGO.ORDRG_NO)
 												 GROUP BY IPGO.CO_CD, IPGO.ORDRG_NO, IPGO.REQ_NO, IPGO.SALES_CD
 												UNION ALL
 												  SELECT
@@ -2505,23 +2498,11 @@
 										 			       , TO_CHAR(MAX(E.COST_DT), 'YYYY-MM-DD')	AS IN_DT
 										 			       , E.COST_NO								AS IN_NO
 												    FROM TB_SM10M01 E		/* 구매비용 */
-															LEFT OUTER JOIN TB_BM02M01 AS C ON E.PCHS_CLNT_CD = C.CLNT_CD   --거래처마스터
 												   WHERE 1 = 1
-												<!-- 회사코드 -->
 												<if test="coCd != null and !coCd.equals('')">
 													AND E.CO_CD = #{coCd}
 												</if>
-												<!-- 구매처 -->
-												<if test="pchsClntCd != null and !pchsClntCd.equals('')">
-													AND E.PCHS_CLNT_CD = #{pchsClntCd}
-												</if>
-												<if test="pchsClntNm != null and !pchsClntNm.equals('')">
-													AND C.CLNT_NM LIKE '%'||#{pchsClntNm}||'%'
-												</if>
-
-												<if test="salesCd != null and !salesCd.equals('')">
-													AND E.SALES_CD LIKE '%'|| #{salesCd} || '%'
-												</if>
+												   AND EXISTS (SELECT 1 FROM MR WHERE MR.CO_CD = E.CO_CD AND MR.ORDRG_NO = E.COST_NO)
 												 GROUP BY E.CO_CD, E.COST_NO, E.REQ_NO, E.SALES_CD
 												UNION ALL
 												  SELECT
@@ -2532,23 +2513,11 @@
 										 			       , TO_CHAR(MAX(E.RET_DT), 'YYYY-MM-DD')	AS IN_DT
 										 			       , E.RET_NO								AS IN_NO
 													FROM TB_SM06M01 E		/* 반품 */
-															LEFT OUTER JOIN TB_BM02M01 AS C ON E.PCHS_CLNT_CD = C.CLNT_CD   --거래처마스터
 												   WHERE 1 = 1
-												<!-- 회사코드 -->
 												<if test="coCd != null and !coCd.equals('')">
 													AND E.CO_CD = #{coCd}
 												</if>
-												<!-- 구매처 -->
-												<if test="pchsClntCd != null and !pchsClntCd.equals('')">
-													AND E.PCHS_CLNT_CD = #{pchsClntCd}
-												</if>
-												<if test="pchsClntNm != null and !pchsClntNm.equals('')">
-													AND C.CLNT_NM LIKE '%'||#{pchsClntNm}||'%'
-												</if>
-
-												<if test="salesCd != null and !salesCd.equals('')">
-													AND E.SALES_CD LIKE '%'|| #{salesCd} || '%'
-												</if>
+												   AND EXISTS (SELECT 1 FROM MR WHERE MR.CO_CD = E.CO_CD AND MR.ORDRG_NO = E.RET_NO)
 												 GROUP BY E.CO_CD, E.RET_NO, '', E.SALES_CD
 							) MR_TOT ON MR.CO_CD = MR_TOT.CO_CD AND MR.ORDRG_NO = MR_TOT.ORDRG_NO
 							LEFT OUTER JOIN (
@@ -2573,6 +2542,7 @@
 										            AND M.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
 													</if>
 												</if>
+												   AND EXISTS (SELECT 1 FROM MR WHERE MR.CO_CD = M.CO_CD AND MR.ORDRG_NO = M.ORDRG_NO)
 												 GROUP BY CO_CD, ORDRG_NO, PCHS_NO, PAY_DIV   --, PCHS_DT
 							) COMP ON MR.CO_CD = COMP.CO_CD AND MR.ORDRG_NO = COMP.ORDRG_NO
 							LEFT OUTER JOIN (
@@ -2584,6 +2554,7 @@
 												<if test="coCd != null and !coCd.equals('')">
 													AND M.CO_CD = #{coCd}
 												</if>
+												   AND EXISTS (SELECT 1 FROM MR WHERE MR.CO_CD = M.CO_CD AND MR.ORDRG_NO = M.ORDRG_NO)
 												 GROUP BY CO_CD, ORDRG_NO
 							) TOT_ORDRG ON MR.CO_CD = TOT_ORDRG.CO_CD AND MR.ORDRG_NO = TOT_ORDRG.ORDRG_NO
 							LEFT OUTER JOIN (
@@ -2601,6 +2572,7 @@
 												<if test="coCd != null and !coCd.equals('')">
 													AND M.CO_CD = #{coCd}
 												</if>
+												   AND EXISTS (SELECT 1 FROM MR WHERE MR.CO_CD = M.CO_CD AND MR.ORDRG_NO = M.ORDRG_NO)
 												 GROUP BY CO_CD, ORDRG_NO, PCHS_NO, PAY_DIV   --, PCHS_DT
 							) TOT ON MR.CO_CD = TOT.CO_CD AND MR.ORDRG_NO = TOT.ORDRG_NO
 		)
@@ -2665,6 +2637,7 @@
 														, MIN(A.DSGN_NO)    AS DSGN_NO
 													FROM TB_SM02D01 A
 						                         WHERE 1=1
+						                           AND EXISTS (SELECT 1 FROM IPGO_BALJU IB WHERE IB.CO_CD = A.CO_CD AND IB.ORDRG_NO = A.ORDRG_NO)
 						                         	GROUP BY A.CO_CD
 						                                     , A.ORDRG_NO
 						                                     , A.SALES_CD
@@ -2724,8 +2697,7 @@
 												     , RET_NO
 												     , CO_CD
 												  FROM TB_SM06D01  RD
---												 WHERE RD.CO_CD = E.CO_CD
---												   AND RD.RET_NO = E.RET_NO
+												 WHERE EXISTS (SELECT 1 FROM IPGO_BALJU IB WHERE IB.CO_CD = RD.CO_CD AND IB.ORDRG_NO = RD.RET_NO)
 												 GROUP BY RET_NO, CO_CD
 												) R  ON R.CO_CD = E.CO_CD AND R.RET_NO = E.RET_NO
 									LEFT OUTER JOIN TB_CR02D02  SJD  ON SJD.SALES_CD  = E.SALES_CD
@@ -2738,11 +2710,8 @@
 						  		LEFT OUTER JOIN TB_SM12M01 M ON M.PCHS_NO = IPGO_BALJU.PCHS_NO
 						  WHERE 1=1
 						<!-- 확정여부 -->
-<!-- 						<if test="cmpletYn != null and !cmpletYn.equals('')"> -->
-<!-- 							AND NVL(A.CMPLET_YN, 'N') = #{cmpletYn}	/* 체크항목 CHKBOX 표시를 안하기 위해서 '' 처리후 USER_CHK_V 로 검색 */ -->
-<!-- 						</if>		 -->
 						<if test="cmpletYn != null and !cmpletYn.equals('')">
-							AND ('Y' = #{cmpletYn} AND REMAIN_AMT = 0) OR ('N' = #{cmpletYn} AND REMAIN_AMT != 0)
+							AND (('Y' = #{cmpletYn} AND REMAIN_AMT = 0) OR ('N' = #{cmpletYn} AND REMAIN_AMT != 0))
 						</if>
 						<!-- 매입구분 -->
 						<if test="pchsGb != null and !pchsGb.equals('')">
@@ -3505,8 +3474,283 @@
 	<!-- 매입확정 대상리스트  구매비용 포함-->
 	<select id="selectClntPurchaseInboundList" parameterType="Map" resultType="camelMap">
 		WITH
-			/* 1) 발주 */
-			PUR AS (
+			/* 0) 거래처 필터 (MATERIALIZE로 조기 축소 + pchsClntCd 정확 일치 지원) */
+			CLNT AS (
+			    SELECT /*+ MATERIALIZE */
+			           CLNT_CD, CLNT_NM, PCHS_PAY_DIV_CD, PCHS_CLMN_DAY, CLNT_DIV_CD
+			      FROM TB_BM02M01
+			     WHERE 1=1
+			       <if test="pchsClntCd != null and !pchsClntCd.equals('')">
+			       AND CLNT_CD = #{pchsClntCd}
+			       </if>
+			       <if test="pchsClntNm != null and !pchsClntNm.equals('')">
+			       AND CLNT_NM LIKE '%'||#{pchsClntNm}||'%'
+			       </if>
+			)
+
+			/* 1) [기간 집계] - ORDRG_NO 기준 (MATERIALIZE로 1회 스캔 + 구매처 조기 필터) */
+			, IN_PERIOD AS (
+			    SELECT /*+ MATERIALIZE */ *
+			      FROM (
+					/* 1) 입고(기간) */
+				    SELECT  I.CO_CD,
+				            I.ORDRG_NO,
+				            SUM(NVL(I.IN_QTY,0))     AS IN_QTY,
+				            SUM(NVL(I.BAD_QTY,0))    AS BAD_QTY,
+				            SUM(NVL(I.IN_DTL_AMT,0)) AS IN_DTL_AMT,
+				            MAX(I.IN_DT)             AS LAST_IN_DT
+				      FROM TB_SM03D01 I
+				     WHERE I.CO_CD = #{coCd}
+				       <choose>
+				           <when test="baesDt != null and baesDt.equals('cmpltDt')">
+				               AND EXISTS (
+				                   SELECT 1 FROM TB_SM12D01 D
+				                    WHERE D.CO_CD = I.CO_CD
+				                      AND D.ORDRG_NO = I.ORDRG_NO
+				                      AND D.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
+				               )
+				           </when>
+				           <otherwise>
+				               AND I.IN_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
+				           </otherwise>
+				       </choose>
+				       <if test="(pchsClntCd != null and !pchsClntCd.equals('')) or (pchsClntNm != null and !pchsClntNm.equals(''))">
+				       AND EXISTS (
+				           SELECT 1
+				             FROM TB_SM02M01 M
+				             JOIN CLNT C ON C.CLNT_CD = M.PCHS_CLNT_CD
+				            WHERE M.CO_CD = I.CO_CD
+				              AND M.ORDRG_NO = I.ORDRG_NO
+				       )
+				       </if>
+				     GROUP BY I.CO_CD, I.ORDRG_NO
+				UNION ALL
+					/* 2) 비용(기간) */
+					SELECT
+						      E.CO_CD
+						    , E.COST_NO
+					 	    , count(*)					AS COST_QTY
+					 	    , 0    						AS BAD_QTY
+					 	    , SUM(NVL(E.COST_AMT,0))	AS COST_AMT
+					 	    , MAX(E.COST_DT) 			AS LAST_COST_DT
+					  FROM TB_SM10M01 E		/* 구매비용 */
+					  <if test="(pchsClntCd != null and !pchsClntCd.equals('')) or (pchsClntNm != null and !pchsClntNm.equals(''))">
+					  JOIN CLNT C ON C.CLNT_CD = E.PCHS_CLNT_CD
+					  </if>
+					 WHERE E.CO_CD = #{coCd}
+				       <choose>
+				           <when test="baesDt != null and baesDt.equals('cmpltDt')">
+				               AND EXISTS (
+				                   SELECT 1 FROM TB_SM12D01 D
+				                    WHERE D.CO_CD = E.CO_CD
+				                      AND D.ORDRG_NO = E.COST_NO
+				                      AND D.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
+				               )
+				           </when>
+				           <otherwise>
+				               AND E.COST_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
+				           </otherwise>
+				       </choose>
+				     GROUP BY E.CO_CD, E.COST_NO
+				UNION ALL
+					/* 3) 반품(기간) */
+					SELECT
+							  E.CO_CD
+							, E.RET_NO
+					 	    , SUM(NVL(R.RET_QTY,0))		AS RET_QTY
+					 	    , 0    						AS BAD_QTY
+					 	    , SUM(NVL(R.RET_DTL_AMT,0))	AS RET_DTL_AMT
+					 	    , MAX(E.RET_DT)				AS RET_DT
+					  FROM TB_SM06M01 E		/* 반품 */
+					  JOIN TB_SM06D01 R ON R.CO_CD = E.CO_CD AND R.RET_NO = E.RET_NO
+					  <if test="(pchsClntCd != null and !pchsClntCd.equals('')) or (pchsClntNm != null and !pchsClntNm.equals(''))">
+					  JOIN CLNT C ON C.CLNT_CD = E.PCHS_CLNT_CD
+					  </if>
+				     WHERE E.CO_CD = #{coCd}
+				       <choose>
+				           <when test="baesDt != null and baesDt.equals('cmpltDt')">
+				               AND EXISTS (
+				                   SELECT 1 FROM TB_SM12D01 D
+				                    WHERE D.CO_CD = E.CO_CD
+				                      AND D.ORDRG_NO = E.RET_NO
+				                      AND D.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
+				               )
+				           </when>
+				           <otherwise>
+				               AND E.RET_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
+				           </otherwise>
+				       </choose>
+				     GROUP BY E.CO_CD, E.RET_NO
+			      )
+			)
+
+			/* 2) [전체 누적] - MATERIALIZE (2회 참조 중복 스캔 방지 + 구매처 조기 필터) */
+			, IN_ALL AS (
+			    SELECT /*+ MATERIALIZE */ *
+			      FROM (
+					/* 입고(전체) */
+				    SELECT  I.CO_CD,
+				            I.ORDRG_NO,
+				            SUM(NVL(I.IN_QTY,0))     AS IN_QTY_ALL,
+				            SUM(NVL(I.BAD_QTY,0))    AS BAD_QTY_ALL,
+				            SUM(NVL(I.IN_DTL_AMT,0)) AS IN_DTL_AMT_ALL,
+				            MIN(I.IN_DT)             AS FIRST_IN_DT,
+				            MAX(I.IN_DT)             AS LAST_IN_DT_ALL
+				      FROM TB_SM03D01 I
+				     WHERE I.CO_CD = #{coCd}
+				       <if test="(pchsClntCd != null and !pchsClntCd.equals('')) or (pchsClntNm != null and !pchsClntNm.equals(''))">
+				       AND EXISTS (
+				           SELECT 1
+				             FROM TB_SM02M01 M
+				             JOIN CLNT C ON C.CLNT_CD = M.PCHS_CLNT_CD
+				            WHERE M.CO_CD = I.CO_CD
+				              AND M.ORDRG_NO = I.ORDRG_NO
+				       )
+				       </if>
+				     GROUP BY I.CO_CD, I.ORDRG_NO
+				UNION ALL
+					/* 비용(전체) */
+					SELECT
+						      E.CO_CD
+						    , E.COST_NO
+					 	    , count(*)					AS COST_QTY_ALL
+					 	    , 0    						AS BAD_QTY_ALL
+					 	    , SUM(NVL(E.COST_AMT,0))	AS COST_AMT_ALL
+					 	    , MIN(E.COST_DT) 			AS FIRST_COST_DT
+					 	    , MAX(E.COST_DT) 			AS LAST_COST_DT
+					  FROM TB_SM10M01 E		/* 구매비용 */
+					  <if test="(pchsClntCd != null and !pchsClntCd.equals('')) or (pchsClntNm != null and !pchsClntNm.equals(''))">
+					  JOIN CLNT C ON C.CLNT_CD = E.PCHS_CLNT_CD
+					  </if>
+					 WHERE E.CO_CD = #{coCd}
+					 GROUP BY E.CO_CD, E.COST_NO
+				UNION ALL
+					/* 반품(전체) */
+					SELECT
+							  E.CO_CD
+							, E.RET_NO
+					 	    , SUM(NVL(R.RET_QTY,0))		AS RET_QTY_ALL
+					 	    , 0    						AS BAD_QTY_ALL
+					 	    , SUM(NVL(R.RET_DTL_AMT,0))	AS RET_DTL_AMT_ALL
+					 	    , MIN(E.RET_DT)				AS FIRST_RET_DT
+					 	    , MAX(E.RET_DT)				AS LAST_RET_DT
+					 FROM TB_SM06M01 E		/* 반품 */
+					 JOIN TB_SM06D01 R ON R.CO_CD = E.CO_CD AND R.RET_NO = E.RET_NO
+					 <if test="(pchsClntCd != null and !pchsClntCd.equals('')) or (pchsClntNm != null and !pchsClntNm.equals(''))">
+					 JOIN CLNT C ON C.CLNT_CD = E.PCHS_CLNT_CD
+					 </if>
+				    WHERE E.CO_CD = #{coCd}
+				    GROUP BY E.CO_CD, E.RET_NO
+			      )
+			)
+
+			/* 3) 확정 누적: MATERIALIZE (2회 참조 중복 스캔 방지 + 구매처 필터 시 IN_ALL 기반 축소) */
+			, CONF_ALL AS (
+			    SELECT /*+ MATERIALIZE */
+			            D.CO_CD,
+			            D.ORDRG_NO,
+			            SUM(NVL(D.PCHS_AMT,0)) AS PCHS_AMT_ALL,
+			            SUM(NVL(D.PCHS_VAT,0)) AS PCHS_VAT_ALL,
+			            SUM(NVL(D.PCHS_QTY,0)) AS PCHS_QTY_ALL,
+			            COUNT(D.PCHS_NO)       AS PCHS_CNT_ALL,
+			            MAX(D.PCHS_DT)         AS LAST_PCHS_DT_ALL
+				        , CASE
+						    -- 1. TRN30과 TRN50이 둘 다 존재하는 경우 -> 'TRN99'
+						    WHEN COUNT(CASE WHEN M.DEPT_ID = 'TRN30' THEN 1 END) &gt; 0 AND COUNT(CASE WHEN M.DEPT_ID = 'TRN50' THEN 1 END) &gt; 0 THEN '99'
+						    -- 2. (위 조건 제외) TRN30이 하나라도 있는 경우 -> 'TRN30'
+						    WHEN COUNT(CASE WHEN M.DEPT_ID = 'TRN30' THEN 1 END) &gt; 0 THEN 'TRN30'
+						    -- 3. (위 조건 제외) TRN50이 하나라도 있는 경우 -> 'TRN50'
+						    WHEN COUNT(CASE WHEN M.DEPT_ID = 'TRN50' THEN 1 END) &gt; 0 THEN 'TRN50'
+						    -- 4. 둘 다 없고 NULL인 경우 (혹은 다른 값만 있는 경우 기존 값 유지)
+						    ELSE MAX(M.DEPT_ID)
+						    END                    AS DEPT_ID
+			      FROM TB_SM12D01 D
+			      JOIN TB_SM12M01 M
+			        ON M.PCHS_NO = D.PCHS_NO
+			     WHERE D.CO_CD = #{coCd}
+			       <if test="(pchsClntCd != null and !pchsClntCd.equals('')) or (pchsClntNm != null and !pchsClntNm.equals(''))">
+			       AND EXISTS (
+			           SELECT 1
+			             FROM IN_ALL IA
+			            WHERE IA.CO_CD = D.CO_CD
+			              AND IA.ORDRG_NO = D.ORDRG_NO
+			       )
+			       </if>
+			     GROUP BY D.CO_CD, D.ORDRG_NO
+			)
+
+			/* 4) PERIOD + CARRY 대상 문서 먼저 확정 -> 과거 완료 발주(TB_SM02D01) 대량 풀스캔 제거 */
+			, TARGET_DOC AS (
+			    SELECT /*+ MATERIALIZE */ *
+			      FROM (
+					/* =========================
+					 * [1] 기간입고(PERIOD)
+					 * ========================= */
+					SELECT
+					       'PERIOD' AS ROW_GB,
+					       IP.CO_CD, IP.ORDRG_NO,
+					       IP.IN_QTY, IP.BAD_QTY, IP.IN_DTL_AMT,
+					       TO_CHAR(IP.LAST_IN_DT, 'YYYY-MM-DD') 	 AS IN_DT,
+					       NVL(CF.PCHS_AMT_ALL,0) AS PCHS_AMT,
+					       NVL(CF.PCHS_VAT_ALL,0) AS PCHS_VAT,
+					       NVL(CF.PCHS_AMT_ALL,0) + NVL(CF.PCHS_VAT_ALL,0) AS PCHS_TOT,
+					       NVL(CF.PCHS_QTY_ALL,0) AS PCHS_QTY,
+					       NVL(CF.PCHS_CNT_ALL,0) AS PCHS_CNT,
+					       TO_CHAR(CF.LAST_PCHS_DT_ALL, 'YYYY-MM-DD') 	AS PCHS_DT,
+					       /* 미확정금액(전체 누적 기준) */
+					       (NVL(IA.IN_DTL_AMT_ALL,0) - NVL(CF.PCHS_AMT_ALL,0)) AS PCHS_AMT_REM,
+					       TO_CHAR(IA.FIRST_IN_DT, 'YYYY-MM-DD') 	AS FIRST_IN_DT,
+					       CF.DEPT_ID
+					  FROM IN_PERIOD IP
+					  LEFT JOIN IN_ALL IA
+					    ON IA.CO_CD = IP.CO_CD
+					   AND IA.ORDRG_NO = IP.ORDRG_NO
+					  LEFT JOIN CONF_ALL CF
+					    ON CF.CO_CD = IP.CO_CD
+					   AND CF.ORDRG_NO = IP.ORDRG_NO
+
+					UNION ALL
+
+					/* =========================
+					 * [2] 이월미확정(CARRY)
+					 * - 최초입고일 :fromDt보다 적은것
+					 * - 전체확정기준 미확정금액 > 0
+					 * - 이번기간 입고가 있는 발주는 제외(중복 방지)
+					 * ========================= */
+					SELECT
+					       'CARRY' AS ROW_GB,
+					       IA.CO_CD, IA.ORDRG_NO,
+					       IA.IN_QTY_ALL  AS IN_QTY,
+					       IA.BAD_QTY_ALL AS BAD_QTY,
+					       IA.IN_DTL_AMT_ALL AS IN_DTL_AMT,
+					       TO_CHAR(IA.LAST_IN_DT_ALL, 'YYYY-MM-DD') 	 AS IN_DT,
+					       NVL(CF.PCHS_AMT_ALL,0) AS PCHS_AMT,
+					       NVL(CF.PCHS_VAT_ALL,0) AS PCHS_VAT,
+					       NVL(CF.PCHS_AMT_ALL,0) + NVL(CF.PCHS_VAT_ALL,0) AS PCHS_TOT,
+					       NVL(CF.PCHS_QTY_ALL,0) AS PCHS_QTY,
+					       NVL(CF.PCHS_CNT_ALL,0) AS PCHS_CNT,
+					       TO_CHAR(CF.LAST_PCHS_DT_ALL, 'YYYY-MM-DD') 	AS PCHS_DT,
+					       (NVL(IA.IN_DTL_AMT_ALL,0) - NVL(CF.PCHS_AMT_ALL,0)) AS PCHS_AMT_REM,
+					       TO_CHAR(IA.FIRST_IN_DT, 'YYYY-MM-DD') 	AS FIRST_IN_DT,
+					       CF.DEPT_ID
+					  FROM IN_ALL IA
+					  LEFT JOIN CONF_ALL CF
+					    ON CF.CO_CD = IA.CO_CD
+					   AND CF.ORDRG_NO = IA.ORDRG_NO
+					 WHERE IA.FIRST_IN_DT &lt; #{ordrgDtFrom}
+					   AND (NVL(IA.IN_DTL_AMT_ALL,0) - NVL(CF.PCHS_AMT_ALL,0)) &gt; 0
+					   AND NOT EXISTS (  -- 이번 기간 입고가 있는 발주는 CARRY에서 제외
+					        SELECT 1
+					          FROM IN_PERIOD X
+					         WHERE X.CO_CD = IA.CO_CD
+					           AND X.ORDRG_NO = IA.ORDRG_NO
+					   )
+			      )
+			)
+
+			/* 5) 대상 문서(TARGET_DOC)에 해당하는 발주/비용/반품만 집계 */
+			, TRN_ALL AS (
+				/* 1) 발주 */
 			    SELECT
 				          A.CO_CD
 				        , A.ORDRG_NO
@@ -3522,11 +3766,10 @@
 			      FROM TB_SM02M01 A
 			      JOIN TB_SM02D01 D ON D.CO_CD = A.CO_CD AND D.ORDRG_NO = A.ORDRG_NO
 			     WHERE A.CO_CD = #{coCd}
+			       AND EXISTS (SELECT 1 FROM TARGET_DOC TD WHERE TD.CO_CD = A.CO_CD AND TD.ORDRG_NO = A.ORDRG_NO)
 			     GROUP BY A.CO_CD, A.ORDRG_NO, A.PCHS_CLNT_CD, A.SALES_CD, A.CREAT_ID
-			)
-
-			/* 2) 비용 */
-			, COST AS (
+			UNION ALL
+				/* 2) 비용 */
 				SELECT
 					      E.CO_CD
 					    , E.COST_NO
@@ -3541,11 +3784,10 @@
 				 	    , max(E.PCHS_CLMN_DAY) 		AS PCHS_CLMN_DAY 	--구매비용의 경우 등록시 선태가능
 				  FROM TB_SM10M01 E		/* 구매비용 */
 				 WHERE E.CO_CD = #{coCd}
+				   AND EXISTS (SELECT 1 FROM TARGET_DOC TD WHERE TD.CO_CD = E.CO_CD AND TD.ORDRG_NO = E.COST_NO)
 				 GROUP BY E.CO_CD, E.COST_NO, E.PCHS_CLNT_CD, E.SALES_CD, E.CREAT_ID
-			)
-
-			/* 3) 반품 */
-			, RET AS (
+			UNION ALL
+				/* 3) 반품 */
 				SELECT
 						  E.CO_CD
 						, E.RET_NO
@@ -3561,27 +3803,12 @@
 				 FROM TB_SM06M01 E		/* 반품 */
 				 JOIN TB_SM06D01 R ON R.CO_CD = E.CO_CD AND R.RET_NO = E.RET_NO
 			    WHERE E.CO_CD = #{coCd}
+			      AND EXISTS (SELECT 1 FROM TARGET_DOC TD WHERE TD.CO_CD = E.CO_CD AND TD.ORDRG_NO = E.RET_NO)
 			    GROUP BY E.CO_CD, E.RET_NO, E.PCHS_CLNT_CD, E.SALES_CD, E.CREAT_ID
 			)
 
-			/* 매입관련 자료 통합 */
-			, TRN_ALL AS (
-						  SELECT * FROM PUR
-				UNION ALL SELECT * FROM COST
-				UNION ALL SELECT * FROM RET
-
-			)
-
-			/* 거래처명(선택필터 시 여기서 LIKE 적용 권장) */
-			, CLNT AS (
-			    SELECT CLNT_CD, CLNT_NM, PCHS_PAY_DIV_CD, PCHS_CLMN_DAY, CLNT_DIV_CD
-			      FROM TB_BM02M01
-			     WHERE 1=1
-			       <if test="pchsClntNm != null and !pchsClntNm.equals('')">
-			       AND CLNT_NM LIKE '%'||#{pchsClntNm}||'%' </if>
-			)
-
-			/* SALES_CD(선택필터 시 여기서 LIKE 적용 권장) */
+			/* 6) SALES_CD(선택필터 시 적용) */
+			<if test="salesCd != null and !salesCd.equals('')">
 			, SALE AS (
 			    SELECT D.SALES_CD, M.CLNT_PJT
 			      FROM TB_CR02D02 D
@@ -3590,267 +3817,46 @@
 			       AND M.ORDRS_NO = D.ORDRS_NO
 			     WHERE 1=1
 			       AND D.SALES_CD IS NOT NULL
-			       <if test="salesCd != null and !salesCd.equals('')">
-			       AND D.SALES_CD LIKE '%'||#{salesCd}||'%' </if>
+			       AND D.SALES_CD LIKE '%'||#{salesCd}||'%'
 		           <if test="clntPjt != null and !clntPjt.equals('')">
-		           AND M.CLNT_PJT IN ( ${clntPjt} )	 </if>
+		           AND M.CLNT_PJT IN ( ${clntPjt} )
+		           </if>
 			)
+			</if>
 
-			/* [기간 집계] - ORDRG_NO 기준 */
-			, IN_PERIOD AS
-			(
-				/* 1) 입고(기간) */
-			    SELECT  I.CO_CD,
-			            I.ORDRG_NO,
-			            SUM(NVL(I.IN_QTY,0))     AS IN_QTY,
-			            SUM(NVL(I.BAD_QTY,0))    AS BAD_QTY,
-			            SUM(NVL(I.IN_DTL_AMT,0)) AS IN_DTL_AMT,
-			            MAX(I.IN_DT)             AS LAST_IN_DT
-			      FROM TB_SM03D01 I
-			     WHERE I.CO_CD = #{coCd}
-			       <choose>
-			           <when test="baesDt != null and baesDt.equals('cmpltDt')">
-			               AND EXISTS (
-			                   SELECT 1 FROM TB_SM12D01 D
-			                    WHERE D.CO_CD = I.CO_CD
-			                      AND D.ORDRG_NO = I.ORDRG_NO
-			                      AND D.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
-			               )
-			           </when>
-			           <otherwise>
-			               AND I.IN_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
-			           </otherwise>
-			       </choose>
-			     GROUP BY I.CO_CD, I.ORDRG_NO
-			UNION ALL
-				/* 2) 비용(기간) */
-				SELECT
-					      E.CO_CD
-					    , E.COST_NO
-				 	    , count(*)					AS COST_QTY
-				 	    , 0    						AS BAD_QTY
-				 	    , SUM(NVL(E.COST_AMT,0))	AS COST_AMT
-				 	    , MAX(E.COST_DT) 			AS LAST_COST_DT
-				  FROM TB_SM10M01 E		/* 구매비용 */
-				 WHERE E.CO_CD = #{coCd}
-			       <choose>
-			           <when test="baesDt != null and baesDt.equals('cmpltDt')">
-			               AND EXISTS (
-			                   SELECT 1 FROM TB_SM12D01 D
-			                    WHERE D.CO_CD = E.CO_CD
-			                      AND D.ORDRG_NO = E.COST_NO
-			                      AND D.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
-			               )
-			           </when>
-			           <otherwise>
-			               AND E.COST_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
-			           </otherwise>
-			       </choose>
-			     GROUP BY E.CO_CD, E.COST_NO
-			UNION ALL
-				/* 3) 반품(기간) */
-				SELECT
-						  E.CO_CD
-						, E.RET_NO
-				 	    , SUM(NVL(R.RET_QTY,0))		AS RET_QTY
-				 	    , 0    						AS BAD_QTY
-				 	    , SUM(NVL(R.RET_DTL_AMT,0))	AS RET_DTL_AMT
-				 	    , MAX(E.RET_DT)				AS RET_DT
-				  FROM TB_SM06M01 E		/* 반품 */
-				  JOIN TB_SM06D01 R ON R.CO_CD = E.CO_CD AND R.RET_NO = E.RET_NO
-			     WHERE E.CO_CD = #{coCd}
-			       <choose>
-			           <when test="baesDt != null and baesDt.equals('cmpltDt')">
-			               AND EXISTS (
-			                   SELECT 1 FROM TB_SM12D01 D
-			                    WHERE D.CO_CD = E.CO_CD
-			                      AND D.ORDRG_NO = E.RET_NO
-			                      AND D.PCHS_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
-			               )
-			           </when>
-			           <otherwise>
-			               AND E.RET_DT BETWEEN #{ordrgDtFrom} AND #{ordrgDtTo}
-			           </otherwise>
-			       </choose>
-			     GROUP BY E.CO_CD, E.RET_NO
-			)
-
-			/* 기간 존재 여부만(중복 제거) -> CARRY 제외용 */
-			, IN_PERIOD_KEY AS (
-			    SELECT /*+ MATERIALIZE */ CO_CD, ORDRG_NO --MATERIALIZE : CTE를 여러 번 참조할 때 “중복 실행” 방지
-			      FROM IN_PERIOD
-			     GROUP BY CO_CD, ORDRG_NO
-			)
-
-			/* [전체 누적] */
-			, IN_ALL AS (
-				/* 입고(전체) */
-			    SELECT  I.CO_CD,
-			            I.ORDRG_NO,
-			            SUM(NVL(I.IN_QTY,0))     AS IN_QTY_ALL,
-			            SUM(NVL(I.BAD_QTY,0))    AS BAD_QTY_ALL,
-			            SUM(NVL(I.IN_DTL_AMT,0)) AS IN_DTL_AMT_ALL,
-			            MIN(I.IN_DT)             AS FIRST_IN_DT,
-			            MAX(I.IN_DT)             AS LAST_IN_DT_ALL
-			      FROM TB_SM03D01 I
-			     WHERE I.CO_CD = #{coCd}
-			     GROUP BY I.CO_CD, I.ORDRG_NO
-			UNION ALL
-				/* 비용(전체) */
-				SELECT
-					      E.CO_CD
-					    , E.COST_NO
-				 	    , count(*)					AS COST_QTY_ALL
-				 	    , 0    						AS BAD_QTY_ALL
-				 	    , SUM(NVL(E.COST_AMT,0))	AS COST_AMT_ALL
-				 	    , MIN(E.COST_DT) 			AS FIRST_COST_DT
-				 	    , MAX(E.COST_DT) 			AS LAST_COST_DT
-				  FROM TB_SM10M01 E		/* 구매비용 */
-				 WHERE E.CO_CD = #{coCd}
-				 GROUP BY E.CO_CD, E.COST_NO
-			UNION ALL
-				/* 반품(전체) */
-				SELECT
-						  E.CO_CD
-						, E.RET_NO
-				 	    , SUM(NVL(R.RET_QTY,0))		AS RET_QTY_ALL
-				 	    , 0    						AS BAD_QTY_ALL
-				 	    , SUM(NVL(R.RET_DTL_AMT,0))	AS RET_DTL_AMT_ALL
-				 	    , MIN(E.RET_DT)				AS FIRST_RET_DT
-				 	    , MAX(E.RET_DT)				AS LAST_RET_DT
-				 FROM TB_SM06M01 E		/* 반품 */
-				 JOIN TB_SM06D01 R ON R.CO_CD = E.CO_CD AND R.RET_NO = E.RET_NO
-			    WHERE E.CO_CD = #{coCd}
-			    GROUP BY E.CO_CD, E.RET_NO
-			)
-
-			/* 확정 누적: :toDt 상관없이 전체 확정(완료 여부 판단용) */
-			, CONF_ALL AS (
-			    SELECT  D.CO_CD,
-			            D.ORDRG_NO,
-			            SUM(NVL(D.PCHS_AMT,0)) AS PCHS_AMT_ALL,
-			            SUM(NVL(D.PCHS_VAT,0)) AS PCHS_VAT_ALL,
-			            SUM(NVL(D.PCHS_QTY,0)) AS PCHS_QTY_ALL,
-			            COUNT(D.PCHS_NO)       AS PCHS_CNT_ALL,
-			            MAX(D.PCHS_DT)         AS LAST_PCHS_DT_ALL
-				        , CASE
-						    -- 1. TRN30과 TRN50이 둘 다 존재하는 경우 -> 'TRN99'
-						    WHEN COUNT(CASE WHEN M.DEPT_ID = 'TRN30' THEN 1 END) > 0  AND COUNT(CASE WHEN M.DEPT_ID = 'TRN50' THEN 1 END) > 0  THEN '99'
-						    -- 2. (위 조건 제외) TRN30이 하나라도 있는 경우 -> 'TRN30'
-						    WHEN COUNT(CASE WHEN M.DEPT_ID = 'TRN30' THEN 1 END) > 0  THEN 'TRN30'
-						    -- 3. (위 조건 제외) TRN50이 하나라도 있는 경우 -> 'TRN50'
-						    WHEN COUNT(CASE WHEN M.DEPT_ID = 'TRN50' THEN 1 END) > 0  THEN 'TRN50'
-						    -- 4. 둘 다 없고 NULL인 경우 (혹은 다른 값만 있는 경우 기존 값 유지)
-						    ELSE MAX(M.DEPT_ID)
-						    END                    AS DEPT_ID
-			      FROM TB_SM12D01 D
-			      JOIN TB_SM12M01 M
-			        ON M.PCHS_NO = D.PCHS_NO
-			     WHERE D.CO_CD = #{coCd}
-			     GROUP BY D.CO_CD, D.ORDRG_NO
-			)
-
-			/* PERIOD + CARRY 를 발주 단위로 만든 뒤, 최종은 거래처명으로 집계 */
 			, DOC_BASE AS (
-					/* =========================
-					 * [1] 기간입고(PERIOD)
-					 * ========================= */
-					SELECT
-					       'PERIOD' AS ROW_GB,
-					       P.CO_CD, P.ORDRG_NO, P.SALES_CD, P.CREAT_ID,
-					       P.PCHS_CLNT_CD, C.CLNT_NM AS PCHS_CLNT_NM,
+				SELECT
+				       TD.ROW_GB,
+				       P.CO_CD, P.ORDRG_NO, P.SALES_CD, P.CREAT_ID,
+				       P.PCHS_CLNT_CD, C.CLNT_NM AS PCHS_CLNT_NM,
 
-					       P.ORDRG_QTY, P.ORDRG_AMT,
-					       TO_CHAR(P.DUDT_DEQ_DT, 'YYYY-MM-DD') 	 AS DUDT_DEQ_DT,
-		--			       TO_CHAR(P.DUDT_INTEND_DT, 'YYYY-MM-DD') 	 AS DUDT_INTEND_DT,
+				       P.ORDRG_QTY, P.ORDRG_AMT,
+				       TO_CHAR(P.DUDT_DEQ_DT, 'YYYY-MM-DD') 	 AS DUDT_DEQ_DT,
 
-					       IP.IN_QTY, IP.BAD_QTY, IP.IN_DTL_AMT,
-					       TO_CHAR(IP.LAST_IN_DT, 'YYYY-MM-DD') 	 AS IN_DT,
+				       TD.IN_QTY, TD.BAD_QTY, TD.IN_DTL_AMT,
+				       TD.IN_DT,
 
-					       NVL(CF.PCHS_AMT_ALL,0) AS PCHS_AMT,
-					       NVL(CF.PCHS_VAT_ALL,0) AS PCHS_VAT,
-					       NVL(CF.PCHS_AMT_ALL,0) + NVL(CF.PCHS_VAT_ALL,0) AS PCHS_TOT,
-					       NVL(CF.PCHS_QTY_ALL,0) AS PCHS_QTY,
-					       NVL(CF.PCHS_CNT_ALL,0) AS PCHS_CNT,
-					       TO_CHAR(CF.LAST_PCHS_DT_ALL, 'YYYY-MM-DD') 	AS PCHS_DT,
+				       TD.PCHS_AMT,
+				       TD.PCHS_VAT,
+				       TD.PCHS_TOT,
+				       TD.PCHS_QTY,
+				       TD.PCHS_CNT,
+				       TD.PCHS_DT,
 
-					       /* 미확정금액(전체 누적 기준) */
-					       (NVL(IA.IN_DTL_AMT_ALL,0) - NVL(CF.PCHS_AMT_ALL,0)) AS PCHS_AMT_REM,
-					       TO_CHAR(IA.FIRST_IN_DT, 'YYYY-MM-DD') 	AS FIRST_IN_DT,
-					       CASE WHEN P.STS = '비용' THEN P.PCHS_CLMN_DAY ELSE C.PCHS_CLMN_DAY END AS PCHS_CLMN_DAY,
-					       CF.DEPT_ID
-					  FROM IN_PERIOD IP
-					  JOIN TRN_ALL P
-					    ON P.CO_CD = IP.CO_CD
-					   AND P.ORDRG_NO = IP.ORDRG_NO
-
-					  <if test="salesCd != null and !salesCd.equals('')">
-						 JOIN SALE S ON S.SALES_CD = P.SALES_CD
-					  </if>
-					  JOIN CLNT C
-					    ON C.CLNT_CD = P.PCHS_CLNT_CD
-					  LEFT JOIN IN_ALL IA
-					    ON IA.CO_CD = P.CO_CD
-					   AND IA.ORDRG_NO = P.ORDRG_NO
-					  LEFT JOIN CONF_ALL CF
-					    ON CF.CO_CD = P.CO_CD
-					   AND CF.ORDRG_NO = P.ORDRG_NO
-
-					UNION ALL
-
-					/* =========================
-					 * [2] 이월미확정(CARRY)
-					 * - 최초입고일 :fromDt보다 적은것
-					 * - 전체확정기준 미확정금액 > 0
-					 * - 이번기간 입고가 있는 발주는 제외(중복 방지)
-					 * ========================= */
-					SELECT
-					       'CARRY' AS ROW_GB,
-					       P.CO_CD, P.ORDRG_NO, P.SALES_CD, P.CREAT_ID,
-					       P.PCHS_CLNT_CD, C.CLNT_NM AS PCHS_CLNT_NM,
-
-					       P.ORDRG_QTY, P.ORDRG_AMT,
-					       TO_CHAR(P.DUDT_DEQ_DT, 'YYYY-MM-DD') 	 AS DUDT_DEQ_DT,
-		--			       TO_CHAR(P.DUDT_INTEND_DT, 'YYYY-MM-DD') 	 AS DUDT_INTEND_DT,
-
-					       IA.IN_QTY_ALL  AS IN_QTY,
-					       IA.BAD_QTY_ALL AS BAD_QTY,
-					       IA.IN_DTL_AMT_ALL AS IN_DTL_AMT,
-					       TO_CHAR(IA.LAST_IN_DT_ALL, 'YYYY-MM-DD') 	 AS IN_DT,
-
-					       NVL(CF.PCHS_AMT_ALL,0) AS PCHS_AMT,
-					       NVL(CF.PCHS_VAT_ALL,0) AS PCHS_VAT,
-					       NVL(CF.PCHS_AMT_ALL,0) + NVL(CF.PCHS_VAT_ALL,0) AS PCHS_TOT,
-					       NVL(CF.PCHS_QTY_ALL,0) AS PCHS_QTY,
-					       NVL(CF.PCHS_CNT_ALL,0) AS PCHS_CNT,
-					       TO_CHAR(CF.LAST_PCHS_DT_ALL, 'YYYY-MM-DD') 	AS PCHS_DT,
-
-					       (NVL(IA.IN_DTL_AMT_ALL,0) - NVL(CF.PCHS_AMT_ALL,0)) AS PCHS_AMT_REM,
-					       TO_CHAR(IA.FIRST_IN_DT, 'YYYY-MM-DD') 	AS FIRST_IN_DT,
-					       CASE WHEN P.STS = '비용' THEN P.PCHS_CLMN_DAY ELSE C.PCHS_CLMN_DAY END AS PCHS_CLMN_DAY,
-					       CF.DEPT_ID
-					  FROM IN_ALL IA
-					  JOIN TRN_ALL P
-					    ON P.CO_CD = IA.CO_CD
-					   AND P.ORDRG_NO = IA.ORDRG_NO
-					   <if test="salesCd != null and !salesCd.equals('')">
-						 JOIN SALE S ON S.SALES_CD = P.SALES_CD
-					  </if>
-
-					  JOIN CLNT C
-					    ON C.CLNT_CD = P.PCHS_CLNT_CD
-					  LEFT JOIN CONF_ALL CF
-					    ON CF.CO_CD = P.CO_CD
-					   AND CF.ORDRG_NO = P.ORDRG_NO
-					 WHERE IA.FIRST_IN_DT   <![CDATA[ < ]]> #{ordrgDtFrom}
-					   AND (NVL(IA.IN_DTL_AMT_ALL,0) - NVL(CF.PCHS_AMT_ALL,0)) > 0
-					   AND NOT EXISTS (  -- 이번 기간 입고가 있는 발주는 CARRY에서 제외
-					        SELECT 1
-					          FROM IN_PERIOD_KEY X
-					         WHERE X.CO_CD = IA.CO_CD
-					           AND X.ORDRG_NO = IA.ORDRG_NO
-					   )
-				)
+				       TD.PCHS_AMT_REM,
+				       TD.FIRST_IN_DT,
+				       CASE WHEN P.STS = '비용' THEN P.PCHS_CLMN_DAY ELSE C.PCHS_CLMN_DAY END AS PCHS_CLMN_DAY,
+				       TD.DEPT_ID
+				  FROM TARGET_DOC TD
+				  JOIN TRN_ALL P
+				    ON P.CO_CD = TD.CO_CD
+				   AND P.ORDRG_NO = TD.ORDRG_NO
+				  <if test="salesCd != null and !salesCd.equals('')">
+				  JOIN SALE S ON S.SALES_CD = P.SALES_CD
+				  </if>
+				  JOIN CLNT C
+				    ON C.CLNT_CD = P.PCHS_CLNT_CD
+			)
 
 				/* ===== 최종: 거래처명 기준 집계 ===== */
 				SELECT
