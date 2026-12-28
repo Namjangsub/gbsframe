@@ -1,5 +1,6 @@
 package com.dksys.biz.user.sm.sm14;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -193,17 +194,23 @@ public class SM14Ctr {
 	public String sm14selectPurchaseListNew(@RequestBody Map<String, String> paramMap, ModelMap model) {
 		paramMap.put("clntPjt", ObjectUtil.sqlInCodeGen(paramMap.get("clntPjt")));
 		paramMap.put("mngIdCd", ObjectUtil.sqlInCodeGen(paramMap.get("mngIdCd")));
-		int totalCnt = sm14Svc.sm14selectPurchaseListNewCount(paramMap);
-		PaginationInfo paginationInfo = new PaginationInfo(paramMap, totalCnt);
-		model.addAttribute("paginationInfo", paginationInfo);
+
+		// 1페이지 전체 조회(recordCnt 대용량) 시 중복 Count 쿼리 실행 생략
+		PaginationInfo paginationInfo = new PaginationInfo(paramMap, 0);
 		List<Map<String, String>> result = sm14Svc.sm14selectPurchaseListNew(paramMap);
+		int totalCnt;
+		if (paginationInfo.getCurrentPageNo() == 1 && result.size() < paginationInfo.getRecordCountPerPage()) {
+			totalCnt = result.size();
+		} else {
+			totalCnt = sm14Svc.sm14selectPurchaseListNewCount(paramMap);
+		}
+		paginationInfo.setTotalRecordCount(totalCnt);
+		model.addAttribute("paginationInfo", paginationInfo);
 		model.addAttribute("result", result);
 
-	   	List<Map<String, String>> resultPrjct = sm14Svc.select_prjct_code(paramMap);
-	   	model.addAttribute("resultPrjct", resultPrjct);
-
-	   	List<Map<String, String>> resultMngId = sm14Svc.select_mngId_code(paramMap);
-	   	model.addAttribute("resultMngId", resultMngId);
+		// 프로젝트/담당자 코드는 상단 조회(selectClntPurchaseInboundList)에서 이미 로드되므로 ROW 클릭 시 중복 풀스캔 생략
+		model.addAttribute("resultPrjct", Collections.emptyList());
+		model.addAttribute("resultMngId", Collections.emptyList());
 
 		return "jsonView";
 	}
