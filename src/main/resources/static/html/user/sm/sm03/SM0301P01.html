@@ -216,6 +216,7 @@ var limit_list_yn = "N";
 var thisGridRow=0; // 선택된 행 정보 저장할 변수
 var thisGridCol=0; // 선택된 열 정보 저장할 변수
 var beforeGridSize = 0; //수주상세그리드의 갯수용 그리드컨텐츠 높이조절용
+var lastGridInDtDindex = null; // 입고일자 셀 포커스/데이터피커 대상 행 추적
 // var param_fileTrgtKey;
 
 var gridViewPop = {
@@ -236,6 +237,7 @@ var gridViewPop = {
 					onClick: function() {
 					    this.self.select(this.dindex);
 					    var row = this.dindex;
+					    lastGridInDtDindex = (this.column && this.column.key === "inDt") ? row : null;
                         var paramObj = {"row" : row};
                         //체크박스일 경우 실행 - 등록모드만
                         if( this.column.key == "userChk" && actionType == "C" ) {
@@ -448,6 +450,7 @@ var gridViewPop = {
 	
 	              ]
 	        });
+			bindGridInDtClipboardPaste();
 			return this;
     	},
 		setData: function(_pageNo) {
@@ -1407,8 +1410,139 @@ function commKaKaoSendOrder(param) {
 }
 
 //제한일자 체크
+function normalizeGridInDtText(rawText) {
+	var text = $.trim(String(rawText || ""));
+	if (!text) return null;
+	// YYYY-MM-DD, YYYY/MM/DD, YYYY.MM.DD, YYYYMMDD 지원
+	var m = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+	if (!m) {
+		m = text.match(/^(\d{4})(\d{2})(\d{2})$/);
+	}
+	if (!m) return null;
+	var y = parseInt(m[1], 10);
+	var mo = parseInt(m[2], 10);
+	var d = parseInt(m[3], 10);
+	if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+	var dt = new Date(y, mo - 1, d);
+	if (dt.getFullYear() !== y || dt.getMonth() !== (mo - 1) || dt.getDate() !== d) return null;
+	return m[1] + "-" + (mo < 10 ? "0" + mo : String(mo)) + "-" + (d < 10 ? "0" + d : String(d));
+}
+
+function applyGridInDtValue(dindex, selectedDt) {
+	if (!gridViewPop || !gridViewPop.target || !gridViewPop.target.list) return false;
+	var item = gridViewPop.target.list[dindex];
+	if (!item) return false;
+	if (item.ordrgDt && selectedDt < item.ordrgDt) {
+		customAlert("발주일자 이전날자로 입고 처리 할 수 없습니다.");
+		return false;
+	}
+	if (item.arrDttm && selectedDt < item.arrDttm) {
+		customAlert("입고확인일자 이전날자로 입고 처리 할 수 없습니다.");
+		return false;
+	}
+	gridViewPop.target.setValue(dindex, "inDt", selectedDt);
+	limit_date_chk(selectedDt);
+	return true;
+}
+
+function getSelectedGridInDtRows(grid) {
+	if (!grid) return [];
+	var colsMap = (grid.selectedColumn && Object.keys(grid.selectedColumn).length > 0)
+		? grid.selectedColumn
+		: (grid.focusedColumn || {});
+	var keys = Object.keys(colsMap);
+	var rows = [];
+	var seen = {};
+	var hasNonInDt = false;
+	for (var i = 0; i < keys.length; i++) {
+		var cell = colsMap[keys[i]];
+		if (!cell || typeof cell.dindex !== "number") continue;
+		var colInfo = grid.bodyRowMap && grid.bodyRowMap[cell.rowIndex + "_" + cell.colIndex];
+		if (colInfo && colInfo.key === "inDt") {
+			if (!seen[cell.dindex]) {
+				seen[cell.dindex] = true;
+				rows.push(cell.dindex);
+			}
+		} else {
+			hasNonInDt = true;
+		}
+	}
+	if (hasNonInDt) return [];
+	rows.sort(function(a, b) { return a - b; });
+	return rows;
+}
+
+function bindGridInDtClipboardPaste() {
+	$(document).off("paste.sm0301p01InDt").on("paste.sm0301p01InDt", function(e) {
+		var $gridEl = $('[data-ax5grid="wareHousingDetail-grid-modal"]');
+		if (!$gridEl.length || !$gridEl.is(":visible")) return;
+		if (!gridViewPop || !gridViewPop.target) return;
+		var grid = gridViewPop.target;
+		if (grid.isInlineEditing) return;
+
+		var activeEl = document.activeElement;
+		var $active = activeEl ? $(activeEl) : $();
+		var isProxyPicker = activeEl && activeEl.id === "gridInDtPickerProxy";
+		var isGridClipboard = $active.is('[data-ax5grid-form="clipboard"]') && $active.closest('[data-ax5grid="wareHousingDetail-grid-modal"]').length > 0;
+		var isOutsideEditable = !isProxyPicker && !isGridClipboard && $active.is("input, textarea, select, [contenteditable='true']");
+		if (isOutsideEditable) return;
+
+		var pickerVisible = $(".datepicker.datepicker-dropdown").is(":visible") && lastGridInDtDindex !== null;
+		var isGridActive = !!grid.focused || isGridClipboard || isProxyPicker || pickerVisible || $active.closest('[data-ax5grid="wareHousingDetail-grid-modal"]').length > 0;
+		if (!isGridActive) return;
+
+		var targetRows = getSelectedGridInDtRows(grid);
+		if (targetRows.length === 0 && (isProxyPicker || pickerVisible) && lastGridInDtDindex !== null) {
+			targetRows = [lastGridInDtDindex];
+		}
+		if (targetRows.length === 0) return;
+
+		var clipboardData = (e.originalEvent && e.originalEvent.clipboardData) || window.clipboardData;
+		if (!clipboardData) return;
+		var rawText = clipboardData.getData("text/plain") || clipboardData.getData("text") || "";
+		if (!$.trim(rawText)) return;
+
+		var rawLines = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+		var parsedDates = [];
+		for (var i = 0; i < rawLines.length; i++) {
+			var line = $.trim(rawLines[i]);
+			if (!line) continue;
+			var firstCell = $.trim(line.split("\t")[0]);
+			var normalized = normalizeGridInDtText(firstCell);
+			if (!normalized) {
+				e.preventDefault();
+				customAlert("날짜 형식(YYYY-MM-DD)이 올바르지 않습니다.");
+				return;
+			}
+			parsedDates.push(normalized);
+		}
+		if (parsedDates.length === 0) return;
+
+		e.preventDefault();
+		if ($("#gridInDtPickerProxy").length) {
+			try { $("#gridInDtPickerProxy").datepicker("hide"); } catch (err) {}
+		}
+
+		if (parsedDates.length === 1) {
+			// 단일 날짜 복사 시: 선택한 1개(또는 드래그로 선택한 여러 개) 입고일자 셀에 모두 적용
+			for (var r = 0; r < targetRows.length; r++) {
+				if (!applyGridInDtValue(targetRows[r], parsedDates[0])) break;
+			}
+		} else {
+			// 여러 줄 날짜 복사 시: 시작 행부터 순차 적용
+			var startRow = targetRows[0];
+			var maxRows = (grid.list && grid.list.length) ? grid.list.length : 0;
+			for (var k = 0; k < parsedDates.length; k++) {
+				if (startRow + k >= maxRows) break;
+				if (!applyGridInDtValue(startRow + k, parsedDates[k])) break;
+			}
+		}
+	});
+}
+
 function openGridInDtDatepicker(dindex, item, colIndex) {
 	if (!item) return;
+	lastGridInDtDindex = dindex;
 	var $cell = (window.event && window.event.target) ? $(window.event.target).closest("td") : $();
 	if (!$cell.length && gridViewPop && gridViewPop.target && gridViewPop.target.$target) {
 		var $tr = $(gridViewPop.target.$target).find('[data-ax5grid-panel="body"] tr[data-ax5grid-tr-data-index="' + dindex + '"]');
@@ -1443,16 +1577,7 @@ function openGridInDtDatepicker(dindex, item, colIndex) {
 		orientation: "bottom left"
 	}).on("changeDate.gridInDt", function(e) {
 		var selectedDt = e.format("yyyy-mm-dd");
-		if (item.ordrgDt && selectedDt < item.ordrgDt) {
-			customAlert("발주일자 이전날자로 입고 처리 할 수 없습니다.");
-			return;
-		}
-		if (item.arrDttm && selectedDt < item.arrDttm) {
-			customAlert("입고확인일자 이전날자로 입고 처리 할 수 없습니다.");
-			return;
-		}
-		gridViewPop.target.setValue(dindex, "inDt", selectedDt);
-		limit_date_chk(selectedDt);
+		applyGridInDtValue(dindex, selectedDt);
 	});
 	$proxy.datepicker("show");
 }
