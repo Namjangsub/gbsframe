@@ -71,6 +71,19 @@
 	.table_input .air-multi-menu label:hover { background: #f2f6fc; }
 	.table_input .air-multi-menu .air-multi-all { border-bottom: 1px solid #e6e6e6; margin-bottom: 2px; padding-bottom: 5px; font-weight: bold; }
 	.table_input .air-multi-menu input[type="checkbox"] { margin: 0; width: 13px !important; height: 13px; min-width: 13px; max-width: 13px; }
+	.air-badge-legend {
+		display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+		margin: 4px 10px 6px; padding: 5px 12px;
+		background: #f8f9fb; border: 1px solid #dfe5ee; border-radius: 4px;
+		font-size: 11.5px; color: #444; line-height: 1.5;
+	}
+	.air-badge-legend-title { font-weight: 700; color: #1f3b6f; margin-right: 2px; white-space: nowrap; }
+	.air-badge-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+	.air-badge-legend-item .label { font-size: 10.5px; padding: 2px 6px; }
+	.air-badge-legend-warn {
+		display: inline-block; padding: 1px 5px; background: #d9534f; color: #fff;
+		border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px;
+	}
 </style>
 </head>
 
@@ -198,7 +211,19 @@
 			</div>
 		</div>
 
+		<!-- 배지별 상태·경고 현황 안내 -->
+		<div id="airBadgeLegendBar" class="air-badge-legend">
+			<span class="air-badge-legend-title"><i class="fas fa-info-circle" style="color:#337ab7;"></i> 상태 배지 안내</span>
+			<span class="air-badge-legend-item"><span class="label label-primary">요청</span> 발권 요청 접수(담당자 확인 대기)</span>
+			<span class="air-badge-legend-item"><span class="label label-warning">발권진행</span> 발권·비용 처리 중(임시저장)</span>
+			<span class="air-badge-legend-item"><span class="label label-success">발권완료</span> 항공권 발권 및 비용 확정 완료</span>
+			<span class="air-badge-legend-item"><span class="label label-info" style="background:#1f7a4c;">재발행</span> 일정 변경(CHANGE) 재발권 완료</span>
+			<span class="air-badge-legend-item"><span class="label label-danger">취소</span> 요청 취소 또는 취소 상계(CANCEL) 건</span>
+			<span class="air-badge-legend-item"><span class="air-badge-legend-warn">⚠일정</span> / <span class="air-badge-legend-warn">⚠기간불일치</span> 출장신청서·외주작업계획 기간과 항공권 출발·복귀일 상이(마우스 오버 시 상세 비교)</span>
+		</div>
+
 		<!-- 그리드 (엑셀 관리대장 18개 컬럼 동일 구성) -->
+		<div id="airLedgerDateMismatchBanner" style="display: none; margin: 4px 10px 6px; padding: 6px 12px; background: #fff5f5; border: 1px solid #f5c2c7; border-left: 4px solid #d9534f; border-radius: 4px; font-size: 12px; color: #842029; align-items: center; justify-content: space-between; gap: 10px;"></div>
 		<div class="contents">
 			<div class="ax5_grid" data-ax5grid="airLedgerGrid" data-ax5grid-config="{}" style="height: 680px; width: 100%;"></div>
 		</div>
@@ -217,6 +242,73 @@
 		{ key: 'refundFeeAmt', label: '환불수수료',     width: 85 }
 	];
 	var activeLedgerExtraKeys = [];
+	var airLedgerFullList = [];
+	var airLedgerOnlyMismatch = false;
+
+	function getAirLedgerDateMismatch(item) {
+		if (!item || item.reqStsCd === 'AIRSTS09') return null;
+		var norm8 = function(v) { var s = String(v || '').replace(/[^0-9]/g, ''); return s.length >= 8 ? s.substring(0, 8) : ''; };
+		var fmt8 = function(d) { return d ? (d.substring(0, 4) + '-' + d.substring(4, 6) + '-' + d.substring(6, 8)) : '-'; };
+		var tSt = norm8(item.tripStDt), tEd = norm8(item.tripEdDt);
+		var aOut = norm8(item.airOutDepDt), aIn = norm8(item.airInDepDt);
+		if (!tSt && !tEd) return null;
+		if (!aOut && !aIn) return null;
+		var stDiff = !!(tSt && aOut && tSt !== aOut);
+		var edDiff = !!(tEd && aIn && tEd !== aIn);
+		if (!stDiff && !edDiff) return null;
+		var srcNm = item.planSrcNm || (item.tripReqNo ? '출장신청서' : '외주작업계획');
+		var planRange = fmt8(tSt) + ' ~ ' + fmt8(tEd);
+		var airRange = fmt8(aOut) + ' ~ ' + fmt8(aIn);
+		return {
+			stDiff: stDiff,
+			edDiff: edDiff,
+			srcNm: srcNm,
+			planRange: planRange,
+			airRange: airRange,
+			tip: srcNm + ' 요청기간(' + planRange + ')과 항공권 일정(' + airRange + ')이 다릅니다.'
+		};
+	}
+
+	function renderAirLedgerMismatchBanner() {
+		var $banner = $('#airLedgerDateMismatchBanner');
+		if (!$banner.length) return;
+		var mismatchCount = 0;
+		var seenReq = {};
+		$.each(airLedgerFullList || [], function(_, r) {
+			if (getAirLedgerDateMismatch(r)) {
+				var k = (r.airReqNo || '') + '|' + (r.paxSeq || '') + '|' + (r.userNm || '');
+				if (!seenReq[k]) {
+					seenReq[k] = true;
+					mismatchCount++;
+				}
+			}
+		});
+		if (mismatchCount === 0) {
+			airLedgerOnlyMismatch = false;
+			$banner.hide().empty();
+			return;
+		}
+		var btnLabel = airLedgerOnlyMismatch ? '전체 보기' : ('일정불일치만 보기 (' + mismatchCount + '건)');
+		var btnCls = airLedgerOnlyMismatch ? 'btn-default' : 'btn-danger';
+		$banner.html(
+			'<span><i class="fas fa-exclamation-triangle" style="color:#d9534f;"></i> <b>출장기간과 항공권 일정이 다른 건 ' + mismatchCount + '건</b>이 있습니다. (상태/일정 컬럼의 <b>⚠일정</b> 배지 확인 또는 행 더블클릭으로 상세 확인)</span>'
+			+ '<button type="button" class="btn ' + btnCls + ' btn-xs" onclick="toggleAirLedgerMismatchFilter();">' + btnLabel + '</button>'
+		).css('display', 'flex');
+	}
+
+	function toggleAirLedgerMismatchFilter() {
+		airLedgerOnlyMismatch = !airLedgerOnlyMismatch;
+		applyAirLedgerGridFilter();
+	}
+
+	function applyAirLedgerGridFilter() {
+		var viewList = airLedgerOnlyMismatch
+			? $.grep(airLedgerFullList || [], function(r) { return !!getAirLedgerDateMismatch(r); })
+			: (airLedgerFullList || []);
+		gridView.target.setData({ list: viewList, page: { totalElements: viewList.length } });
+		renderAirLedgerMismatchBanner();
+		resizeGrid(viewList.length);
+	}
 
 	function findLedgerExtraMeta(key) {
 		for (var i = 0; i < AIR_LEDGER_EXTRA_COST_COLS.length; i++) {
@@ -235,11 +327,18 @@
 	function buildLedgerColumns(extraKeys) {
 		var cols = [
 			{ key: 'issueDt', label: '요청날짜', width: 80, align: 'center' },
-			{ key: 'reqStsNm', label: '상태', width: 75, align: 'center', formatter: function() {
+			{ key: 'reqStsNm', label: '상태', width: 105, align: 'center', formatter: function() {
+				var stsHtml = '';
 				if (typeof window.pm51RenderAirCostRowStsBadge === 'function') {
-					return window.pm51RenderAirCostRowStsBadge(this.item, null, '');
+					stsHtml = window.pm51RenderAirCostRowStsBadge(this.item, null, '');
+				} else {
+					stsHtml = this.value || '';
 				}
-				return this.value || '';
+				var mm = getAirLedgerDateMismatch(this.item);
+				if (mm) {
+					stsHtml += ' <span style="display:inline-block;padding:0 4px;background:#d9534f;color:#fff;border-radius:3px;font-size:10px;font-weight:700;line-height:15px;vertical-align:middle;" title="' + mm.tip + '">⚠일정</span>';
+				}
+				return stsHtml;
 			}},
 			{ key: 'issueNo', label: '발권번호', width: 80, align: 'center' },
 			{ key: 'userNm', label: '이름', width: 70, align: 'center' },
@@ -262,7 +361,14 @@
 			{ key: 'acctSubjNm', label: '계정과목', width: 100, align: 'center' },
 			{ key: 'partDivNm', label: '기계/전기', width: 85, align: 'center' },
 			{ key: 'tripDirNm', label: '출발/복귀', width: 60, align: 'center' },
-			{ key: 'itineraryTxt', label: '일정(출발일자,시간,도착일자,시간)', width: 320, align: 'left' },
+			{ key: 'itineraryTxt', label: '일정(출발일자,시간,도착일자,시간)', width: 320, align: 'left', formatter: function() {
+				var txt = $('<span>').text(this.value || '').html();
+				var mm = getAirLedgerDateMismatch(this.item);
+				if (mm) {
+					return '<span style="display:inline-block;margin-right:4px;padding:0 4px;background:#d9534f;color:#fff;border-radius:3px;font-size:10px;font-weight:700;line-height:15px;" title="' + mm.tip + '">⚠기간불일치</span>' + txt;
+				}
+				return txt;
+			}},
 			{ key: 'nationNm', label: '지역', width: 70, align: 'center' },
 			{ key: 'clntNm', label: '업체', width: 80, align: 'center' },
 			{ key: 'clntPjtNm', label: '고객사PJT명', width: 120, align: 'left' },
@@ -334,8 +440,8 @@
 				if (detected.join(',') !== activeLedgerExtraKeys.join(',')) {
 					gridView.initView(detected);
 				}
-				gridView.target.setData({ list: list, page: { totalElements: list.length } });
-				resizeGrid(list.length);
+				airLedgerFullList = list;
+				applyAirLedgerGridFilter();
 			});
 		}
 	};
@@ -450,6 +556,7 @@
 	}
 
 	function initSearch() {
+		airLedgerOnlyMismatch = false;
 		$('.contents.search input[type="text"]').val('');
 		$('#userId_S').val('');
 		resetMultiSelectDropdowns();

@@ -289,6 +289,7 @@
 	</div>
 	<div id="airCancelInfoBanner" style="display: none; margin: 4px 0 6px; padding: 6px 10px; background: #fff5f5; border: 1px solid #ebccd1; border-left: 4px solid #d9534f; border-radius: 3px; font-size: 12px; color: #a94442;"></div>
 	<div id="airPassportCrossCheckBanner" style="display: none; margin: 4px 0 6px; padding: 6px 10px; background: #fff8e6; border: 1px solid #faebcc; border-left: 4px solid #f0ad4e; border-radius: 3px; font-size: 12px; color: #8a6d3b;"></div>
+	<div id="airTripDateMismatchBanner" style="display: none; margin: 4px 0 6px; padding: 6px 10px; background: #fff5f5; border: 1px solid #f5c2c7; border-left: 4px solid #d9534f; border-radius: 3px; font-size: 12px; color: #a94442;"></div>
 
 	<form id="airPopForm" onsubmit="return false;">
 		<input type="hidden" id="airReqNo" name="airReqNo">
@@ -298,6 +299,7 @@
 		<input type="hidden" id="tripTypeNm" name="tripTypeNm">
 		<input type="hidden" id="reqUserId" name="reqUserId">
 		<input type="hidden" id="fileTrgtKey" name="fileTrgtKey">
+		<input type="hidden" id="vndrRsvNos" name="vndrRsvNos">
 		<input type="hidden" id="pgmId" name="pgmId" value="PM5104P01">
 
 		<!-- 1구역: 항공권 발권 요청 (신청자 작성) -->
@@ -872,7 +874,90 @@
 		$(window).off('scroll' + ns).on('scroll' + ns, hideAirPassportPopover);
 	}
 
+	function findMatchedTripTravelerForAirPax(pax) {
+		if (!pax) return null;
+		var tripReqNo = $.trim($form.find('#tripReqNo').val() || '');
+		if (!tripReqNo) return null;
+		var list = Array.isArray(airTripTravelersCache) ? airTripTravelersCache : [];
+		var uid = $.trim(String(pax.userId || ''));
+		var unm = $.trim(String(pax.userNm || ''));
+		var tSeq = pax.travelerSeq;
+		if (tSeq !== undefined && tSeq !== null && String(tSeq) !== '') {
+			for (var i = 0; i < list.length; i++) {
+				if (String(list[i].seq || '') === String(tSeq)) return list[i];
+			}
+		}
+		if (uid) {
+			for (var j = 0; j < list.length; j++) {
+				if ($.trim(String(list[j].userId || '')) === uid) return list[j];
+			}
+		}
+		if (unm) {
+			for (var k = 0; k < list.length; k++) {
+				if ($.trim(String(list[k].userNm || '')) === unm) return list[k];
+			}
+		}
+		if (list.length === 1) return list[0];
+		if (airTripMasterCache && (airTripMasterCache.tripStDtm || airTripMasterCache.tripEdDtm)) {
+			return airTripMasterCache;
+		}
+		return null;
+	}
+
+	function getAirPaxTripDateMismatch(pax) {
+		if (!pax || airCurrentSts === 'AIRSTS09') return null;
+		var matched = findMatchedTripTravelerForAirPax(pax);
+		var srcNm = '출장신청서';
+		var tripSt = matched ? formatDate8(matched.tripStDtm) : '';
+		var tripEd = matched ? formatDate8(matched.tripEdDtm) : '';
+		if (!tripSt && !tripEd && (pax.vndrWorkStDt || pax.vndrWorkEdDt)) {
+			srcNm = '외주작업계획';
+			tripSt = formatDate8(pax.vndrWorkStDt);
+			tripEd = formatDate8(pax.vndrWorkEdDt);
+		}
+		if (!tripSt && !tripEd) return null;
+		var airOut = formatDate8(pax.outDepDtm);
+		var airIn = formatDate8(pax.inDepDtm || pax.inArrDtm);
+		var stDiff = !!(tripSt && airOut && tripSt !== airOut);
+		var edDiff = !!(tripEd && airIn && tripEd !== airIn);
+		if (!stDiff && !edDiff) return null;
+		return {
+			srcNm: srcNm,
+			stDiff: stDiff,
+			edDiff: edDiff,
+			tripSt: tripSt,
+			tripEd: tripEd,
+			airOut: airOut,
+			airIn: airIn
+		};
+	}
+
+	function renderAirTripDateMismatchBanner() {
+		var $banner = $root.find('#airTripDateMismatchBanner');
+		if (!$banner.length) return;
+		if (airCurrentSts === 'AIRSTS09') {
+			$banner.hide().empty();
+			return;
+		}
+		var paxList = (airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [];
+		var warnMsgs = [];
+		$.each(paxList, function(_, p) {
+			if (!p || !$.trim(p.userNm || '')) return;
+			var mm = getAirPaxTripDateMismatch(p);
+			if (!mm) return;
+			warnMsgs.push('<span style="color:#c9302c;font-weight:bold;">' + $('<span>').text(p.userNm).html() + '</span>: '
+				+ mm.srcNm + '(<b>' + (mm.tripSt || '-') + ' ~ ' + (mm.tripEd || '-') + '</b>) ≠ '
+				+ '항공권(<b style="color:#c9302c;">' + (mm.airOut || '-') + ' ~ ' + (mm.airIn || '-') + '</b>)');
+		});
+		if (warnMsgs.length === 0) {
+			$banner.hide().empty();
+			return;
+		}
+		$banner.html('<b><i class="fas fa-exclamation-triangle" style="color:#d9534f;"></i> [출장 요청기간과 항공권 일정 불일치]</b> ' + warnMsgs.join(' &nbsp;|&nbsp; ')).show();
+	}
+
 	function renderAirPassportCrossCheckBanner() {
+		renderAirTripDateMismatchBanner();
 		var $banner = $root.find('#airPassportCrossCheckBanner');
 		if (!$banner.length || typeof window.pm51CrossCheckPassportVisa !== 'function') return;
 		var paxList = (airPaxGrid && airPaxGrid.getList) ? (airPaxGrid.getList() || []) : [];
@@ -1390,9 +1475,12 @@
 						var normOutDt = formatDate8(item.outDepDtm);
 						airPaxGrid.setValue(dindex, 'outArrDtm', normOutDt);
 						renderAirPassportCrossCheckBanner();
+						airPaxGrid.repaint();
 					} else if (this.key === 'inDepDtm') {
 						var normInDt = formatDate8(item.inDepDtm);
 						airPaxGrid.setValue(dindex, 'inArrDtm', normInDt);
+						renderAirTripDateMismatchBanner();
+						airPaxGrid.repaint();
 					}
 					if (['outDepPort', 'outViaPort', 'outArrPort', 'outDepDtm', 'outArrDtm'].indexOf(this.key) > -1) {
 						var outTxt = window.pm51FormatAirItinerary({
@@ -1434,7 +1522,14 @@
 				},
 				{ key: 'tripEtc', label: '신청서 비고', width: 230, align: 'left', editor: { type: 'text', disabled: isAirReqLocked } },
 				{ label: '출발(출국) 구간', columns: [
-					{ key: 'outDepDtm', label: '<span style="color:#d9534f;">*</span>출발일자', width: 110, align: 'center', formatter: function() { return formatDate8(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
+					{ key: 'outDepDtm', label: '<span style="color:#d9534f;">*</span>출발일자', width: 110, align: 'center', formatter: function() {
+						var dt = formatDate8(this.value);
+						var mm = getAirPaxTripDateMismatch(this.item);
+						if (mm && mm.stDiff) {
+							return '<span style="color:#c9302c;font-weight:bold;" title="' + mm.srcNm + ' 시작일(' + mm.tripSt + ')과 다릅니다.">⚠ ' + dt + '</span>';
+						}
+						return dt;
+					}, editor: { type: 'text', disabled: isAirItineraryLocked } },
 					{ key: 'outDepPort', label: '출발지', width: 85, align: 'center',
 						formatter: function() { return this.value || ''; },
 						editor: { type: 'select', disabled: isAirItineraryLocked, config: { columnKeys: { optionValue: 'CD', optionText: 'NM' }, options: AIR_DEP_PORT_OPTIONS } }
@@ -1442,7 +1537,14 @@
 					{ key: 'outArrPort', label: '도착지', width: 160, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } }
 				]},
 				{ label: '복귀(귀국) 구간', columns: [
-					{ key: 'inDepDtm', label: '<span style="color:#d9534f;">*</span>복귀일자', width: 110, align: 'center', formatter: function() { return formatDate8(this.value); }, editor: { type: 'text', disabled: isAirItineraryLocked } },
+					{ key: 'inDepDtm', label: '<span style="color:#d9534f;">*</span>복귀일자', width: 110, align: 'center', formatter: function() {
+						var dt = formatDate8(this.value);
+						var mm = getAirPaxTripDateMismatch(this.item);
+						if (mm && mm.edDiff) {
+							return '<span style="color:#c9302c;font-weight:bold;" title="' + mm.srcNm + ' 종료일(' + mm.tripEd + ')과 다릅니다.">⚠ ' + dt + '</span>';
+						}
+						return dt;
+					}, editor: { type: 'text', disabled: isAirItineraryLocked } },
 					{ key: 'inDepPort', label: '출발지', width: 160, align: 'center', editor: { type: 'text', disabled: isAirItineraryLocked } },
 					{ key: 'inArrPort', label: '도착지', width: 85, align: 'center',
 						formatter: function() { return this.value || ''; },
@@ -2625,6 +2727,7 @@
 		lastAutoTripPurpose = buildAutoAirTripPurpose();
 		lastAutoNationNm = $.trim($form.find('#nationNm').val() || '');
 		renderAirPassportCrossCheckBanner();
+		if (airPaxGrid && airPaxGrid.repaint) airPaxGrid.repaint();
 		initAirFileTree();
 		airInitialSnapshot = captureAirTicketSnapshot();
 	}
@@ -2714,6 +2817,7 @@
 
 	function applyAirStandalonePrefill(pre) {
 		if (!pre || typeof pre !== 'object') return;
+		$form.find('#vndrRsvNos').val(pre.rsvNos || pre.rsvNo || '');
 		if (pre.tripTypeCd || pre.tripTypeNm) {
 			setAirTripTypeValue(pre.tripTypeCd || '', pre.tripTypeNm || '');
 		}

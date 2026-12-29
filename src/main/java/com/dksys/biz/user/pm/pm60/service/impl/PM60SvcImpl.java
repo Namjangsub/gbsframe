@@ -83,14 +83,22 @@ public class PM60SvcImpl implements PM60Svc {
 	public int insertVndr(Map<String, String> paramMap) throws Exception {
 		validateVndrParam(paramMap);
 		validateVndrOverlap(paramMap);
-		return pm60Mapper.insertVndr(paramMap);
+		int cnt = pm60Mapper.insertVndr(paramMap);
+		if (cnt > 0 && hasText(paramMap.get("rsvNo"))) {
+			pm60Mapper.autoLinkExistingVndrAirReqNo(paramMap);
+		}
+		return cnt;
 	}
 
 	@Override
 	public int updateVndr(Map<String, String> paramMap) throws Exception {
 		validateVndrParam(paramMap);
 		validateVndrOverlap(paramMap);
-		return pm60Mapper.updateVndr(paramMap);
+		int cnt = pm60Mapper.updateVndr(paramMap);
+		if (cnt > 0 && hasText(paramMap.get("rsvNo"))) {
+			pm60Mapper.autoLinkExistingVndrAirReqNo(paramMap);
+		}
+		return cnt;
 	}
 
 	@Override

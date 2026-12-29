@@ -140,6 +140,7 @@
 					<td colspan="3" style="text-align: left; padding-left: 8px;">
 						<span id="vndrAirStatusBadge" onclick="openVndrAirTicketModal();" style="display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 700; cursor: pointer;">미신청</span>
 						<span id="vndrAirReqNoText" style="margin-left: 8px; font-size: 12px; color: #555;"></span>
+						<div id="vndrAirDateWarn" style="display: none; margin-top: 4px; padding: 4px 8px; background: #fff5f5; border: 1px solid #f5c2c7; border-left: 3px solid #d9534f; border-radius: 3px; font-size: 11.5px; color: #a94442;"></div>
 					</td>
 				</tr>
 			</table>
@@ -226,7 +227,7 @@
 
 			$('#actionBtn').text('수 정');
 			$('#deleteBtn').show();
-			updateVndrAirTicketBtn(p.airReqNo || '', p.airStsCd || '', p.airStsNm || '');
+			updateVndrAirTicketBtn(p.airReqNo || '', p.airStsCd || '', p.airStsNm || '', p.airOutDepDt || '', p.airInDepDt || '');
 		} else {
 			// 신규 등록 모드 (시작~종료일 지정)
 			$('#popTitle').text('외주 투입 등록');
@@ -301,6 +302,7 @@
 				$('#dayCntDisp').text(diffDays);
 				$('#vndrNightCnt').val(diffNights);
 				$('#vndrDayCnt').val(diffDays);
+				renderVndrAirDateWarn();
 				return;
 			}
 		}
@@ -308,6 +310,7 @@
 		$('#dayCntDisp').text('0');
 		$('#vndrNightCnt').val(0);
 		$('#vndrDayCnt').val(0);
+		renderVndrAirDateWarn();
 	}
 
 	function openVndrClntSearch() {
@@ -562,15 +565,62 @@
 		return airStsNm || '';
 	}
 
-	function updateVndrAirTicketBtn(airReqNo, airStsCd, airStsNm) {
+	var vndrAirInfoCache = { airReqNo: '', airStsCd: '', airOutDepDt: '', airInDepDt: '' };
+
+	function normVndrDate8(v) {
+		var s = String(v || '').replace(/[^0-9]/g, '');
+		return s.length >= 8 ? s.substring(0, 8) : '';
+	}
+
+	function fmtVndrDate8(ymd) {
+		var d = normVndrDate8(ymd);
+		return d ? (d.substring(0, 4) + '-' + d.substring(4, 6) + '-' + d.substring(6, 8)) : '-';
+	}
+
+	function renderVndrAirDateWarn() {
+		var $warn = $('#vndrAirDateWarn');
+		if (!$warn.length) return;
+		var info = vndrAirInfoCache || {};
+		if (!info.airReqNo || !info.airStsCd || info.airStsCd === 'AIRSTS09') {
+			$warn.hide().empty();
+			return;
+		}
+		var planSt = normVndrDate8($('#vndrWorkStDt').val());
+		var planEd = normVndrDate8($('#vndrWorkEdDt').val()) || planSt;
+		var airOut = normVndrDate8(info.airOutDepDt);
+		var airIn = normVndrDate8(info.airInDepDt);
+		if (!airOut && !airIn) {
+			$warn.hide().empty();
+			return;
+		}
+		var stDiff = !!(airOut && planSt && airOut !== planSt);
+		var edDiff = !!(airIn && planEd && airIn !== planEd);
+		if (!stDiff && !edDiff) {
+			$warn.hide().empty();
+			return;
+		}
+		$warn.html('<i class="fas fa-exclamation-triangle" style="color:#d9534f;"></i> <b>항공권 일정 불일치</b> — 출장계획: <b>'
+			+ fmtVndrDate8(planSt) + ' ~ ' + fmtVndrDate8(planEd)
+			+ '</b> / 항공권: <b style="color:#c9302c;">'
+			+ fmtVndrDate8(airOut) + ' ~ ' + fmtVndrDate8(airIn) + '</b>').show();
+	}
+
+	function updateVndrAirTicketBtn(airReqNo, airStsCd, airStsNm, airOutDepDt, airInDepDt) {
 		var $btn = $('#vndrAirTicketBtn');
 		var $row = $('#vndrAirStatusRow');
 		var $badge = $('#vndrAirStatusBadge');
 		var $reqTxt = $('#vndrAirReqNoText');
 		var rsvNo = $.trim($('#vndrRsvNo').val() || '');
+		vndrAirInfoCache = {
+			airReqNo: airReqNo || '',
+			airStsCd: airStsCd || '',
+			airOutDepDt: (airOutDepDt !== undefined) ? (airOutDepDt || '') : (vndrAirInfoCache.airOutDepDt || ''),
+			airInDepDt: (airInDepDt !== undefined) ? (airInDepDt || '') : (vndrAirInfoCache.airInDepDt || '')
+		};
 		if (!rsvNo) {
 			$btn.hide();
 			$row.hide();
+			$('#vndrAirDateWarn').hide().empty();
 			return;
 		}
 		$row.show();
@@ -588,21 +638,40 @@
 			$badge.css({ background: '#f1f3f5', color: '#6c757d', border: '1px solid #ced4da' }).text('미신청').attr('title', '클릭 시 항공권 신청');
 			$reqTxt.text('');
 		}
+		renderVndrAirDateWarn();
 	}
 
 	function refreshVndrAirStatusFromServer(airReqNo) {
 		if (!airReqNo) {
-			updateVndrAirTicketBtn('', '', '');
+			updateVndrAirTicketBtn('', '', '', '', '');
 			return;
 		}
-		postAjax('/user/pm/pm51/selectAirTicketDetail', {
+		postAjax('/user/pm/pm51/selectAirTicketDtl', {
 			airReqNo: airReqNo,
-			tripReqNo: ''
+			tripReqNo: '',
+			userId: (typeof jwt !== 'undefined' && jwt.userId) ? jwt.userId : ''
 		}, null, function(d) {
-			var a01 = (d && d.a01) ? d.a01 : null;
+			var res = (d && d.result) ? d.result : d;
+			var a01 = (res && res.a01) ? res.a01 : null;
+			var a02 = (res && res.a02) ? res.a02 : [];
+			var workers = getWorkerTagList();
+			var matchedPax = null;
+			for (var i = 0; i < a02.length; i++) {
+				if (workers.length > 0 && $.trim(a02[i].userNm || '') === workers[0]) {
+					matchedPax = a02[i];
+					break;
+				}
+			}
+			if (!matchedPax && a02.length > 0) matchedPax = a02[0];
 			if (a01 && a01.airReqNo) {
 				$('#vndrAirReqNo').val(a01.airReqNo);
-				updateVndrAirTicketBtn(a01.airReqNo, a01.reqStsCd || '', a01.reqStsNm || '');
+				updateVndrAirTicketBtn(
+					a01.airReqNo,
+					a01.reqStsCd || '',
+					a01.reqStsNm || '',
+					matchedPax ? (matchedPax.outDepDtm || '') : '',
+					matchedPax ? (matchedPax.inDepDtm || matchedPax.inArrDtm || '') : ''
+				);
 			}
 		});
 	}
@@ -724,6 +793,7 @@
 
 			airParam.prefill = {
 				rsvNo: rsvNo,
+				rsvNos: linkedRsvNos.join(','),
 				vndrNm: vndrNm,
 				workers: workers,
 				paxList: paxList,
@@ -733,7 +803,7 @@
 				ordrsNo: ordrsNo || salesCd,
 				ordrsClntCd: ordrsClntCd,
 				ordrsClntNm: ordrsClntNm,
-				nationNm: '',
+				nationNm: $.trim($f.find('#vndrTripPlace').val() || ''),
 				clntPjtNm: clntPjtNm,
 				workStDt: workStDt,
 				workEdDt: workEdDt,
@@ -744,7 +814,7 @@
 		}
 
 		openSecondModal('/static/html/user/pm/pm51/PM5104P01.html', 1500, 860, '항공권 발권 신청 / 비용관리', airParam, function(res) {
-			var savedAirReqNo = (res && res.airReqNo) ? String(res.airReqNo) : '';
+			var savedAirReqNo = (res && res.airReqNo) ? String(res.airReqNo) : ((res && res.result && res.result.airReqNo) ? String(res.result.airReqNo) : '');
 			if (savedAirReqNo && savedAirReqNo !== existingAirReqNo) {
 				postAjaxSync('/user/pm/pm60/updateVndrAirReqNo', {
 					rsvNo: rsvNo,

@@ -4126,6 +4126,9 @@ public class PM51SvcImpl implements PM51Svc {
 			throw new RuntimeException("유효한 탑승자 정보가 없습니다.");
 		}
 
+		// 외주작업계획(TB_PM60M02) ↔ 항공권 신청번호 자동 연계 (단일 트랜잭션 내 처리)
+		autoLinkPm60VndrAirReqNo(airReqNo, tripReqNo, paramMap, paxList, pgmId);
+
 		String fileTrgtKey = hasText(paramMap.get("fileTrgtKey")) ? paramMap.get("fileTrgtKey") : airReqNo;
 		uploadTripFiles(paramMap, mRequest, fileTrgtKey, pgmId);
 
@@ -4496,6 +4499,59 @@ public class PM51SvcImpl implements PM51Svc {
 
 		// 4. 항공권 요청서 마스터 삭제
 		return pm51Mapper.deleteAirTicketA01(delParam);
+	}
+
+	private void autoLinkPm60VndrAirReqNo(String airReqNo, String tripReqNo, Map<String, String> paramMap,
+			List<Map<String, String>> paxList, String pgmId) {
+		if (!hasText(airReqNo)) {
+			return;
+		}
+		String userId = hasText(paramMap.get("userId")) ? paramMap.get("userId").trim()
+				: (hasText(paramMap.get("reqUserId")) ? paramMap.get("reqUserId").trim() : "SYSTEM");
+		String coCd = hasText(paramMap.get("coCd")) ? paramMap.get("coCd").trim() : "GUN";
+
+		// 1순위: 명시적으로 전달된 vndrRsvNos 또는 요청메모의 [외주작업계획 RV2...] 번호 직접 연계
+		String rsvNos = hasText(paramMap.get("vndrRsvNos")) ? paramMap.get("vndrRsvNos").trim() : "";
+		if (!hasText(rsvNos) && hasText(paramMap.get("reqRmk"))) {
+			java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\[외주작업계획\\s+([^\\]]+)\\]").matcher(paramMap.get("reqRmk"));
+			if (m.find()) {
+				rsvNos = m.group(1).trim();
+			}
+		}
+		if (hasText(rsvNos)) {
+			Map<String, String> linkParam = new HashMap<>();
+			linkParam.put("airReqNo", airReqNo);
+			linkParam.put("rsvNos", rsvNos);
+			linkParam.put("userId", userId);
+			linkParam.put("pgmId", hasText(pgmId) ? pgmId : "PM5104P01");
+			pm51Mapper.linkPm60VndrAirReqNoByRsvNos(linkParam);
+		}
+
+		// 2순위: 출장신청서 미연계 외주 탑승자(OUT_SRC_YN='Y')와 미연계 외주작업계획 자동 매칭
+		if (!hasText(tripReqNo) && paxList != null && !paxList.isEmpty()) {
+			for (Map<String, String> pax : paxList) {
+				if (pax == null || !"Y".equals(pax.get("outSrcYn")) || !hasText(pax.get("userNm"))) {
+					continue;
+				}
+				String outDepDt = hasText(pax.get("outDepDtm")) ? pax.get("outDepDtm").replaceAll("[^0-9]", "") : "";
+				String inDepDt = hasText(pax.get("inDepDtm")) ? pax.get("inDepDtm").replaceAll("[^0-9]", "") : "";
+				if (outDepDt.length() > 8) outDepDt = outDepDt.substring(0, 8);
+				if (inDepDt.length() > 8) inDepDt = inDepDt.substring(0, 8);
+				if (outDepDt.length() != 8) {
+					continue;
+				}
+				Map<String, String> paxLink = new HashMap<>();
+				paxLink.put("coCd", coCd);
+				paxLink.put("airReqNo", airReqNo);
+				paxLink.put("userNm", pax.get("userNm").trim());
+				paxLink.put("compNm", hasText(pax.get("compNm")) ? pax.get("compNm").trim() : "");
+				paxLink.put("outDepDt", outDepDt);
+				paxLink.put("inDepDt", inDepDt.length() == 8 ? inDepDt : outDepDt);
+				paxLink.put("userId", userId);
+				paxLink.put("pgmId", hasText(pgmId) ? pgmId : "PM5104P01");
+				pm51Mapper.linkPm60VndrAirReqNoByPax(paxLink);
+			}
+		}
 	}
 
 	private String resolveAirAlertUserName(String userId) {

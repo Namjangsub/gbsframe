@@ -34,6 +34,7 @@ public interface PM60Mapper {
 
 	int updateVndr(Map<String, String> paramMap);
 	int updateVndrAirReqNo(Map<String, String> paramMap);
+	int autoLinkExistingVndrAirReqNo(Map<String, String> paramMap);
 
 	int deleteVndr(Map<String, String> paramMap);
 
