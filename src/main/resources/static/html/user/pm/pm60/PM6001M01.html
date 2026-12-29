@@ -240,6 +240,69 @@
 		#vndrTable .gantt-cell.has-value:hover {
 			background-color: #fff3c4 !important;
 		}
+		/* 외주 업체별 앞쪽 셀병합(업체명 rowspan + 작업자명, 합계 150px = ROW_LABEL_WIDTH) */
+		#vndrTable th.vndr-comp-header {
+			position: sticky;
+			left: 0;
+			z-index: 21;
+			width: 82px;
+			min-width: 82px;
+			max-width: 82px;
+			background-color: #f2f4f7;
+			border-right: 1px solid #c5d0de;
+		}
+		#vndrTable th.vndr-worker-header {
+			position: sticky;
+			left: 82px;
+			z-index: 20;
+			width: 68px;
+			min-width: 68px;
+			max-width: 68px;
+			background-color: #f2f4f7;
+			border-right: 1px solid #dce1e6;
+			box-shadow: 1px 0 0 #dce1e6;
+		}
+		#vndrTable td.vndr-comp-cell {
+			position: sticky;
+			left: 0;
+			z-index: 11;
+			width: 82px;
+			min-width: 82px;
+			max-width: 82px;
+			text-align: center;
+			vertical-align: middle;
+			padding: 2px 4px;
+			font-weight: 700;
+			color: #1e3a5f;
+			background-color: #eef3fa;
+			border-right: 1px solid #c5d0de;
+			white-space: normal;
+			word-break: keep-all;
+			line-height: 1.25;
+		}
+		#vndrTable td.vndr-comp-cell.vndr-grp-even {
+			background-color: #f6f8fb;
+		}
+		#vndrTable td.vndr-worker-cell {
+			position: sticky;
+			left: 82px;
+			z-index: 10;
+			width: 68px;
+			min-width: 68px;
+			max-width: 68px;
+			padding-left: 6px;
+			font-weight: 600;
+			color: #333;
+			background-color: #fafbfd;
+			border-right: 1px solid #dce1e6;
+			box-shadow: 1px 0 0 #dce1e6;
+		}
+		#vndrTable tr.vndr-group-first td {
+			border-top: 2px solid #7f9cc0 !important;
+		}
+		#vndrTable tr.vndr-group-first:first-child td {
+			border-top: 1px solid #dce1e6 !important;
+		}
 		/* 간트 바 (계획) 공통 스타일 (정직원 & 외주인력 공통 적용) */
 		.calendar-table .gantt-bar {
 			display: block;
@@ -2822,15 +2885,67 @@
 			});
 		}
 
-		// ─ 외주인력 작업계획 캘린더 테이블 (정직원 Gantt와 동일한 연속 바/드래그 기능 적용) ─
+		// ─ 외주인력 작업계획 캘린더 테이블 (정직원 Gantt와 동일한 연속 바/드래그 기능 적용, 좌측 업체명 셀병합 + 작업자명) ─
+		var VNDR_COMP_COL_WIDTH = 82;
+		var VNDR_WORKER_COL_WIDTH = ROW_LABEL_WIDTH - VNDR_COMP_COL_WIDTH; // 68px (합계 150px로 타 테이블과 날짜 컬럼 정렬 일치)
+
+		function buildVndrColGroup(dayCount) {
+			var html = '<colgroup>'
+				+ '<col style="width: ' + VNDR_COMP_COL_WIDTH + 'px;">'
+				+ '<col style="width: ' + VNDR_WORKER_COL_WIDTH + 'px;">';
+			for (var i = 0; i < dayCount; i++) {
+				html += '<col class="day-col-el">';
+			}
+			html += '</colgroup>';
+			return html;
+		}
+
+		function buildVndrDateHeaderRow(stMoment, dayCount) {
+			var monthRow = '<tr>'
+				+ '<th class="first-col-header vndr-comp-header" rowspan="2" style="min-width: ' + VNDR_COMP_COL_WIDTH + 'px; width: ' + VNDR_COMP_COL_WIDTH + 'px;">업체명</th>'
+				+ '<th class="first-col-header vndr-worker-header" rowspan="2" style="min-width: ' + VNDR_WORKER_COL_WIDTH + 'px; width: ' + VNDR_WORKER_COL_WIDTH + 'px;">작업자</th>';
+			var i = 0;
+			while (i < dayCount) {
+				var mDay = stMoment.clone().add(i, 'days');
+				var ym = mDay.format('YYYY-MM');
+				var span = 1;
+				while (i + span < dayCount) {
+					var nextMDay = stMoment.clone().add(i + span, 'days');
+					if (nextMDay.format('YYYY-MM') !== ym) break;
+					span++;
+				}
+				monthRow += '<th class="month-col" colspan="' + span + '">' + mDay.format('YYYY년 MM월') + '</th>';
+				i += span;
+			}
+			monthRow += '</tr>';
+
+			var dayRow = '<tr>';
+			var todayStr = moment().format('YYYYMMDD');
+			for (var d = 0; d < dayCount; d++) {
+				var day = stMoment.clone().add(d, 'days');
+				var dayStr = day.format('YYYYMMDD');
+				var dayNum = day.day();
+				var isHoliday = isHolidayDay(dayStr);
+				var isToday = (dayStr === todayStr);
+				var thClass = 'day-col';
+				if (isToday) thClass += ' today-col';
+				if (dayNum === 0 || isHoliday) thClass += ' weekend-sun';
+				else if (dayNum === 6) thClass += ' weekend-sat';
+				var todayLabel = isToday ? ' [오늘]' : '';
+				dayRow += '<th class="' + thClass + '" title="' + day.format('YYYY-MM-DD') + '(' + day.format('ddd') + ')' + (isHoliday ? ' 공휴일' : '') + todayLabel + '">' + day.format('DD') + '</th>';
+			}
+			dayRow += '</tr>';
+			return monthRow + dayRow;
+		}
+
 		function renderVndrCalendar(monthStDt, monthEdDt) {
 			var stMoment = moment(monthStDt, 'YYYYMMDD');
 			var edMoment = moment(monthEdDt, 'YYYYMMDD');
 			var dayCount = edMoment.diff(stMoment, 'days') + 1;
 
 			$('#vndrTable').find('colgroup').remove();
-			$(buildColGroup(dayCount, ROW_LABEL_WIDTH)).prependTo('#vndrTable');
-			$('#vndrTable thead').html(buildDateHeaderRow(stMoment, dayCount, '업체(작업자명)', ROW_LABEL_WIDTH));
+			$(buildVndrColGroup(dayCount)).prependTo('#vndrTable');
+			$('#vndrTable thead').html(buildVndrDateHeaderRow(stMoment, dayCount));
 
 			// 데이터에 등장하는 (업체명 + 작업자명) 조합을 행으로 구함
 			var vndrRows = []; // { rowKey, vndrNm, clntCd, workerNm, label }
@@ -2871,12 +2986,36 @@
 				return a.workerNm.localeCompare(b.workerNm, 'ko');
 			});
 
+			// 업체별 작업자 수 집계 (앞쪽 업체명 셀 rowspan 병합용)
+			var vndrGroupCounts = {};
+			$.each(vndrRows, function(_, r) {
+				var gNm = r.vndrNm || '(업체 미지정)';
+				vndrGroupCounts[gNm] = (vndrGroupCounts[gNm] || 0) + 1;
+			});
+
 			vndrAirMismatchList = [];
 			var vndrMismatchSeen = {};
 			var tbody = '';
+			var prevVndrNm = null;
+			var vndrGroupIdx = -1;
 			$.each(vndrRows, function(idx, rowInfo) {
-				tbody += '<tr data-row-key="' + rowInfo.rowKey.replace(/"/g, '&quot;') + '" data-vndr-nm="' + rowInfo.vndrNm.replace(/"/g, '&quot;') + '" data-clnt-cd="' + (rowInfo.clntCd || '').replace(/"/g, '&quot;') + '" data-worker-nm="' + (rowInfo.workerNm || '').replace(/"/g, '&quot;') + '">';
-				tbody += '<td class="row-label" title="' + rowInfo.label + '">' + rowInfo.label + '</td>';
+				var curVndrNm = rowInfo.vndrNm || '(업체 미지정)';
+				var isGroupFirst = (curVndrNm !== prevVndrNm);
+				if (isGroupFirst) {
+					prevVndrNm = curVndrNm;
+					vndrGroupIdx++;
+				}
+				var trCls = isGroupFirst ? ' class="vndr-group-first"' : '';
+				tbody += '<tr' + trCls + ' data-row-key="' + rowInfo.rowKey.replace(/"/g, '&quot;') + '" data-vndr-nm="' + rowInfo.vndrNm.replace(/"/g, '&quot;') + '" data-clnt-cd="' + (rowInfo.clntCd || '').replace(/"/g, '&quot;') + '" data-worker-nm="' + (rowInfo.workerNm || '').replace(/"/g, '&quot;') + '">';
+				if (isGroupFirst) {
+					var grpCnt = vndrGroupCounts[curVndrNm] || 1;
+					var safeGrpNm = curVndrNm.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+					var grpToneCls = (vndrGroupIdx % 2 === 1) ? ' vndr-grp-even' : '';
+					tbody += '<td class="row-label vndr-comp-cell' + grpToneCls + '" rowspan="' + grpCnt + '" title="' + safeGrpNm + ' (' + grpCnt + '명)">' + safeGrpNm + '</td>';
+				}
+				var workerDisp = rowInfo.workerNm || '-';
+				var safeWorkerDisp = workerDisp.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+				tbody += '<td class="row-label vndr-worker-cell" title="' + rowInfo.label.replace(/"/g, '&quot;') + '">' + safeWorkerDisp + '</td>';
 
 				var i = 0;
 				while (i < dayCount) {
