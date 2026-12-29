@@ -1,18 +1,50 @@
 <style>
-.employee-container {
+#userStatusPopup {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
+    background-color: #ffffff;
+}
+
+#userStatusPopup .employee-container {
+    flex: 1 1 0%;
+    min-height: 0;
+    width: 100%;
     max-width: 100%;
-    max-height: 90vh; /* 뷰포트 높이의 90%로 제한 */
+    max-height: none;
     margin: 0 auto;
     background-color: #ffffff;
-    padding: 0 10px;
+    padding: 4px 10px 10px 10px;
     border-radius: 10px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
     overflow-y: auto;
+    overflow-x: auto;
+    box-sizing: border-box;
+}
+
+#userStatusPopup .popup_bottom_btn {
+    position: static;
+    flex: 0 0 auto;
+    width: 100%;
+    bottom: auto;
+    padding: 8px 10px;
+    text-align: center;
+    background-color: #ffffff;
+    border-top: 1px solid #e9ecef;
+    box-sizing: border-box;
 }
 
 .employee-table {
     width: 100%;
     border-collapse: collapse;
+}
+
+table.employee-table {
+    min-width: 1050px;
 }
 
 .org-header {
@@ -324,11 +356,67 @@
 </div>
 
 <script type="text/javascript">
+var userStatusModalTarget = null;
+var userStatusResizeTimer = null;
+
+function resizeUserStatusModal() {
+    var $popupRoot = $('#userStatusPopup');
+    if (!$popupRoot.length) {
+        $(window).off('resize.userStatusModal');
+        return;
+    }
+
+    var $modal = $popupRoot.closest('.ax5modal');
+    if (!$modal.length) {
+        return;
+    }
+
+    var winW = $(window).width() || window.innerWidth || 1200;
+    var winH = $(window).height() || window.innerHeight || 870;
+    var $header = $modal.find('[data-modal-els="header"]');
+    var headerH = ($header.length && $header.is(':visible')) ? ($header.outerHeight() || 38) : 0;
+
+    // 축소된 브라우저 해상도·창 크기에서도 모달이 뷰포트를 벗어나지 않도록 제한
+    var targetW = Math.min(1200, Math.max(320, winW - 20));
+    var targetBodyH = Math.min(870, Math.max(200, winH - headerH - 20));
+
+    if (userStatusModalTarget && userStatusModalTarget.modalConfig) {
+        userStatusModalTarget.modalConfig.width = targetW;
+        userStatusModalTarget.modalConfig.height = targetBodyH;
+        if (typeof userStatusModalTarget.align === 'function') {
+            userStatusModalTarget.align();
+        }
+    } else {
+        var totalH = targetBodyH + headerH;
+        var left = Math.max(0, Math.floor((winW - targetW) / 2));
+        var top = Math.max(0, Math.floor((winH - totalH) / 2));
+        $modal.css({
+            width: targetW + 'px',
+            height: totalH + 'px',
+            left: left + 'px',
+            top: top + 'px'
+        });
+        $modal.find('[data-modal-els="body"]').css('height', targetBodyH + 'px');
+    }
+}
+
 $(document).ready(function() {
+    userStatusModalTarget = (typeof modalStack !== 'undefined' && modalStack && typeof modalStack.last === 'function' && modalStack.last())
+        ? modalStack.last().target
+        : null;
+
+    resizeUserStatusModal();
+    setTimeout(resizeUserStatusModal, 50);
+
+    $(window).off('resize.userStatusModal').on('resize.userStatusModal', function() {
+        clearTimeout(userStatusResizeTimer);
+        userStatusResizeTimer = setTimeout(resizeUserStatusModal, 100);
+    });
+
     createEmployeeList();
     
     // Popup Trigger Hover Events (MouseEnter / MouseLeave)
-    $(document).on('mouseenter', '.popup-trigger', function (event) {
+    $(document).off('.userStatusPopup').on('mouseenter.userStatusPopup', '.popup-trigger', function (event) {
         const $popup = $('#popup');
         const $card = $(this);
         const $container = $('#userStatusPopup');
@@ -378,7 +466,7 @@ $(document).ready(function() {
         }).fadeIn(150);
     });
 
-    $(document).on('mouseleave', '.popup-trigger', function (event) {
+    $(document).on('mouseleave.userStatusPopup', '.popup-trigger', function (event) {
         const $popup = $('#popup');
         setTimeout(function() {
             if (!$popup.is(':hover') && !$('.popup-trigger:hover').length) {
