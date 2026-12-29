@@ -85,24 +85,51 @@
             color: #64748b !important;
         }
 
-        /* 좌측 트리 설계BOM / 구매BOM(자재) 색상 구분 (설계BOM 글자색은 기본색 유지) */
-        #MatrBomTree a.bom-tree-design {
-            font-weight: 500;
+        /* 좌측 트리 4자리 파트 / 3자리 부품 / 구매BOM(자재) 3단계 색상 구분 */
+        #MatrBomTree .jstree-anchor.bom-tree-design {
+            font-weight: 700;
+            color: #1e3a5f;
+            border-radius: 3px;
+            padding-right: 6px;
         }
-        #MatrBomTree a.bom-tree-matr {
+        #MatrBomTree .jstree-anchor.bom-tree-design:not(.jstree-clicked):not(.jstree-hovered) {
+            background-color: #e8eef5;
+        }
+        #MatrBomTree .jstree-anchor.bom-tree-design > .jstree-themeicon {
+            color: #334155;
+        }
+        #MatrBomTree .jstree-anchor.bom-tree-part {
+            font-weight: 400;
+            color: #334155;
+        }
+        #MatrBomTree .jstree-anchor.bom-tree-part > .jstree-themeicon {
+            color: #64748b;
+        }
+        #MatrBomTree .jstree-anchor.bom-tree-matr {
             color: #0f766e;
+            border-radius: 3px;
+            padding-right: 6px;
         }
-        #MatrBomTree a.bom-tree-matr > .jstree-themeicon {
+        #MatrBomTree .jstree-anchor.bom-tree-matr:not(.jstree-clicked):not(.jstree-hovered) {
+            background-color: #f0fdfa;
+        }
+        #MatrBomTree .jstree-anchor.bom-tree-matr > .jstree-themeicon {
             color: #0d9488;
         }
 
-        /* 우측 그리드 설계BOM / 구매BOM(자재) 색상 구분 (설계BOM 글자색은 기본색 유지) */
+        /* 우측 그리드 4자리 파트 / 3자리 부품 / 구매BOM(자재) 3단계 색상 구분 */
         [data-ax5grid="matr-grid"] tr.bom-row-design > td {
-            background-color: #f1f5f9 !important;
-            font-weight: 600;
+            background-color: #e8eef5 !important;
+            color: #1e3a5f;
+            font-weight: 700;
+        }
+        [data-ax5grid="matr-grid"] tr.bom-row-part > td {
+            background-color: #ffffff;
+            color: #334155;
+            font-weight: 400;
         }
         [data-ax5grid="matr-grid"] tr.bom-row-matr > td {
-            background-color: #ffffff;
+            background-color: #f0fdfa;
             color: #0f766e;
         }
         /* 선택된 행 하이라이트 우선 */
@@ -147,8 +174,9 @@
 	<div class="tit_contents">
 		<h4 class="tit" style="display: inline-block;">구매BOM 등록</h4>
 		<div class="bom-color-legend">
-			<span style="color: #333333; font-weight: 600;">■ 설계BOM</span>
-			<span style="color: #0f766e; font-weight: 600;">■ 구매BOM(자재)</span>
+			<span style="color: #1e3a5f; background: #e8eef5; padding: 0 5px; border-radius: 3px; font-weight: 700;">■ 4자리 파트</span>
+			<span style="color: #475569; font-weight: 500;">■ 3자리 부품</span>
+			<span style="color: #0f766e; background: #f0fdfa; padding: 0 5px; border-radius: 3px; font-weight: 600;">■ 구매BOM(자재)</span>
 			<span style="color: #dc2626; font-weight: 600;">■ 발주완료</span>
 			<span style="color: #1d4ed8; font-weight: 600;">■ 수량 0</span>
 		</div>
@@ -299,6 +327,7 @@
 	var matrArr = [];  //자재 데이타
 
 	var before_bomIdx = -1;
+	var pendingMatrGridScrollState = null;
 	var before_dsgnNo = null;
 	var before_lowerCd = null;
 	var select_bomIdx = -1;
@@ -528,7 +557,8 @@
 				body: {
 					trStyleClass: function () {
 						if (!this.item) return "";
-						return this.item.matrYn === "자재" ? "bom-row-matr" : "bom-row-design";
+						var t = getSm01BomNodeType(this.item);
+						return t === "matr" ? "bom-row-matr" : (t === "part" ? "bom-row-part" : "bom-row-design");
 					},
 					//mergeCells : ["coCd","salesCd", "dsgnNo", "upperCd","lowerCd","ordrgDiv10"],
 					onClick: function () {
@@ -739,6 +769,7 @@
 						}
 					});
 					resizeBomLayout();
+					restoreMatrGridScrollState(lowerCdArg);
 					updateActionBtnState();
 					if (typeof callback === "function") {
 						callback(list);
@@ -882,6 +913,133 @@
 	}
 
 	// 선택된 설계BOM 행 하부에 구매자재 자식노드 일괄 추가 (자재검색 / 유사BOM검색 공통)
+	// 저장/재조회 전 좌측 트리 및 우측 그리드 스크롤 위치와 작업 대상 행을 기억
+	function captureMatrGridScrollState(focusRow) {
+		var grid = matrGridView.target;
+		if (!grid || !grid.$ || !grid.$.panel) return;
+		var $bs = grid.$.panel['body-scroll'];
+		if (!$bs || !$bs.length) return;
+		var pos = $bs.position() || { top: 0, left: 0 };
+		var top = parseFloat($bs.css('top'));
+		var left = parseFloat($bs.css('left'));
+		if (isNaN(top)) top = pos.top || 0;
+		if (isNaN(left)) left = pos.left || 0;
+		var sel = grid.getList('selected') || [];
+		var ref = focusRow || (sel.length > 0 ? sel[0] : null);
+		var $tree = $('#MatrBomTree');
+		pendingMatrGridScrollState = {
+			treeLowerCd: select_lowerCd || '',
+			treeScrollTop: $tree.length ? $tree.scrollTop() : 0,
+			top: top,
+			left: left,
+			focusLowerCd: ref ? String(ref.lowerCd || '') : '',
+			focusDsgnNo: ref ? String(ref.dsgnNo || '') : ''
+		};
+	}
+
+	function restoreMatrGridScrollState(loadedLowerCd) {
+		var state = pendingMatrGridScrollState;
+		pendingMatrGridScrollState = null;
+		if (!state) return;
+		if (state.treeLowerCd && loadedLowerCd && String(state.treeLowerCd) !== String(loadedLowerCd)) {
+			return;
+		}
+		var capturedGrid = matrGridView.target;
+		var applyRestore = function(selectRow) {
+			try {
+				var grid = matrGridView.target;
+				if (!grid || grid !== capturedGrid || !grid.$ || !grid.$.panel) return;
+				var list = grid.list || [];
+				if (list.length === 0) return;
+				var displayList = (grid.proxyList && grid.proxyList.length > 0) ? grid.proxyList : list;
+
+				// 좌측 트리 스크롤 위치 복원
+				if (state.treeScrollTop > 0) {
+					$('#MatrBomTree').scrollTop(state.treeScrollTop);
+				}
+
+				var p = grid.$.panel;
+				var bodyH = p['body'] ? p['body'].height() : 0;
+				var rowH = (grid.xvar && grid.xvar.bodyTrHeight) ? grid.xvar.bodyTrHeight : 26;
+				var scrollContentH = (grid.xvar && grid.xvar.scrollContentHeight) ? grid.xvar.scrollContentHeight : (displayList.length * rowH);
+				var minTop = Math.min(0, bodyH - scrollContentH);
+
+				var bodyW = p['body'] ? p['body'].width() : 0;
+				var scrollContentW = (grid.xvar && grid.xvar.scrollContentWidth) ? grid.xvar.scrollContentWidth : 0;
+				var minLeft = Math.min(0, bodyW - scrollContentW);
+				var targetLeft = Math.max(minLeft, Math.min(0, state.left));
+
+				// 작업 대상 설계BOM 행 탐색 (list 기준 originIdx + displayList 기준 displayIdx)
+				var matchOriginIdx = -1;
+				var matchDisplayIdx = -1;
+				if (state.focusLowerCd || state.focusDsgnNo) {
+					for (var i = 0; i < list.length; i++) {
+						var r = list[i];
+						if (!r || r.matrYn === '자재') continue;
+						if (state.focusLowerCd && String(r.lowerCd || '') === state.focusLowerCd) {
+							matchOriginIdx = i;
+							break;
+						}
+						if (matchOriginIdx < 0 && state.focusDsgnNo && String(r.dsgnNo || '') === state.focusDsgnNo) {
+							matchOriginIdx = i;
+						}
+					}
+					for (var d = 0; d < displayList.length; d++) {
+						var dr = displayList[d];
+						if (!dr || dr.matrYn === '자재') continue;
+						if (state.focusLowerCd && String(dr.lowerCd || '') === state.focusLowerCd) {
+							matchDisplayIdx = d;
+							break;
+						}
+						if (matchDisplayIdx < 0 && state.focusDsgnNo && String(dr.dsgnNo || '') === state.focusDsgnNo) {
+							matchDisplayIdx = d;
+						}
+					}
+					if (selectRow && matchOriginIdx >= 0) {
+						for (var j = 0; j < list.length; j++) {
+							if (list[j] && list[j].__selected__) {
+								grid.select(j, {selected: false});
+							}
+						}
+						grid.select(matchOriginIdx, {selected: true});
+					}
+				}
+
+				var desiredTop = state.top;
+				// 기존 스크롤이 0으로 읽혔더라도 대상 행이 화면 아래에 있으면 해당 행 위치로 이동
+				if (desiredTop === 0 && matchDisplayIdx >= 0 && bodyH > 0) {
+					var rowTop = matchDisplayIdx * rowH;
+					if (rowTop + rowH > bodyH) {
+						desiredTop = -(Math.max(0, rowTop - Math.floor(bodyH / 3)));
+					}
+				}
+				var targetTop = Math.max(minTop, Math.min(0, desiredTop));
+
+				if (p['body-scroll']) p['body-scroll'].css({ top: targetTop + 'px', left: targetLeft + 'px' });
+				if (p['aside-body-scroll']) p['aside-body-scroll'].css({ top: targetTop + 'px' });
+				if (p['left-body-scroll']) p['left-body-scroll'].css({ top: targetTop + 'px' });
+				if (p['top-body-scroll']) p['top-body-scroll'].css({ left: targetLeft + 'px' });
+				if (p['bottom-body-scroll']) p['bottom-body-scroll'].css({ left: targetLeft + 'px' });
+				if (p['header-scroll']) p['header-scroll'].css({ left: targetLeft + 'px' });
+
+				if (ax5 && ax5.ui && ax5.ui.grid && ax5.ui.grid.body && typeof ax5.ui.grid.body.scrollTo === 'function') {
+					ax5.ui.grid.body.scrollTo.call(grid, { top: targetTop, left: targetLeft }, { noRepaint: true });
+				}
+				if (ax5 && ax5.ui && ax5.ui.grid && ax5.ui.grid.header && typeof ax5.ui.grid.header.scrollTo === 'function') {
+					ax5.ui.grid.header.scrollTo.call(grid, { left: targetLeft });
+				}
+				grid.repaint();
+			} catch (e) {
+				console.warn("restoreMatrGridScrollState 오류:", e);
+			}
+		};
+
+		applyRestore(true);
+		setTimeout(function() {
+			applyRestore(false);
+		}, 60);
+	}
+
 	function appendMatrChildRows(targetBomRow, dataList, options) {
 		if (!targetBomRow || !dataList || dataList.length === 0) return;
 		var opts = options || {};
@@ -1006,6 +1164,7 @@
 		});
 
 		if (newRows.length > 0) {
+			captureMatrGridScrollState(targetBomRow);
 			matrGridView.target.addRow(newRows, "last");
 			updateActionBtnState();
 			// B안: 자재검색/유사BOM검색 명시적 추가 시 즉시 저장
@@ -2050,6 +2209,22 @@
 		}
   	}
 
+	// 3단계 BOM 구분: 'matr'(구매BOM 자재) / 'part'(3자리 부품) / 'design'(루트 및 4자리 파트·어셈블리)
+	function getSm01BomNodeType(row) {
+		if (!row) return "design";
+		if (row.matrYn === "자재" || row.matGubun === "자재" || row.gubun === "M") {
+			return "matr";
+		}
+		if (row.parent === "#" || row.upperCd === "top") {
+			return "design";
+		}
+		var code = $.trim(String(row.lowerNm || row.lastDsgnNo || ""));
+		if (/^(\d{3}[A-Za-z]?)(R\d+)?$/.test(code)) {
+			return "part";
+		}
+		return "design";
+	}
+
 	// BOM 트리 데이터 select
 	function selectMatrBomTree() {
 		var MatrBomTree = null;
@@ -2063,7 +2238,8 @@
 			$.each(MatrBomTree, function(idx, node) {
 				if (!node) return;
 				node.a_attr = node.a_attr || {};
-				node.a_attr["class"] = (node.matGubun === "자재") ? "bom-tree-matr" : "bom-tree-design";
+				var t = getSm01BomNodeType(node);
+				node.a_attr["class"] = (t === "matr") ? "bom-tree-matr" : (t === "part" ? "bom-tree-part" : "bom-tree-design");
 			});
 		});
 		return MatrBomTree;
@@ -2183,6 +2359,9 @@
 			return true;
 		}
 		var url = (actionType == "C") ? "/user/sm/sm01/insertBom" : "/user/sm/sm01/updateBom";
+		if (!pendingMatrGridScrollState) {
+			captureMatrGridScrollState();
+		}
 		var formData = makeFormData();
 		isBomSaving = true;
 		filePostAjax(url, formData, function(data) {
