@@ -258,7 +258,8 @@
 							<div class="panel_head">
 								<h3 class="location"><span class="page_tit">항공권 미발행 현황 (해외출장·발권요청 기준)</span>
 									<span class="panel_cnt" id="cntAir">0</span>
-									<span class="panel_help" title="항공권 신청서 중 요청/발권진행 건과, 기준일 이후 등록된 해외출장 중 항공권 미신청 건입니다. 더블클릭하면 요청 건은 항공권 신청서, 미신청 건은 항공권 신규 신청 화면이 열립니다.">i</span>
+									<span class="panel_cnt" id="cntAirMismatch" style="display:none; background:#d9534f;" title="출장신청서·외주작업계획 기간과 항공권 출발/복귀일이 다른 건수">⚠일정 0</span>
+									<span class="panel_help" title="항공권 신청서 중 요청/발권진행 건과, 기준일 이후 등록된 해외출장 중 항공권 미신청 건입니다. 더블클릭하면 요청 건은 항공권 신청서, 미신청 건은 항공권 신규 신청 화면이 열립니다. (⚠일정: 출장기간과 항공권 일정 상이)">i</span>
 								</h3>
 								<div class="panel_tools">
 									<button type="button" class="btn btn-default btn-xs" onclick="openGridColumnConfig('air-grid');" title="컬럼 설정">&#9881;</button>
@@ -419,10 +420,18 @@
 		{key: "reqDt",          label: "요청일",        align: "center", width: 80},
 		{key: "nationNm",       label: "지역",          align: "center", width: 70},
 		{key: "tripPurpose",    label: "출장목적",      align: "left",   width: 150},
-		{key: "reqStsNm",       label: "상태",          align: "center", width: 70,
+		{key: "reqStsNm",       label: "상태",          align: "center", width: 100,
 			styleClass: function () {
 				if (this.item.unreqYn === "Y") return "grid-font-red-bold";
 				return this.item.reqStsCd === "AIRSTS02" ? "grid-font-blue-bold" : "grid-font-orange-bold";
+			},
+			formatter: function () {
+				var txt = $('<span>').text(this.value || '').html();
+				if (this.item && this.item.hasDateMismatch) {
+					var tip = String(this.item.mismatchTip || '출장기간과 항공권 일정이 다릅니다.').replace(/"/g, '&quot;');
+					return txt + ' <span style="display:inline-block;padding:0 4px;background:#d9534f;color:#fff;border-radius:3px;font-size:10px;font-weight:700;line-height:15px;vertical-align:middle;" title="' + tip + '">⚠일정</span>';
+				}
+				return txt;
 			}},
 		{key: "paxNms",         label: "탑승자",        align: "left",   width: 130},
 		{key: "reqUserNm",      label: "요청자",        align: "center", width: 60},
@@ -453,7 +462,10 @@
 					reqUserNm   : r.reqUserNm || "",
 					handlerNm   : r.handlerNm || "",
 					reqYmd      : "",
-					paxArr      : []
+					paxArr      : [],
+					hasDateMismatch : false,
+					mismatchTips : [],
+					mismatchSeen : {}
 				};
 				map[r.airReqNo] = g;
 				list.push(g);
@@ -461,10 +473,26 @@
 			var ymd = toYmdDigits(r.issueDt);
 			if (ymd && (!g.reqYmd || ymd < g.reqYmd)) g.reqYmd = ymd;
 			if (r.userNm && g.paxArr.indexOf(r.userNm) < 0) g.paxArr.push(r.userNm);
+			var tSt = toYmdDigits(r.tripStDt), tEd = toYmdDigits(r.tripEdDt);
+			var aOut = toYmdDigits(r.airOutDepDt), aIn = toYmdDigits(r.airInDepDt);
+			if ((tSt || tEd) && (aOut || aIn)) {
+				var stDiff = !!(tSt && aOut && tSt !== aOut);
+				var edDiff = !!(tEd && aIn && tEd !== aIn);
+				if (stDiff || edDiff) {
+					g.hasDateMismatch = true;
+					var mKey = (r.paxSeq || '') + '|' + (r.userNm || '');
+					if (!g.mismatchSeen[mKey]) {
+						g.mismatchSeen[mKey] = true;
+						var srcNm = r.planSrcNm || (r.tripReqNo ? "출장신청서" : "외주작업계획");
+						g.mismatchTips.push((r.userNm || '탑승자') + ': ' + srcNm + '(' + (formatYmdHyphen(tSt) || '-') + ' ~ ' + (formatYmdHyphen(tEd) || '-') + ') ≠ 항공권(' + (formatYmdHyphen(aOut) || '-') + ' ~ ' + (formatYmdHyphen(aIn) || '-') + ')');
+					}
+				}
+			}
 		});
 		$.each(list, function(_, g) {
 			g.reqDt = formatYmdHyphen(g.reqYmd);
 			g.paxNms = g.paxArr.join(", ");
+			g.mismatchTip = g.mismatchTips.join(" / ");
 			g.sortNo = g.airReqNo;
 		});
 		return list;
@@ -591,6 +619,13 @@
 						}
 					});
 					updatePanelCount("Air", list);
+					var mismatchCnt = 0;
+					$.each(list, function(_, it) { if (it && it.hasDateMismatch) mismatchCnt++; });
+					if (mismatchCnt > 0) {
+						$("#cntAirMismatch").text("⚠일정 " + mismatchCnt).show();
+					} else {
+						$("#cntAirMismatch").hide();
+					}
 				} catch (error) {
 					return null;
 				}
