@@ -1027,7 +1027,7 @@
 			<span class="pm60-badge-legend-item"><span class="pm60-air-legend-pill sts02">✈ 진행중</span> 발권 진행 중</span>
 			<span class="pm60-badge-legend-item"><span class="pm60-air-legend-pill sts03">✈ 발권</span> 항공권 발권 완료</span>
 			<span class="pm60-badge-legend-item"><span class="pm60-air-legend-pill sts09">✈ 취소</span> 항공권 취소</span>
-			<span class="pm60-badge-legend-item"><span class="pm60-air-legend-pill mismatch">⚠일정불일치</span> 출장계획(실적) 기간과 항공권 출발·도착일 상이(클릭 시 상세 확인)</span>
+			<span class="pm60-badge-legend-item"><span class="pm60-air-legend-pill mismatch">⚠</span> 출장계획(실적) 기간과 항공권 출발·도착일 상이(상단 경고 배너에서 상세 확인)</span>
 		</div>
 
 		<!-- ─ 항공권 일정 불일치 경고 배너 ─ -->
@@ -1455,12 +1455,10 @@
 			return bestMatch;
 		}
 
-		function buildAirMismatchBadgeHtml(mismatch, airReqNo, tripReqNo) {
+		function buildAirMismatchBadgeHtml(mismatch) {
 			if (!mismatch) return '';
-			var safeAirNo = String(airReqNo || '').replace(/'/g, '');
-			var safeTripNo = String(tripReqNo || '').replace(/'/g, '');
 			var safeTip = String(mismatch.tooltipText || '').replace(/"/g, '&quot;');
-			return '<span class="air-mismatch-badge" onclick="event.stopPropagation(); event.preventDefault(); openAirMismatchDetailModal(\'' + safeAirNo + '\', \'' + safeTripNo + '\');" ondblclick="event.stopPropagation(); event.preventDefault();" title="' + safeTip + ' (클릭 시 불일치 상세 확인)">⚠일정불일치</span>';
+			return '<span class="air-mismatch-badge" title="' + safeTip + '">⚠</span>';
 		}
 
 		function renderAirDateMismatchBanner() {
@@ -1507,6 +1505,13 @@
 					var safeTripNo = String(it.tripReqNo || '').replace(/'/g, '');
 					var planRange = formatDashDate8(it.planSt) + ' ~ ' + formatDashDate8(it.planEd);
 					var airRange = formatDashDate8(it.airOut) + ' ~ ' + formatDashDate8(it.airIn);
+					var safeRsvNo = String(it.rsvNo || '').replace(/'/g, '');
+					var editPlanBtn = '';
+					if (it.category === '외주 계획' && safeRsvNo) {
+						editPlanBtn = ' <button type="button" class="btn btn-default btn-xs" onclick="$(\'#airMismatchModalLayer\').hide(); onVndrCellClick(\'' + safeRsvNo + '\');">일정 수정</button>';
+					} else if (it.category === '정직원 계획' && safeRsvNo) {
+						editPlanBtn = ' <button type="button" class="btn btn-default btn-xs" onclick="$(\'#airMismatchModalLayer\').hide(); openEditRsvModal(\'' + safeRsvNo + '\');">일정 수정</button>';
+					}
 					tbodyHtml += '<tr' + rowBg + '>'
 						+ '<td style="text-align:center;">' + $('<span>').text(it.category).html() + '</td>'
 						+ '<td style="text-align:left; font-weight:600;">' + $('<span>').text(it.targetNm).html() + '</td>'
@@ -1514,8 +1519,9 @@
 						+ '<td style="text-align:center; white-space:nowrap;">' + planRange + '</td>'
 						+ '<td style="text-align:center; white-space:nowrap; color:#c9302c; font-weight:700;">' + airRange + '</td>'
 						+ '<td style="text-align:center;">' + $('<span>').text(it.airStsNm || '-').html() + '</td>'
-						+ '<td style="text-align:center;">'
+						+ '<td style="text-align:center; white-space:nowrap;">'
 						+ '<button type="button" class="btn btn-primary btn-xs" onclick="$(\'#airMismatchModalLayer\').hide(); openAirTicketFromGantt(\'' + safeAirNo + '\', \'' + safeTripNo + '\');">항공권 확인</button>'
+						+ editPlanBtn
 						+ '</td>'
 						+ '</tr>';
 				});
@@ -2001,6 +2007,7 @@
 								ganttMismatchSeen[rsvMisKey] = true;
 								ganttAirMismatchList.push({
 									category: '정직원 계획',
+									rsvNo: cellContent.rsvNo || '',
 									targetNm: member.userNm || member.userId,
 									place: cellContent.tripPlace || matchedAir.tripPlace || '',
 									planSt: rsvAirMismatch.planSt,
@@ -2304,7 +2311,7 @@
 
 			// 1. 간트 바 및 좌우 리사이즈 핸들 마우스 다운
 			$table.find('.gantt-bar').off('mousedown').on('mousedown', function(e) {
-				if ($(e.target).closest('.pm51-air-badge, .air-mismatch-badge').length) return;
+				if ($(e.target).closest('.pm51-air-badge').length) return;
 				var $bar = $(this);
 				if ($bar.attr('data-is-vacation') === 'Y') {
 					return; // 휴가 바는 드래그 이동 대상에서 제외
@@ -3067,6 +3074,7 @@
 								vndrMismatchSeen[vMisKey] = true;
 								vndrAirMismatchList.push({
 									category: '외주 계획',
+									rsvNo: rec.rsvNo || '',
 									targetNm: rowInfo.label,
 									place: rec.tripPlace || '',
 									planSt: vndrAirMismatch.planSt,
@@ -3097,7 +3105,7 @@
 							'data-worker-nm="' + (rowInfo.workerNm || '').replace(/"/g, '&quot;') + '" ' +
 							'data-st-date="' + barStDate + '" ' +
 							'data-ed-date="' + barEdDate + '" ' +
-							'onclick="onVndrBarClick(\'' + rec.rsvNo + '\', event)" title="' + tooltipText.replace(/"/g, '&quot;') + '">' +
+							'onclick="onVndrBarClick(\'' + rec.rsvNo + '\', event)" title="' + tooltipText.replace(/"/g, '&quot;').replace(/\n/g, '&#10;') + '">' +
 							'<div class="resize-handle handle-left" title="시작일 변경"></div>' +
 							'<span class="bar-title">' + vndrMismatchBadgeHtml + airBadgeHtml + barTitle + '</span>' +
 							'<div class="resize-handle handle-right" title="종료일 변경"></div>' +
@@ -3365,6 +3373,7 @@
 
 		var vndrBarDragStartX = 0;
 		var vndrBarDragCellWidth = 24;
+		var $vndrBarDragSource = null;
 
 		function bindVndrBarResizeAndMoveEvents() {
 			var $table = $('#vndrTable');
@@ -3376,13 +3385,14 @@
 				}
 			});
 
-			// 1. 외주 바 마우스 다운 (Ctrl 키 또는 Shift 키 + 드래그 시 복사 모드로 드래그)
+			// 1. 외주 바 마우스 다운 (단순 클릭 방해 방지를 위해 실제 드래그 시작(>5px) 시점에 고스트/프리뷰 생성)
 			$table.find('.gantt-bar').off('mousedown.vndrBar').on('mousedown.vndrBar', function(e) {
-				if ($(e.target).closest('.pm51-air-badge, .air-mismatch-badge').length) return;
+				if (e.which !== 1 && !(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+				if ($(e.target).closest('.pm51-air-badge').length) return;
 				e.stopPropagation();
-				e.preventDefault();
 
 				var $bar = $(this);
+				$vndrBarDragSource = $bar;
 				isVndrBarDragging = true;
 				vndrBarDragHasMoved = false;
 				vndrBarDragStartX = e.clientX;
@@ -3421,16 +3431,23 @@
 						vndrBarDragMode = 'move';
 					}
 				}
-
-				$bar.addClass(vndrBarDragIsCopy ? 'bar-dragging-copy' : 'bar-dragging');
-				createDragGhostBar($bar, vndrBarDragIsCopy);
-				updateVndrBarDragPreview();
 			});
 
 			// 2. 마우스 이동 (정직원 ganttTable과 100% 똑같은 픽셀 오프셋 스냅 계산)
 			$(document).off('mousemove.vndrBarDrag').on('mousemove.vndrBarDrag', function(e) {
 				if (isVndrBarDragging) {
 					var diffX = e.clientX - vndrBarDragStartX;
+					if (!vndrBarDragHasMoved && Math.abs(diffX) <= 5) {
+						return;
+					}
+					if (!vndrBarDragHasMoved) {
+						vndrBarDragHasMoved = true;
+						if ($vndrBarDragSource && $vndrBarDragSource.length) {
+							$vndrBarDragSource.addClass(vndrBarDragIsCopy ? 'bar-dragging-copy' : 'bar-dragging');
+							createDragGhostBar($vndrBarDragSource, vndrBarDragIsCopy);
+							updateVndrBarDragPreview();
+						}
+					}
 					var deltaDays = Math.round(diffX / vndrBarDragCellWidth);
 
 					// 마우스 이동 중에도 Ctrl / Shift 키 누름 여부를 실시간 갱신
@@ -3473,14 +3490,9 @@
 					var edDiffDays = moment(newEd, 'YYYYMMDD').diff(moment(vndrBarDragOrigEd, 'YYYYMMDD'), 'days');
 					moveDragGhostBar(stDiffDays * vndrBarDragCellWidth, (edDiffDays - stDiffDays) * vndrBarDragCellWidth, null);
 
-					if (Math.abs(diffX) > 3) {
-						vndrBarDragHasMoved = true;
-					}
-
 					if (newSt !== vndrBarDragTargetSt || newEd !== vndrBarDragTargetEd) {
 						vndrBarDragTargetSt = newSt;
 						vndrBarDragTargetEd = newEd;
-						vndrBarDragHasMoved = true;
 						updateVndrBarDragPreview();
 					}
 					return;
@@ -3491,6 +3503,7 @@
 			$(document).off('mouseup.vndrBarDrag').on('mouseup.vndrBarDrag', function() {
 				if (isVndrBarDragging) {
 					isVndrBarDragging = false;
+					$vndrBarDragSource = null;
 					$('#vndrTable td.gantt-cell').removeClass('bar-drag-preview bar-drag-preview-copy');
 					$('#vndrTable tr.row-drop-target').removeClass('row-drop-target');
 					removeDragGhostBar($('#vndrTable .gantt-bar.bar-dragging, #vndrTable .gantt-bar.bar-dragging-copy').removeClass('bar-dragging bar-dragging-copy'));
@@ -3807,7 +3820,7 @@
 					<div style="display: flex; align-items: center; gap: 8px;"><span style="display: inline-block; width: 16px; height: 16px; background: #00B0F0; border-radius: 3px;"></span> <b>사내근무</b>: 사내 일정</div>
 					<div style="display: flex; align-items: center; gap: 8px;"><span style="display: inline-block; width: 16px; height: 16px; background: #FFB6C1; border-radius: 3px;"></span> <b>미확정</b>: 기타 미확정 출장</div>
 					<div style="display: flex; align-items: center; gap: 8px;"><span class="pm60-air-legend-pill sts01">✈ 요청</span> <span class="pm60-air-legend-pill sts02">✈ 진행중</span> <span class="pm60-air-legend-pill sts03">✈ 발권</span> <span class="pm60-air-legend-pill sts09">✈ 취소</span> 항공권 상태(클릭 시 상세)</div>
-					<div style="display: flex; align-items: center; gap: 8px;"><span class="pm60-air-legend-pill mismatch">⚠일정불일치</span> 출장계획 vs 항공권 날짜 상이(클릭 시 비교)</div>
+					<div style="display: flex; align-items: center; gap: 8px;"><span class="pm60-air-legend-pill mismatch">⚠</span> 출장계획 vs 항공권 날짜 상이(상단 배너에서 비교)</div>
 				</div>
 
 				<h4 style="color: #1a56db; border-bottom: 2px solid #1a56db; padding-bottom: 6px; font-weight: bold; margin-top: 10px;">2. 간트 차트 마우스 조작 방법</h4>
@@ -3846,7 +3859,7 @@
 							<th style="text-align:center; width: 165px;">출장계획(실적) 기간</th>
 							<th style="text-align:center; width: 165px;">항공권 출발 ~ 도착일</th>
 							<th style="text-align:center; width: 70px;">항공권상태</th>
-							<th style="text-align:center; width: 85px;">확인</th>
+							<th style="text-align:center; width: 150px;">확인</th>
 						</tr>
 					</thead>
 					<tbody id="airMismatchTableBody"></tbody>
