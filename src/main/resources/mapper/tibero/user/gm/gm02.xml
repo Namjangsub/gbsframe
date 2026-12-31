@@ -1,0 +1,908 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.dksys.biz.user.gm.gm02.mapper.GM02Mapper">
+
+	<!-- 공통: 관리 대상 부서 목록 서브쿼리 (GM02DEPT 공통코드 등록 시 해당 부서만, 미등록 시 GUN/TRN 직속 본부/팀 레벨 / 투루넷직접매출 TRN30 제외) -->
+	<sql id="targetDeptSubquery">
+		<choose>
+			<when test='useCustomDept == "Y"'>
+				SELECT C.CODE_ETC                                            AS DEPT_ID
+				     , NVL(D.DEPT_NM, C.CODE_NM)                             AS DEPT_NM
+				     , NVL(C.CODE_RPRC, SUBSTR(C.CODE_ETC, 1, 3))            AS CO_CD
+				     , NVL(C.SORT_NO, NVL(D.SORT_NO, 999))                   AS SORT_NO
+				  FROM TB_CM05M01 C
+				  LEFT OUTER JOIN TB_CM04M01 D
+				    ON D.DEPT_ID = C.CODE_ETC
+				 WHERE C.CODE_KIND = 'GM02DEPT'
+				   AND C.USE_YN = 'Y'
+				   AND SUBSTR(C.CODE_ETC, 1, 5) != 'TRN30'
+				   AND NVL(D.DEPT_NM, NVL(C.CODE_NM, ' ')) NOT LIKE '%직접매출%'
+				 <if test="coCd != null and !coCd.equals('')">
+				   AND (C.CODE_RPRC IS NULL OR C.CODE_RPRC = '' OR C.CODE_RPRC = #{coCd})
+				 </if>
+			</when>
+			<otherwise>
+				SELECT D.DEPT_ID                                             AS DEPT_ID
+				     , D.DEPT_NM                                             AS DEPT_NM
+				     , D.UP_DEPT_ID                                          AS CO_CD
+				     , NVL(D.SORT_NO, 999)                                   AS SORT_NO
+				  FROM TB_CM04M01 D
+				 WHERE D.USE_YN = 'Y'
+				   AND SUBSTR(D.DEPT_ID, 1, 5) != 'TRN30'
+				   AND NVL(D.DEPT_NM, ' ') NOT LIKE '%직접매출%'
+				 <choose>
+				   <when test="coCd != null and !coCd.equals('')">
+				   AND D.UP_DEPT_ID = #{coCd}
+				   </when>
+				   <otherwise>
+				   AND D.UP_DEPT_ID IN ('GUN', 'TRN')
+				   </otherwise>
+				 </choose>
+			</otherwise>
+		</choose>
+	</sql>
+
+	<!-- 공통: 소속부서 제한 조건 (임원/관리자가 아닌 경우 본인 소속부서만 열람 허용) -->
+	<sql id="deptScopeCondition">
+		<if test='isAllView != "Y"'>
+			AND (
+				M.DEPT_ID = #{userDeptId}
+				OR M.DEPT_ID = #{userViewDeptId}
+				OR M.DEPT_ID = #{userDeptPrefix5}
+				OR SUBSTR(M.DEPT_ID, 1, 5) = #{userDeptPrefix5}
+			)
+		</if>
+	</sql>
+
+	<!-- 로그인 사용자 권한·소속부서 프로파일 조회 -->
+	<select id="selectLoginUserAuthProfile" parameterType="Map" resultType="CamelMap">
+		SELECT U.ID                                                       AS USER_ID
+		     , U.NAME                                                     AS USER_NM
+		     , NVL(U.CO_CD, 'GUN')                                        AS CO_CD
+		     , U.DEPT_ID                                                  AS DEPT_ID
+		     , U.VIEW_DEPT_ID                                             AS VIEW_DEPT_ID
+		     , SUBSTR(NVL(U.DEPT_ID, U.VIEW_DEPT_ID), 1, 5)               AS DEPT_PREFIX5
+		     , (SELECT D.DEPT_NM
+		          FROM TB_CM04M01 D
+		         WHERE D.DEPT_ID = SUBSTR(NVL(U.DEPT_ID, U.VIEW_DEPT_ID), 1, 5)) AS DEPT_NM
+		     , U.AUTH_INFO                                                AS AUTH_INFO
+		     , U.LEVEL_CD                                                 AS LEVEL_CD
+		     , (SELECT L.LEVEL_NM FROM TB_CM07M01 L WHERE L.LEVEL_CD = U.LEVEL_CD) AS LEVEL_NM
+		     , (SELECT C.CODE_ETC FROM TB_CM05M01 C WHERE C.CODE_ID = 'GM02ADMIN' AND C.USE_YN = 'Y') AS GM02_ADMIN_IDS
+		  FROM TB_CM06M01 U
+		 WHERE U.ID = #{userId}
+	</select>
+
+	<!-- 관리 대상 부서 공통코드(GM02DEPT) 등록 건수 -->
+	<select id="selectTargetDeptCodeCount" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		  FROM TB_CM05M01 C
+		 WHERE C.CODE_KIND = 'GM02DEPT'
+		   AND C.USE_YN = 'Y'
+		   AND SUBSTR(C.CODE_ETC, 1, 5) != 'TRN30'
+		 <if test="coCd != null and !coCd.equals('')">
+		   AND (C.CODE_RPRC IS NULL OR C.CODE_RPRC = '' OR C.CODE_RPRC = #{coCd})
+		 </if>
+	</select>
+
+	<!-- 관리 대상 부서 목록 조회 (일반 사용자는 본인 소속부서 한정) -->
+	<select id="selectTargetDeptList" parameterType="Map" resultType="CamelMap">
+		SELECT M.DEPT_ID
+		     , M.DEPT_NM
+		     , M.CO_CD
+		     , FN_CM05M01_CD_TO_NM(M.CO_CD) AS CO_NM
+		     , M.SORT_NO
+		  FROM (
+			<include refid="targetDeptSubquery"/>
+		  ) M
+		 WHERE 1 = 1
+		 <include refid="deptScopeCondition"/>
+		 ORDER BY M.SORT_NO, CASE WHEN M.CO_CD = 'GUN' THEN 1 WHEN M.CO_CD = 'TRN' THEN 2 ELSE 3 END, M.DEPT_ID
+	</select>
+
+	<!-- 연도별 최신 작성지침 조회 (전사 열람 가능) -->
+	<select id="selectLatestGuide" parameterType="Map" resultType="CamelMap">
+		SELECT *
+		  FROM (
+			SELECT T.PLAN_DOC_NO
+			     , T.CO_CD
+			     , T.PLAN_YY
+			     , T.REV_NO
+			     , T.DEPT_ID
+			     , (SELECT D.DEPT_NM FROM TB_CM04M01 D WHERE D.DEPT_ID = T.DEPT_ID) AS DEPT_NM
+			     , T.WRITER_ID
+			     , (SELECT U.NAME FROM TB_CM06M01 U WHERE U.ID = T.WRITER_ID)       AS WRITER_NM
+			     , T.DOC_TITLE
+			     , T.RMK
+			     , T.DOC_STS_CD
+			     , FN_CM05M01_CD_TO_NM(T.DOC_STS_CD)                                AS DOC_STS_NM
+			     , TO_CHAR(NVL(T.SUBMIT_DTTM, T.CREAT_DTTM), 'YYYY-MM-DD')          AS SUBMIT_DT
+			     , (SELECT COUNT(*)
+			          FROM TB_CM08M01 F
+			         WHERE F.FILE_TRGT_TYP IN ('GM0201P01', 'GM0201P01_APPR')
+			           AND F.FILE_TRGT_KEY = T.PLAN_DOC_NO
+			           AND NVL(F.USE_YN, 'Y') = 'Y')                                AS FILE_CNT
+			  FROM TB_GM02M01 T
+			 WHERE T.PLAN_YY = #{planYy}
+			   AND T.DOC_TYPE_CD = 'GM02DOC01'
+			   AND T.USE_YN = 'Y'
+			 <if test="coCd != null and !coCd.equals('')">
+			   AND T.CO_CD = #{coCd}
+			 </if>
+			 ORDER BY T.REV_NO DESC, T.CREAT_DTTM DESC
+		  )
+		 WHERE ROWNUM = 1
+	</select>
+
+	<!--
+	  부서별 작업현황 매트릭스 조회 (Tibero 6 단일 패스 집계)
+	  - 드라이빙: 관리 대상 부서(GM02DEPT 또는 회사 직속 부서)
+	  - TB_GM02M01_IX01 (CO_CD, PLAN_YY, DEPT_ID, DOC_TYPE_CD, PLAN_MM) 인덱스 활용
+	-->
+	<select id="selectDeptMatrixList" parameterType="Map" resultType="CamelMap">
+		WITH TARGET_DEPT AS (
+			SELECT M.DEPT_ID
+			     , M.DEPT_NM
+			     , M.CO_CD
+			     , M.SORT_NO
+			  FROM (
+				<include refid="targetDeptSubquery"/>
+			  ) M
+			 WHERE 1 = 1
+			 <include refid="deptScopeCondition"/>
+			 <if test="deptId != null and !deptId.equals('')">
+				AND (M.DEPT_ID = #{deptId} OR SUBSTR(M.DEPT_ID, 1, 5) = SUBSTR(#{deptId}, 1, 5))
+			 </if>
+		),
+		DOC_WITH_FILE AS (
+			SELECT T.PLAN_DOC_NO
+			     , T.DEPT_ID
+			     , SUBSTR(T.DEPT_ID, 1, 5) AS DEPT_PREFIX5
+			     , T.DOC_TYPE_CD
+			     , T.PLAN_MM
+			     , T.REV_NO
+			     , T.DOC_STS_CD
+			     , T.CREAT_DTTM
+			     , NVL(FC.DRAFT_FILE_CNT, 0) AS DRAFT_FILE_CNT
+			     , NVL(FC.APPR_FILE_CNT, 0)  AS APPR_FILE_CNT
+			     , NVL(FC.FILE_CNT, 0)       AS FILE_CNT
+			  FROM TB_GM02M01 T
+			  LEFT OUTER JOIN (
+				SELECT FILE_TRGT_KEY
+				     , COUNT(CASE WHEN FILE_TRGT_TYP = 'GM0201P01' THEN 1 END)      AS DRAFT_FILE_CNT
+				     , COUNT(CASE WHEN FILE_TRGT_TYP = 'GM0201P01_APPR' THEN 1 END) AS APPR_FILE_CNT
+				     , COUNT(*)                                                     AS FILE_CNT
+				  FROM TB_CM08M01
+				 WHERE FILE_TRGT_TYP IN ('GM0201P01', 'GM0201P01_APPR')
+				   AND NVL(USE_YN, 'Y') = 'Y'
+				 GROUP BY FILE_TRGT_KEY
+			  ) FC
+			    ON FC.FILE_TRGT_KEY = T.PLAN_DOC_NO
+			 WHERE T.PLAN_YY = #{planYy}
+			   AND T.USE_YN = 'Y'
+			   AND T.DOC_TYPE_CD NOT IN ('GM02DOC01', 'GM02DOC02')
+			   AND SUBSTR(T.DEPT_ID, 1, 5) != 'TRN30'
+			 <if test="coCd != null and !coCd.equals('')">
+			   AND T.CO_CD = #{coCd}
+			 </if>
+		),
+		DOC_RANKED AS (
+			SELECT TD.DEPT_ID AS TARGET_DEPT_ID
+			     , D.PLAN_DOC_NO
+			     , D.DOC_TYPE_CD
+			     , D.PLAN_MM
+			     , D.REV_NO
+			     , D.DOC_STS_CD
+			     , D.DRAFT_FILE_CNT
+			     , D.APPR_FILE_CNT
+			     , D.FILE_CNT
+			     , CASE
+			           WHEN D.DOC_TYPE_CD = 'GM02DOC03' THEN 'DEPT_PLAN'
+			           WHEN D.DOC_TYPE_CD = 'GM02DOC06' THEN 'REV_PLAN'
+			           WHEN D.DOC_TYPE_CD IN ('GM02DOC04', 'GM02DOC05') AND D.PLAN_MM = '06' THEN 'M06'
+			           WHEN D.DOC_TYPE_CD = 'GM02DOC04' THEN 'M' || D.PLAN_MM
+			           ELSE 'ETC'
+			       END AS SLOT_KEY
+			     , ROW_NUMBER() OVER (
+			           PARTITION BY TD.DEPT_ID,
+			                        CASE
+			                            WHEN D.DOC_TYPE_CD = 'GM02DOC03' THEN 'DEPT_PLAN'
+			                            WHEN D.DOC_TYPE_CD = 'GM02DOC06' THEN 'REV_PLAN'
+			                            WHEN D.DOC_TYPE_CD IN ('GM02DOC04', 'GM02DOC05') AND D.PLAN_MM = '06' THEN 'M06'
+			                            WHEN D.DOC_TYPE_CD = 'GM02DOC04' THEN 'M' || D.PLAN_MM
+			                            ELSE 'ETC'
+			                        END
+			           ORDER BY CASE WHEN D.DOC_TYPE_CD = 'GM02DOC05' THEN 2 ELSE 1 END DESC,
+			                    D.REV_NO DESC,
+			                    D.CREAT_DTTM DESC,
+			                    D.PLAN_DOC_NO DESC
+			       ) AS RN
+			  FROM TARGET_DEPT TD
+			 INNER JOIN DOC_WITH_FILE D
+			    ON (D.DEPT_ID = TD.DEPT_ID OR D.DEPT_PREFIX5 = TD.DEPT_ID)
+		),
+		AGG AS (
+			SELECT R.TARGET_DEPT_ID AS DEPT_ID
+			     , MAX(CASE WHEN R.SLOT_KEY = 'DEPT_PLAN' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS DEPT_PLAN_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'DEPT_PLAN' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS DEPT_PLAN_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'DEPT_PLAN' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS DEPT_PLAN_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'DEPT_PLAN' THEN R.APPR_FILE_CNT ELSE 0 END)     AS DEPT_PLAN_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'DEPT_PLAN' THEN R.FILE_CNT ELSE 0 END)          AS DEPT_PLAN_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M01' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M01_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M01' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M01_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M01' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M01_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M01' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M01_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M01' THEN R.FILE_CNT ELSE 0 END)          AS M01_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M02' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M02_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M02' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M02_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M02' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M02_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M02' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M02_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M02' THEN R.FILE_CNT ELSE 0 END)          AS M02_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M03' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M03_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M03' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M03_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M03' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M03_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M03' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M03_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M03' THEN R.FILE_CNT ELSE 0 END)          AS M03_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M04' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M04_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M04' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M04_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M04' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M04_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M04' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M04_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M04' THEN R.FILE_CNT ELSE 0 END)          AS M04_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M05' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M05_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M05' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M05_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M05' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M05_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M05' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M05_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M05' THEN R.FILE_CNT ELSE 0 END)          AS M05_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M06' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M06_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M06' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M06_STS
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M06' AND R.RN = 1 THEN R.DOC_TYPE_CD END) AS M06_TYPE_CD
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M06' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M06_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M06' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M06_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M06' THEN R.FILE_CNT ELSE 0 END)          AS M06_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M07' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M07_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M07' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M07_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M07' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M07_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M07' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M07_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M07' THEN R.FILE_CNT ELSE 0 END)          AS M07_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M08' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M08_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M08' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M08_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M08' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M08_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M08' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M08_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M08' THEN R.FILE_CNT ELSE 0 END)          AS M08_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M09' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M09_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M09' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M09_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M09' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M09_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M09' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M09_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M09' THEN R.FILE_CNT ELSE 0 END)          AS M09_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M10' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M10_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M10' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M10_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M10' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M10_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M10' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M10_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M10' THEN R.FILE_CNT ELSE 0 END)          AS M10_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M11' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M11_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M11' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M11_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M11' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M11_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M11' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M11_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M11' THEN R.FILE_CNT ELSE 0 END)          AS M11_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M12' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS M12_DOC_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'M12' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS M12_STS
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M12' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS M12_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M12' THEN R.APPR_FILE_CNT ELSE 0 END)     AS M12_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'M12' THEN R.FILE_CNT ELSE 0 END)          AS M12_FILE_CNT
+
+			     , MAX(CASE WHEN R.SLOT_KEY = 'REV_PLAN' AND R.RN = 1 THEN R.PLAN_DOC_NO END) AS REV_PLAN_NO
+			     , MAX(CASE WHEN R.SLOT_KEY = 'REV_PLAN' AND R.RN = 1 THEN R.REV_NO END)      AS REV_PLAN_REV
+			     , MAX(CASE WHEN R.SLOT_KEY = 'REV_PLAN' AND R.RN = 1 THEN R.DOC_STS_CD END)  AS REV_PLAN_STS
+			     , COUNT(CASE WHEN R.SLOT_KEY = 'REV_PLAN' THEN 1 END)                        AS REV_PLAN_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'REV_PLAN' THEN R.DRAFT_FILE_CNT ELSE 0 END)    AS REV_PLAN_DRAFT_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'REV_PLAN' THEN R.APPR_FILE_CNT ELSE 0 END)     AS REV_PLAN_APPR_CNT
+			     , SUM(CASE WHEN R.SLOT_KEY = 'REV_PLAN' THEN R.FILE_CNT ELSE 0 END)          AS REV_PLAN_FILE_CNT
+
+			     , SUM(NVL(R.DRAFT_FILE_CNT, 0)) AS TOTAL_DRAFT_CNT
+			     , SUM(NVL(R.APPR_FILE_CNT, 0))  AS TOTAL_APPR_CNT
+			     , SUM(NVL(R.FILE_CNT, 0))       AS TOTAL_FILE_CNT
+			  FROM DOC_RANKED R
+			 GROUP BY R.TARGET_DEPT_ID
+		)
+		SELECT TD.DEPT_ID
+		     , TD.DEPT_NM
+		     , TD.CO_CD
+		     , FN_CM05M01_CD_TO_NM(TD.CO_CD) AS CO_NM
+		     , TD.SORT_NO
+		     , A.DEPT_PLAN_NO
+		     , A.DEPT_PLAN_STS
+		     , FN_CM05M01_CD_TO_NM(A.DEPT_PLAN_STS) AS DEPT_PLAN_STS_NM
+		     , NVL(A.DEPT_PLAN_DRAFT_CNT, 0) AS DEPT_PLAN_DRAFT_CNT
+		     , NVL(A.DEPT_PLAN_APPR_CNT, 0)  AS DEPT_PLAN_APPR_CNT
+		     , NVL(A.DEPT_PLAN_FILE_CNT, 0)  AS DEPT_PLAN_FILE_CNT
+		     , A.M01_DOC_NO, A.M01_STS, FN_CM05M01_CD_TO_NM(A.M01_STS) AS M01_STS_NM, NVL(A.M01_DRAFT_CNT, 0) AS M01_DRAFT_CNT, NVL(A.M01_APPR_CNT, 0) AS M01_APPR_CNT, NVL(A.M01_FILE_CNT, 0) AS M01_FILE_CNT
+		     , A.M02_DOC_NO, A.M02_STS, FN_CM05M01_CD_TO_NM(A.M02_STS) AS M02_STS_NM, NVL(A.M02_DRAFT_CNT, 0) AS M02_DRAFT_CNT, NVL(A.M02_APPR_CNT, 0) AS M02_APPR_CNT, NVL(A.M02_FILE_CNT, 0) AS M02_FILE_CNT
+		     , A.M03_DOC_NO, A.M03_STS, FN_CM05M01_CD_TO_NM(A.M03_STS) AS M03_STS_NM, NVL(A.M03_DRAFT_CNT, 0) AS M03_DRAFT_CNT, NVL(A.M03_APPR_CNT, 0) AS M03_APPR_CNT, NVL(A.M03_FILE_CNT, 0) AS M03_FILE_CNT
+		     , A.M04_DOC_NO, A.M04_STS, FN_CM05M01_CD_TO_NM(A.M04_STS) AS M04_STS_NM, NVL(A.M04_DRAFT_CNT, 0) AS M04_DRAFT_CNT, NVL(A.M04_APPR_CNT, 0) AS M04_APPR_CNT, NVL(A.M04_FILE_CNT, 0) AS M04_FILE_CNT
+		     , A.M05_DOC_NO, A.M05_STS, FN_CM05M01_CD_TO_NM(A.M05_STS) AS M05_STS_NM, NVL(A.M05_DRAFT_CNT, 0) AS M05_DRAFT_CNT, NVL(A.M05_APPR_CNT, 0) AS M05_APPR_CNT, NVL(A.M05_FILE_CNT, 0) AS M05_FILE_CNT
+		     , A.M06_DOC_NO, A.M06_STS, FN_CM05M01_CD_TO_NM(A.M06_STS) AS M06_STS_NM, A.M06_TYPE_CD, NVL(A.M06_DRAFT_CNT, 0) AS M06_DRAFT_CNT, NVL(A.M06_APPR_CNT, 0) AS M06_APPR_CNT, NVL(A.M06_FILE_CNT, 0) AS M06_FILE_CNT
+		     , A.M07_DOC_NO, A.M07_STS, FN_CM05M01_CD_TO_NM(A.M07_STS) AS M07_STS_NM, NVL(A.M07_DRAFT_CNT, 0) AS M07_DRAFT_CNT, NVL(A.M07_APPR_CNT, 0) AS M07_APPR_CNT, NVL(A.M07_FILE_CNT, 0) AS M07_FILE_CNT
+		     , A.M08_DOC_NO, A.M08_STS, FN_CM05M01_CD_TO_NM(A.M08_STS) AS M08_STS_NM, NVL(A.M08_DRAFT_CNT, 0) AS M08_DRAFT_CNT, NVL(A.M08_APPR_CNT, 0) AS M08_APPR_CNT, NVL(A.M08_FILE_CNT, 0) AS M08_FILE_CNT
+		     , A.M09_DOC_NO, A.M09_STS, FN_CM05M01_CD_TO_NM(A.M09_STS) AS M09_STS_NM, NVL(A.M09_DRAFT_CNT, 0) AS M09_DRAFT_CNT, NVL(A.M09_APPR_CNT, 0) AS M09_APPR_CNT, NVL(A.M09_FILE_CNT, 0) AS M09_FILE_CNT
+		     , A.M10_DOC_NO, A.M10_STS, FN_CM05M01_CD_TO_NM(A.M10_STS) AS M10_STS_NM, NVL(A.M10_DRAFT_CNT, 0) AS M10_DRAFT_CNT, NVL(A.M10_APPR_CNT, 0) AS M10_APPR_CNT, NVL(A.M10_FILE_CNT, 0) AS M10_FILE_CNT
+		     , A.M11_DOC_NO, A.M11_STS, FN_CM05M01_CD_TO_NM(A.M11_STS) AS M11_STS_NM, NVL(A.M11_DRAFT_CNT, 0) AS M11_DRAFT_CNT, NVL(A.M11_APPR_CNT, 0) AS M11_APPR_CNT, NVL(A.M11_FILE_CNT, 0) AS M11_FILE_CNT
+		     , A.M12_DOC_NO, A.M12_STS, FN_CM05M01_CD_TO_NM(A.M12_STS) AS M12_STS_NM, NVL(A.M12_DRAFT_CNT, 0) AS M12_DRAFT_CNT, NVL(A.M12_APPR_CNT, 0) AS M12_APPR_CNT, NVL(A.M12_FILE_CNT, 0) AS M12_FILE_CNT
+		     , A.REV_PLAN_NO
+		     , A.REV_PLAN_REV
+		     , A.REV_PLAN_STS
+		     , FN_CM05M01_CD_TO_NM(A.REV_PLAN_STS) AS REV_PLAN_STS_NM
+		     , NVL(A.REV_PLAN_CNT, 0)       AS REV_PLAN_CNT
+		     , NVL(A.REV_PLAN_DRAFT_CNT, 0) AS REV_PLAN_DRAFT_CNT
+		     , NVL(A.REV_PLAN_APPR_CNT, 0)  AS REV_PLAN_APPR_CNT
+		     , NVL(A.REV_PLAN_FILE_CNT, 0)  AS REV_PLAN_FILE_CNT
+		     , NVL(A.TOTAL_DRAFT_CNT, 0)    AS TOTAL_DRAFT_CNT
+		     , NVL(A.TOTAL_APPR_CNT, 0)     AS TOTAL_APPR_CNT
+		     , NVL(A.TOTAL_FILE_CNT, 0)     AS TOTAL_FILE_CNT
+		  FROM TARGET_DEPT TD
+		  LEFT OUTER JOIN AGG A
+		    ON A.DEPT_ID = TD.DEPT_ID
+		 ORDER BY TD.SORT_NO, CASE WHEN TD.CO_CD = 'GUN' THEN 1 WHEN TD.CO_CD = 'TRN' THEN 2 ELSE 3 END, TD.DEPT_ID
+	</select>
+
+	<!-- 산출물 통합 목록 공통 WHERE 조건 (개인계획 GM02DOC02 및 투루넷직접매출 TRN30 제외) -->
+	<sql id="planDocWhere">
+		WHERE T.USE_YN = 'Y'
+		  AND T.DOC_TYPE_CD != 'GM02DOC02'
+		  AND SUBSTR(T.DEPT_ID, 1, 5) != 'TRN30'
+		<if test="coCd != null and !coCd.equals('')">
+		  AND T.CO_CD = #{coCd}
+		</if>
+		<if test='isAllView != "Y"'>
+		  AND (
+		      T.DOC_TYPE_CD = 'GM02DOC01'
+		      OR T.WRITER_ID = #{loginUserId}
+		      OR T.DEPT_ID = #{userDeptId}
+		      OR T.DEPT_ID = #{userViewDeptId}
+		      OR T.DEPT_ID = #{userDeptPrefix5}
+		      OR SUBSTR(T.DEPT_ID, 1, 5) = #{userDeptPrefix5}
+		  )
+		</if>
+		<if test="planYy != null and !planYy.equals('')">
+		  AND T.PLAN_YY = #{planYy}
+		</if>
+		<if test="deptId != null and !deptId.equals('')">
+		  AND (T.DEPT_ID = #{deptId} OR SUBSTR(T.DEPT_ID, 1, 5) = SUBSTR(#{deptId}, 1, 5))
+		</if>
+		<if test="docTypeCd != null and !docTypeCd.equals('')">
+		  AND T.DOC_TYPE_CD = #{docTypeCd}
+		</if>
+		<if test="planMm != null and !planMm.equals('')">
+		  AND T.PLAN_MM = #{planMm}
+		</if>
+		<if test="docStsCd != null and !docStsCd.equals('')">
+		  AND T.DOC_STS_CD = #{docStsCd}
+		</if>
+		<if test="writerNm != null and !writerNm.equals('')">
+		  AND EXISTS (
+		      SELECT 1 FROM TB_CM06M01 U
+		       WHERE U.ID = T.WRITER_ID
+		         AND U.NAME LIKE '%' || #{writerNm} || '%'
+		  )
+		</if>
+		<if test="docTitle != null and !docTitle.equals('')">
+		  AND (T.DOC_TITLE LIKE '%' || #{docTitle} || '%' OR T.RMK LIKE '%' || #{docTitle} || '%')
+		</if>
+		<if test='fileStage == "BOTH_DONE"'>
+		  AND EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FD
+		       WHERE FD.FILE_TRGT_TYP = 'GM0201P01'
+		         AND FD.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FD.USE_YN, 'Y') = 'Y'
+		  )
+		  AND EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FA
+		       WHERE FA.FILE_TRGT_TYP = 'GM0201P01_APPR'
+		         AND FA.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FA.USE_YN, 'Y') = 'Y'
+		  )
+		</if>
+		<if test='fileStage == "APPR_ONLY"'>
+		  AND NOT EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FD
+		       WHERE FD.FILE_TRGT_TYP = 'GM0201P01'
+		         AND FD.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FD.USE_YN, 'Y') = 'Y'
+		  )
+		  AND EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FA
+		       WHERE FA.FILE_TRGT_TYP = 'GM0201P01_APPR'
+		         AND FA.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FA.USE_YN, 'Y') = 'Y'
+		  )
+		</if>
+		<if test='fileStage == "DRAFT_HAS"'>
+		  AND EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FD
+		       WHERE FD.FILE_TRGT_TYP = 'GM0201P01'
+		         AND FD.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FD.USE_YN, 'Y') = 'Y'
+		  )
+		</if>
+		<if test='fileStage == "APPR_DONE"'>
+		  AND EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FA
+		       WHERE FA.FILE_TRGT_TYP = 'GM0201P01_APPR'
+		         AND FA.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FA.USE_YN, 'Y') = 'Y'
+		  )
+		</if>
+		<if test='fileStage == "DRAFT_ONLY"'>
+		  AND EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FD
+		       WHERE FD.FILE_TRGT_TYP = 'GM0201P01'
+		         AND FD.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FD.USE_YN, 'Y') = 'Y'
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FA
+		       WHERE FA.FILE_TRGT_TYP = 'GM0201P01_APPR'
+		         AND FA.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FA.USE_YN, 'Y') = 'Y'
+		  )
+		</if>
+		<if test='fileStage == "NO_APPR"'>
+		  AND NOT EXISTS (
+		      SELECT 1 FROM TB_CM08M01 FA
+		       WHERE FA.FILE_TRGT_TYP = 'GM0201P01_APPR'
+		         AND FA.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		         AND NVL(FA.USE_YN, 'Y') = 'Y'
+		  )
+		</if>
+	</sql>
+
+	<!-- 산출물 통합 목록 건수 -->
+	<select id="selectPlanDocCount" parameterType="Map" resultType="int">
+		SELECT COUNT(*)
+		  FROM TB_GM02M01 T
+		<include refid="planDocWhere"/>
+	</select>
+
+	<!-- 산출물 통합 목록 조회 (페이징) -->
+	<select id="selectPlanDocList" parameterType="Map" resultType="CamelMap">
+		SELECT *
+		  FROM (
+			SELECT ROWNUM AS RNUM, B.*
+			  FROM (
+				SELECT T.PLAN_DOC_NO
+				     , T.CO_CD
+				     , T.PLAN_YY
+				     , T.PLAN_MM
+				     , T.DOC_TYPE_CD
+				     , FN_CM05M01_CD_TO_NM(T.DOC_TYPE_CD)                                AS DOC_TYPE_NM
+				     , T.REV_NO
+				     , T.DEPT_ID
+				     , (SELECT D.DEPT_NM FROM TB_CM04M01 D WHERE D.DEPT_ID = T.DEPT_ID)  AS DEPT_NM
+				     , T.WRITER_ID
+				     , (SELECT U.NAME FROM TB_CM06M01 U WHERE U.ID = T.WRITER_ID)        AS WRITER_NM
+				     , T.DOC_TITLE
+				     , T.RMK
+				     , T.APPR_USE_YN
+				     , T.DOC_STS_CD
+				     , FN_CM05M01_CD_TO_NM(T.DOC_STS_CD)                                 AS DOC_STS_NM
+				     , TO_CHAR(NVL(T.SUBMIT_DTTM, T.CREAT_DTTM), 'YYYY-MM-DD HH24:MI')   AS SUBMIT_DTTM
+				     , TO_CHAR(T.CREAT_DTTM, 'YYYY-MM-DD HH24:MI')                       AS CREAT_DTTM
+				     , NVL(FD.FILE_CNT, 0)                                               AS DRAFT_FILE_CNT
+				     , FD.FIRST_FILE_KEY                                                 AS FIRST_DRAFT_FILE_KEY
+				     , FD.FIRST_FILE_NAME                                                AS FIRST_DRAFT_FILE_NAME
+				     , NVL(FA.FILE_CNT, 0)                                               AS APPR_FILE_CNT
+				     , FA.FIRST_FILE_KEY                                                 AS FIRST_APPR_FILE_KEY
+				     , FA.FIRST_FILE_NAME                                                AS FIRST_APPR_FILE_NAME
+				     , NVL(FD.FILE_CNT, 0) + NVL(FA.FILE_CNT, 0)                         AS FILE_CNT
+				     , NVL(FA.FIRST_FILE_KEY, FD.FIRST_FILE_KEY)                         AS FIRST_FILE_KEY
+				     , NVL(FA.FIRST_FILE_NAME, FD.FIRST_FILE_NAME)                       AS FIRST_FILE_NAME
+				  FROM TB_GM02M01 T
+				  LEFT OUTER JOIN (
+					SELECT FILE_TRGT_KEY
+					     , COUNT(*) AS FILE_CNT
+					     , MAX(CASE WHEN FRN = 1 THEN FILE_KEY END)  AS FIRST_FILE_KEY
+					     , MAX(CASE WHEN FRN = 1 THEN FILE_NAME END) AS FIRST_FILE_NAME
+					  FROM (
+						SELECT FILE_TRGT_KEY
+						     , FILE_KEY
+						     , FILE_NAME
+						     , ROW_NUMBER() OVER (PARTITION BY FILE_TRGT_KEY ORDER BY CREAT_DTTM ASC, FILE_KEY ASC) AS FRN
+						  FROM TB_CM08M01
+						 WHERE FILE_TRGT_TYP = 'GM0201P01'
+						   AND NVL(USE_YN, 'Y') = 'Y'
+					  )
+					 GROUP BY FILE_TRGT_KEY
+				  ) FD
+				    ON FD.FILE_TRGT_KEY = T.PLAN_DOC_NO
+				  LEFT OUTER JOIN (
+					SELECT FILE_TRGT_KEY
+					     , COUNT(*) AS FILE_CNT
+					     , MAX(CASE WHEN FRN = 1 THEN FILE_KEY END)  AS FIRST_FILE_KEY
+					     , MAX(CASE WHEN FRN = 1 THEN FILE_NAME END) AS FIRST_FILE_NAME
+					  FROM (
+						SELECT FILE_TRGT_KEY
+						     , FILE_KEY
+						     , FILE_NAME
+						     , ROW_NUMBER() OVER (PARTITION BY FILE_TRGT_KEY ORDER BY CREAT_DTTM ASC, FILE_KEY ASC) AS FRN
+						  FROM TB_CM08M01
+						 WHERE FILE_TRGT_TYP = 'GM0201P01_APPR'
+						   AND NVL(USE_YN, 'Y') = 'Y'
+					  )
+					 GROUP BY FILE_TRGT_KEY
+				  ) FA
+				    ON FA.FILE_TRGT_KEY = T.PLAN_DOC_NO
+				<include refid="planDocWhere"/>
+				 ORDER BY T.PLAN_YY DESC, T.DOC_TYPE_CD ASC, T.PLAN_MM DESC, T.REV_NO DESC, T.CREAT_DTTM DESC
+			  ) B
+			 WHERE ROWNUM &lt;= #{lastIndex}
+		  )
+		 WHERE RNUM &gt;= #{firstIndex}
+	</select>
+
+	<!-- 산출물 단건 상세 조회 -->
+	<select id="selectPlanDocDetail" parameterType="Map" resultType="CamelMap">
+		SELECT T.PLAN_DOC_NO
+		     , T.CO_CD
+		     , T.PLAN_YY
+		     , T.PLAN_MM
+		     , T.DOC_TYPE_CD
+		     , FN_CM05M01_CD_TO_NM(T.DOC_TYPE_CD)                                AS DOC_TYPE_NM
+		     , T.REV_NO
+		     , T.DEPT_ID
+		     , (SELECT D.DEPT_NM FROM TB_CM04M01 D WHERE D.DEPT_ID = T.DEPT_ID)  AS DEPT_NM
+		     , T.WRITER_ID
+		     , (SELECT U.NAME FROM TB_CM06M01 U WHERE U.ID = T.WRITER_ID)        AS WRITER_NM
+		     , T.DOC_TITLE
+		     , T.RMK
+		     , T.APPR_USE_YN
+		     , T.DOC_STS_CD
+		     , FN_CM05M01_CD_TO_NM(T.DOC_STS_CD)                                 AS DOC_STS_NM
+		     , T.FILE_TRGT_KEY
+		     , TO_CHAR(T.SUBMIT_DTTM, 'YYYY-MM-DD HH24:MI')                      AS SUBMIT_DTTM
+		     , TO_CHAR(T.APPR_DTTM, 'YYYY-MM-DD HH24:MI')                        AS APPR_DTTM
+		     , T.CREAT_ID
+		     , TO_CHAR(T.CREAT_DTTM, 'YYYY-MM-DD HH24:MI')                       AS CREAT_DTTM
+		     , T.UDT_ID
+		     , TO_CHAR(T.UDT_DTTM, 'YYYY-MM-DD HH24:MI')                         AS UDT_DTTM
+		  FROM TB_GM02M01 T
+		 WHERE T.PLAN_DOC_NO = #{planDocNo}
+		   AND T.USE_YN = 'Y'
+	</select>
+
+	<!-- 부서 취합 팝업용: 동일 연도·부서 개인 사업계획(GM02DOC02) 목록 조회 -->
+	<select id="selectDeptIndivPlanList" parameterType="Map" resultType="CamelMap">
+		SELECT T.PLAN_DOC_NO
+		     , T.PLAN_YY
+		     , T.DEPT_ID
+		     , (SELECT D.DEPT_NM FROM TB_CM04M01 D WHERE D.DEPT_ID = T.DEPT_ID)  AS DEPT_NM
+		     , T.WRITER_ID
+		     , (SELECT U.NAME FROM TB_CM06M01 U WHERE U.ID = T.WRITER_ID)        AS WRITER_NM
+		     , T.DOC_TITLE
+		     , T.DOC_STS_CD
+		     , FN_CM05M01_CD_TO_NM(T.DOC_STS_CD)                                 AS DOC_STS_NM
+		     , TO_CHAR(NVL(T.SUBMIT_DTTM, T.CREAT_DTTM), 'YYYY-MM-DD HH24:MI')   AS SUBMIT_DTTM
+		     , NVL(F.FILE_CNT, 0)                                                AS FILE_CNT
+		     , F.FIRST_FILE_KEY                                                  AS FIRST_FILE_KEY
+		     , F.FIRST_FILE_NAME                                                 AS FIRST_FILE_NAME
+		  FROM TB_GM02M01 T
+		  LEFT OUTER JOIN (
+			SELECT FILE_TRGT_KEY
+			     , COUNT(*) AS FILE_CNT
+			     , MAX(CASE WHEN FRN = 1 THEN FILE_KEY END)  AS FIRST_FILE_KEY
+			     , MAX(CASE WHEN FRN = 1 THEN FILE_NAME END) AS FIRST_FILE_NAME
+			  FROM (
+				SELECT FILE_TRGT_KEY
+				     , FILE_KEY
+				     , FILE_NAME
+				     , ROW_NUMBER() OVER (PARTITION BY FILE_TRGT_KEY ORDER BY CREAT_DTTM ASC, FILE_KEY ASC) AS FRN
+				  FROM TB_CM08M01
+				 WHERE FILE_TRGT_TYP = 'GM0201P01'
+				   AND NVL(USE_YN, 'Y') = 'Y'
+			  )
+			 GROUP BY FILE_TRGT_KEY
+		  ) F
+		    ON F.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		 WHERE T.PLAN_YY = #{planYy}
+		   AND T.DOC_TYPE_CD = 'GM02DOC02'
+		   AND T.USE_YN = 'Y'
+		 <if test="coCd != null and !coCd.equals('')">
+		   AND T.CO_CD = #{coCd}
+		 </if>
+		   AND (T.DEPT_ID = #{deptId} OR SUBSTR(T.DEPT_ID, 1, 5) = SUBSTR(#{deptId}, 1, 5))
+		 ORDER BY T.CREAT_DTTM DESC
+	</select>
+
+	<!-- 문서 소속 첨부파일 목록 조회 (TB_CM08M01: 부서점검본 GM0201P01 + 결재완료본 GM0201P01_APPR) -->
+	<select id="selectPlanFileList" parameterType="Map" resultType="CamelMap">
+		SELECT F.FILE_KEY
+		     , F.FILE_NAME
+		     , F.FILE_SIZE
+		     , F.FILE_TYPE
+		     , F.FILE_PATH
+		     , F.FILE_TRGT_TYP
+		     , CASE WHEN F.FILE_TRGT_TYP = 'GM0201P01_APPR' THEN 'APPR' ELSE 'DRAFT' END AS FILE_KIND
+		     , F.FILE_TRGT_KEY
+		     , F.COMON_CD
+		     , F.CREAT_ID
+		     , (SELECT U.NAME FROM TB_CM06M01 U WHERE U.ID = F.CREAT_ID) AS CREAT_NM
+		     , TO_CHAR(F.CREAT_DTTM, 'YYYY-MM-DD HH24:MI')               AS CREAT_DTTM
+		  FROM TB_CM08M01 F
+		 WHERE F.FILE_TRGT_TYP IN ('GM0201P01', 'GM0201P01_APPR')
+		   AND F.FILE_TRGT_KEY = #{planDocNo}
+		   AND NVL(F.USE_YN, 'Y') = 'Y'
+		 ORDER BY CASE WHEN F.FILE_TRGT_TYP = 'GM0201P01' THEN 1 ELSE 2 END ASC, F.CREAT_DTTM ASC, F.FILE_KEY ASC
+	</select>
+
+	<!-- 단일 첨부파일 정보 조회 (GM0201P01 / GM0201P01_APPR 전용 검증) -->
+	<select id="selectPlanFileInfo" parameterType="Map" resultType="CamelMap">
+		SELECT F.FILE_KEY
+		     , F.FILE_NAME
+		     , F.FILE_SIZE
+		     , F.FILE_TYPE
+		     , F.FILE_PATH
+		     , F.FILE_TRGT_TYP
+		     , F.FILE_TRGT_KEY
+		  FROM TB_CM08M01 F
+		 WHERE F.FILE_KEY = #{fileKey}
+		   AND F.FILE_TRGT_TYP IN ('GM0201P01', 'GM0201P01_APPR')
+		   AND NVL(F.USE_YN, 'Y') = 'Y'
+	</select>
+
+	<!-- 일괄 ZIP 다운로드 대상 파일 목록 조회 -->
+	<select id="selectBundleZipFiles" parameterType="Map" resultType="CamelMap">
+		SELECT T.PLAN_DOC_NO
+		     , T.CO_CD
+		     , T.PLAN_YY
+		     , T.PLAN_MM
+		     , T.DOC_TYPE_CD
+		     , FN_CM05M01_CD_TO_NM(T.DOC_TYPE_CD)                                AS DOC_TYPE_NM
+		     , T.REV_NO
+		     , T.DEPT_ID
+		     , (SELECT D.DEPT_NM FROM TB_CM04M01 D WHERE D.DEPT_ID = T.DEPT_ID)  AS DEPT_NM
+		     , T.WRITER_ID
+		     , T.DOC_TITLE
+		     , F.FILE_KEY
+		     , F.FILE_NAME
+		     , F.FILE_PATH
+		     , CASE WHEN F.FILE_TRGT_TYP = 'GM0201P01_APPR' THEN '결재완료본' ELSE '부서점검본' END AS FILE_KIND_NM
+		  FROM TB_GM02M01 T
+		 INNER JOIN TB_CM08M01 F
+		    ON F.FILE_TRGT_TYP IN ('GM0201P01', 'GM0201P01_APPR')
+		   AND F.FILE_TRGT_KEY = T.PLAN_DOC_NO
+		   AND NVL(F.USE_YN, 'Y') = 'Y'
+		 WHERE T.USE_YN = 'Y'
+		<if test="coCd != null and !coCd.equals('')">
+		   AND T.CO_CD = #{coCd}
+		</if>
+		<if test='isAllView != "Y"'>
+		   AND (
+		       T.DOC_TYPE_CD = 'GM02DOC01'
+		       OR T.WRITER_ID = #{loginUserId}
+		       OR T.DEPT_ID = #{userDeptId}
+		       OR T.DEPT_ID = #{userViewDeptId}
+		       OR T.DEPT_ID = #{userDeptPrefix5}
+		       OR SUBSTR(T.DEPT_ID, 1, 5) = #{userDeptPrefix5}
+		   )
+		</if>
+		<if test="planDocNos != null and planDocNos.size() &gt; 0">
+		   AND T.PLAN_DOC_NO IN
+		   <foreach collection="planDocNos" item="docNo" open="(" separator="," close=")">
+		       #{docNo}
+		   </foreach>
+		</if>
+		<if test="planYy != null and !planYy.equals('')">
+		   AND T.PLAN_YY = #{planYy}
+		</if>
+		<if test="deptId != null and !deptId.equals('')">
+		   AND (T.DEPT_ID = #{deptId} OR SUBSTR(T.DEPT_ID, 1, 5) = SUBSTR(#{deptId}, 1, 5))
+		</if>
+		<if test="docTypeCd != null and !docTypeCd.equals('')">
+		   AND T.DOC_TYPE_CD = #{docTypeCd}
+		</if>
+		<if test="planMm != null and !planMm.equals('')">
+		   AND T.PLAN_MM = #{planMm}
+		</if>
+		 ORDER BY T.PLAN_YY, T.DEPT_ID, T.DOC_TYPE_CD, T.PLAN_MM, T.REV_NO, F.FILE_KEY
+	</select>
+
+	<!-- 문서번호 채번 -->
+	<select id="selectNextPlanDocNo" parameterType="Map" resultType="String">
+		SELECT 'BP' || #{planYy} || '-' || LPAD(TB_GM02M01_SQ01.NEXTVAL, 5, '0')
+		  FROM DUAL
+	</select>
+
+	<!-- 차수(REV_NO) 자동 채번 (수정사업계획/지침 개정용) -->
+	<select id="selectNextRevNo" parameterType="Map" resultType="int">
+		SELECT NVL(MAX(REV_NO), 0) + 1
+		  FROM TB_GM02M01
+		 WHERE CO_CD = #{coCd}
+		   AND PLAN_YY = #{planYy}
+		   AND DEPT_ID = #{deptId}
+		   AND DOC_TYPE_CD = #{docTypeCd}
+		   AND USE_YN = 'Y'
+	</select>
+
+	<!-- 산출물 등록 -->
+	<insert id="insertPlanDoc" parameterType="Map">
+		INSERT INTO TB_GM02M01 (
+		    PLAN_DOC_NO,
+		    CO_CD,
+		    PLAN_YY,
+		    PLAN_MM,
+		    DOC_TYPE_CD,
+		    REV_NO,
+		    DEPT_ID,
+		    WRITER_ID,
+		    DOC_TITLE,
+		    RMK,
+		    APPR_USE_YN,
+		    DOC_STS_CD,
+		    SUBMIT_DTTM,
+		    FILE_TRGT_KEY,
+		    USE_YN,
+		    CREAT_ID,
+		    CREAT_PGM,
+		    CREAT_DTTM
+		) VALUES (
+		    #{planDocNo},
+		    #{coCd},
+		    #{planYy},
+		    #{planMm},
+		    #{docTypeCd},
+		    TO_NUMBER(#{revNo}),
+		    #{deptId},
+		    #{writerId},
+		    #{docTitle},
+		    #{rmk, jdbcType=VARCHAR},
+		    #{apprUseYn},
+		    #{docStsCd},
+		    CASE WHEN #{docStsCd} = 'GM02STS02' THEN SYSDATE ELSE NULL END,
+		    #{fileTrgtKey},
+		    'Y',
+		    #{userId},
+		    #{pgmId},
+		    SYSDATE
+		)
+	</insert>
+
+	<!-- 산출물 수정 -->
+	<update id="updatePlanDoc" parameterType="Map">
+		UPDATE TB_GM02M01
+		   SET PLAN_YY     = #{planYy}
+		     , PLAN_MM     = #{planMm}
+		     , DOC_TYPE_CD = #{docTypeCd}
+		     , DEPT_ID     = #{deptId}
+		     , DOC_TITLE   = #{docTitle}
+		     , RMK         = #{rmk, jdbcType=VARCHAR}
+		     , APPR_USE_YN = #{apprUseYn}
+		     , DOC_STS_CD  = #{docStsCd}
+		     , SUBMIT_DTTM = CASE WHEN #{docStsCd} = 'GM02STS02' AND SUBMIT_DTTM IS NULL THEN SYSDATE ELSE SUBMIT_DTTM END
+		     , UDT_ID      = #{userId}
+		     , UDT_PGM     = #{pgmId}
+		     , UDT_DTTM    = SYSDATE
+		 WHERE PLAN_DOC_NO = #{planDocNo}
+		   AND USE_YN = 'Y'
+		   AND DOC_STS_CD NOT IN ('GM02STS03', 'GM02STS04')
+	</update>
+
+	<!-- 산출물 삭제 -->
+	<delete id="deletePlanDoc" parameterType="Map">
+		DELETE FROM TB_GM02M01
+		 WHERE PLAN_DOC_NO = #{planDocNo}
+		   AND DOC_STS_CD NOT IN ('GM02STS03', 'GM02STS04')
+	</delete>
+
+	<!-- 대상부서 관리 팝업: 회사 전체 활성 부서 계층 조회 (GUN + TRN 지원) -->
+	<select id="selectAllDeptHierarchy" parameterType="Map" resultType="CamelMap">
+		SELECT DEPT_ID
+		     , DEPT_NM
+		     , UP_DEPT_ID
+		     , SUBSTR(DEPT_ID, 1, 3) AS CO_CD
+		     , (SELECT P.DEPT_NM FROM TB_CM04M01 P WHERE P.DEPT_ID = B.UP_DEPT_ID) AS UP_DEPT_NM
+		     , LV
+		     , SORT_NO
+		  FROM (
+			SELECT LEVEL AS LV
+			     , A.DEPT_ID
+			     , A.DEPT_NM
+			     , A.UP_DEPT_ID
+			     , NVL(A.SORT_NO, 999) AS SORT_NO
+			  FROM TB_CM04M01 A
+			 WHERE A.USE_YN = 'Y'
+			 <choose>
+			   <when test="coCd != null and !coCd.equals('')">
+			 START WITH A.DEPT_ID = #{coCd}
+			   </when>
+			   <otherwise>
+			 START WITH A.DEPT_ID IN ('GUN', 'TRN')
+			   </otherwise>
+			 </choose>
+			 CONNECT BY PRIOR A.DEPT_ID = A.UP_DEPT_ID
+			 ORDER SIBLINGS BY CASE WHEN A.DEPT_ID = 'GUN' THEN 1 WHEN A.DEPT_ID = 'TRN' THEN 2 ELSE 3 END, NVL(A.SORT_NO, 999), A.DEPT_ID
+		  ) B
+		 WHERE B.LV &gt; 1
+		   AND SUBSTR(B.DEPT_ID, 1, 5) != 'TRN30'
+		   AND NVL(B.DEPT_NM, ' ') NOT LIKE '%직접매출%'
+	</select>
+
+	<!-- 대상부서 관리 팝업: 현재 GM02DEPT 등록 대상부서 조회 -->
+	<select id="selectManageTargetDeptList" parameterType="Map" resultType="CamelMap">
+		SELECT C.CODE_ID
+		     , C.CODE_ETC                                            AS DEPT_ID
+		     , NVL(C.CODE_NM, D.DEPT_NM)                             AS DEPT_NM
+		     , D.DEPT_NM                                             AS ORG_DEPT_NM
+		     , NVL(C.CODE_RPRC, SUBSTR(C.CODE_ETC, 1, 3))            AS CO_CD
+		     , NVL(C.SORT_NO, 999)                                   AS SORT_NO
+		     , C.USE_YN
+		  FROM TB_CM05M01 C
+		  LEFT OUTER JOIN TB_CM04M01 D
+		    ON D.DEPT_ID = C.CODE_ETC
+		 WHERE C.CODE_KIND = 'GM02DEPT'
+		   AND C.USE_YN = 'Y'
+		   AND SUBSTR(C.CODE_ETC, 1, 5) != 'TRN30'
+		   AND NVL(D.DEPT_NM, NVL(C.CODE_NM, ' ')) NOT LIKE '%직접매출%'
+		 <if test="coCd != null and !coCd.equals('')">
+		   AND (C.CODE_RPRC IS NULL OR C.CODE_RPRC = '' OR C.CODE_RPRC = #{coCd})
+		 </if>
+		 ORDER BY NVL(C.SORT_NO, 999), C.CODE_ETC
+	</select>
+
+	<!-- GM02DEPT 루트 공통코드 미존재 시 자동 생성 -->
+	<insert id="ensureTargetDeptRootCode" parameterType="Map">
+		INSERT INTO TB_CM05M01 (
+		    CODE_ID, CODE_NM, CODE_KIND, CODE_DESC, SORT_NO, USE_YN, CREAT_ID, CREAT_PGM, CREAT_DTTM
+		)
+		SELECT 'GM02DEPT', '사업계획관리대상부서', 'ROOT', 'GM02 부서별 현황 매트릭스 관리대상 부서 (CODE_ETC=DEPT_ID)', 212, 'Y', #{userId}, #{pgmId}, SYSDATE
+		  FROM DUAL
+		 WHERE NOT EXISTS (SELECT 1 FROM TB_CM05M01 WHERE CODE_ID = 'GM02DEPT')
+	</insert>
+
+	<!-- 대상부서 일괄 갱신 전 기존 코드 비활성화 -->
+	<update id="deactivateTargetDeptCodes" parameterType="Map">
+		UPDATE TB_CM05M01
+		   SET USE_YN   = 'N'
+		     , UDT_ID   = #{userId}
+		     , UDT_PGM  = #{pgmId}
+		     , UDT_DTTM = SYSDATE
+		 WHERE CODE_KIND = 'GM02DEPT'
+		 <if test="coCd != null and !coCd.equals('')">
+		   AND (CODE_RPRC IS NULL OR CODE_RPRC = '' OR CODE_RPRC = #{coCd})
+		 </if>
+	</update>
+
+	<!-- 대상부서 MERGE (기존 코드 재활성화/수정 또는 신규 등록) -->
+	<insert id="mergeTargetDeptCode" parameterType="Map">
+		MERGE INTO TB_CM05M01 A
+		USING DUAL
+		   ON (A.CODE_ID = #{codeId})
+		 WHEN MATCHED THEN
+		      UPDATE SET A.CODE_NM   = #{deptNm}
+		               , A.CODE_KIND = 'GM02DEPT'
+		               , A.CODE_ETC  = #{deptId}
+		               , A.CODE_RPRC = #{coCd}
+		               , A.SORT_NO   = TO_NUMBER(#{sortNo})
+		               , A.USE_YN    = 'Y'
+		               , A.UDT_ID    = #{userId}
+		               , A.UDT_PGM   = #{pgmId}
+		               , A.UDT_DTTM  = SYSDATE
+		 WHEN NOT MATCHED THEN
+		      INSERT (
+		          CODE_ID, CODE_NM, CODE_KIND, CODE_ETC, CODE_RPRC, SORT_NO, USE_YN, CREAT_ID, CREAT_PGM, CREAT_DTTM
+		      ) VALUES (
+		          #{codeId}, #{deptNm}, 'GM02DEPT', #{deptId}, #{coCd}, TO_NUMBER(#{sortNo}), 'Y', #{userId}, #{pgmId}, SYSDATE
+		      )
+	</insert>
+
+</mapper>
